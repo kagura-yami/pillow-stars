@@ -24,11 +24,12 @@
 | 白噪音、细雨、陪伴、定时 | 控制条 | 3、4、5、6 |
 | 定位陪伴 | 点「床侧」，用「升高」或「降低」对齐光点，指向床侧后短按扳机或捏合确认 | 同一面板操作，鼠标点击确认 |
 | 读取房间与扫描 | OS 6 开发包中点「陪伴」读取已有房间。点「空间扫描」授权并打开系统扫描 |  |
+| 切换陪伴姿势 | 开启陪伴后，点「躺下」或「坐起」 | 同一面板操作，或按 0 |
 | 结束 | 面板「晚安」，或按住 B／Y 约一秒 | Esc |
 
 定时按钮在 15 分钟、30 分钟和关闭之间切换。定时结束或主动点「晚安」时，虚拟场景和音轨约 5 秒淡出，房间透视保留原设定，淡出后显示摘镜提示。
 
-「陪伴」使用 pixiv 以 CC0 发布的 Victoria Rubin。OS 6 开发包从已授权的房间扫描读取床的语义标签、姿态和三维边界。点「陪伴」时从床外选取就近的可用床沿，角色坐到床沿内侧，床的三维边界同时驱动角色遮挡。可点「空间扫描」更新房间数据。使用「床侧」可以手动校准，先用「升高」和「降低」对齐床垫顶面，再从床外指向床沿并确认。OS 6 模拟卧室另有一个已校准的预览座点。角色会轻轻呼吸、眨眼，晚安时合眼后淡出。贴近模型时角色渐淡，退开后会在原座点恢复。头部追踪丢失或重置参考空间时隐藏角色。 [模型署名](Content/CompanionCredits/ATTRIBUTION.txt)
+「陪伴」使用 pixiv 以 CC0 发布的 Victoria Rubin。OS 6 开发包从已授权的房间扫描读取床的语义标签、姿态和三维边界。点「陪伴」时从床外选取就近的可用床沿，角色坐到床沿内侧，床的三维边界同时驱动角色遮挡。点「躺下」后，角色沿床的长轴躺在床面上，点「坐起」回到原床沿。可点「空间扫描」更新房间数据。使用「床侧」可以手动校准，先用「升高」和「降低」对齐床垫顶面，再从床外指向床沿并确认。缺少床体尺寸时，从床尾指向床面中心，确认手动躺姿的位置和方向。OS 6 模拟卧室提供已校准的座点和可用床面。角色会轻轻呼吸、眨眼，晚安时合眼后淡出。贴近模型时角色渐淡，退开后会在原位恢复。头部追踪丢失或重置参考空间时隐藏角色。 [模型署名](Content/CompanionCredits/ATTRIBUTION.txt)
 
 星空模式会间隔播放几颗安静的流星，也可以立即手动播放一轮。路径采用双子座流星雨的辐射点，流星从辐射区向外划过，尾迹渐隐。星座连线默认关闭。
 
@@ -75,7 +76,7 @@ PICO 4 Pro 的历史验证环境为 PICO OS 5.13.7、Android 10（API 29）。0.
 
 音效和面板字体由 `Scripts/GenerateMedia.py` 生成。`Scripts/CreateAssets.py` 创建星点材质和 XR 输入映射。更新资源时，用 `UnrealEditor-Cmd.exe` 启动项目并传入 `-run=pythonscript -script=绝对路径/CreateAssets.py -AllowCommandletAudio -NullRHI -Unattended`。
 
-编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙两种坐姿。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
+编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙坐姿和躺姿的睁眼、合眼版本。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
 
 导入录音前运行 `python Scripts/PrepareAmbience.py`，需要 FFmpeg 和 NumPy。APK 中的录音可离线播放。
 

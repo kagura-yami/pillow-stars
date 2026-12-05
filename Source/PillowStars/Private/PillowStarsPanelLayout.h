@@ -27,6 +27,7 @@ enum class EPillowControl : uint8
     BedsideLower,
     BedsideHigher,
     SceneScan,
+    CompanionPose,
 };
 
 struct FPillowControlBounds
@@ -68,6 +69,7 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::BedsideLower,   224,   8,  82,  39},
     {EPillowControl::BedsideHigher,  774,   8,  82,  39},
     {EPillowControl::SceneScan,       25,   8, 173,  39},
+    {EPillowControl::CompanionPose,  878,   8, 176,  39},
     BrightnessSlider,
     VolumeSlider,
     {EPillowControl::Timer,          724, 254, 118,  64},

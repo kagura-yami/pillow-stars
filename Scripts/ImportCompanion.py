@@ -184,14 +184,16 @@ def import_mesh(name, surfaces):
     save(mesh)
     bounds = mesh.get_bounding_box()
     unreal.log(f"{name}: {len(slots)} materials, bounds {bounds.min} to {bounds.max}")
-    if bounds.max.x - abs(bounds.min.x) < 20.0:
+    if name.startswith("Seated") and bounds.max.x - abs(bounds.min.x) < 20.0:
         raise RuntimeError("The companion's legs must extend along Unreal +X from the seat pivot")
+    if name.startswith("Lying") and (bounds.max.x - bounds.min.x < 85.0 or bounds.min.z < -1.0 or bounds.max.z > 55.0):
+        raise RuntimeError("The lying pose must run along Unreal X and stay above the mattress contact plane")
 
 
 def main():
     manifest = json.loads((MEDIA / "materials.json").read_text(encoding="utf-8"))
     surfaces = assign_surfaces(manifest)
-    for name in ("SeatedOpen", "SeatedClosed"):
+    for name in ("SeatedOpen", "SeatedClosed", "LyingOpen", "LyingClosed"):
         import_mesh(name, surfaces)
 
 

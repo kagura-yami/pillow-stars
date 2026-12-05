@@ -16,13 +16,17 @@ class UPillowStarsCompanion : public USceneComponent
 
 public:
     void Build();
-    void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false);
+    void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
+    bool CanLieDown() const { return LyingAwakePose != nullptr && LyingRestPose != nullptr; }
+    bool IsLyingDown() const { return bPlaced && bLying; }
+    const FBox& GetLyingBounds() const { return LyingBounds; }
     bool IsResting() const { return bPlaced && bResting; }
-    bool HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin) const;
+    bool HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin,
+        bool bLieDown = false) const;
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
 
@@ -35,6 +39,8 @@ private:
     UPROPERTY() TObjectPtr<USceneComponent> AuthoredPivot;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> AwakePose;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> RestPose;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingAwakePose;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingRestPose;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> AuthoredMaterials;
     UPROPERTY() TObjectPtr<USceneComponent> HeadPivot;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Body;
@@ -50,7 +56,9 @@ private:
     bool bShowPreview = false;
     bool bResting = false;
     bool bAuthoredEyesClosed = false;
-    FBox AuthoredBounds{ForceInit};
+    bool bLying = false;
+    FBox SeatedBounds{ForceInit};
+    FBox LyingBounds{ForceInit};
     FPillowStarsBedOccluder BedOccluder;
     bool bAppliedBedOcclusion = false;
     float SessionVisibility = 1.0f;

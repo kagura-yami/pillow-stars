@@ -37,6 +37,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
 
     UStaticMeshComponent* Awake = nullptr;
     UStaticMeshComponent* Resting = nullptr;
+    UStaticMeshComponent* LyingAwake = nullptr;
+    UStaticMeshComponent* LyingResting = nullptr;
     TInlineComponentArray<UStaticMeshComponent*> Meshes(Owner);
     for (UStaticMeshComponent* Part : Meshes)
     {
@@ -45,6 +47,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             const FName Name = Mesh->GetFName();
             if (Name == TEXT("SeatedOpen")) { Awake = Part; }
             if (Name == TEXT("SeatedClosed")) { Resting = Part; }
+            if (Name == TEXT("LyingOpen")) { LyingAwake = Part; }
+            if (Name == TEXT("LyingClosed")) { LyingResting = Part; }
         }
     }
     UMaterialInstanceDynamic* Material = Awake ? Cast<UMaterialInstanceDynamic>(Awake->GetMaterial(0)) : nullptr;
@@ -90,6 +94,26 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         Companion->IsResting() && Resting->IsVisible() && !Awake->IsVisible() && FMath::IsNearlyEqual(Opacity(), 0.25f, 0.001f));
     LookFrom(70.0);
     TestTrue(TEXT("Backing away does not undo a goodnight fade"), Resting->IsVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+
+    if (TestTrue(TEXT("Both lying poses load on the normal companion component"),
+        Companion->CanLieDown() && LyingAwake && LyingResting))
+    {
+        const FVector Mattress(40.0, 60.0, 32.0);
+        const FVector MattressViewer = Mattress + FVector(0.0, 120.0, 60.0);
+        Companion->Place(Mattress, FVector::ForwardVector, false, true);
+        Companion->Advance(0.0f, MattressViewer);
+        TestTrue(TEXT("Lying loads a distinct pose at mattress height"),
+            Companion->IsLyingDown() && LyingAwake->IsVisible() && !Awake->IsVisible() && !Resting->IsVisible()
+            && Companion->GetLyingBounds().Min.Z >= 0.0 && Companion->GetLyingBounds().Min.Z <= 1.0);
+        Companion->SetSessionFade(0.55f);
+        TestTrue(TEXT("Goodnight switches to closed eyes in the lying pose"),
+            Companion->IsResting() && LyingResting->IsVisible() && !LyingAwake->IsVisible());
+        Companion->Place(Seat, FVector::RightVector);
+        LookFrom(70.0);
+        TestTrue(TEXT("Sitting up restores the seated pose and position"),
+            !Companion->IsLyingDown() && Awake->IsVisible() && !LyingResting->IsVisible()
+            && Companion->GetComponentLocation().Equals(Seat));
+    }
 
     Owner->Destroy();
     return true;

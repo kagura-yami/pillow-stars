@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
+#include "PillowStarsBedOcclusion.h"
 #include "PillowStarsPanelLayout.h"
 #include "PillowStarsGameMode.generated.h"
 
@@ -23,7 +24,6 @@ class USoundWave;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UWidgetComponent;
-struct FPillowStarsBedOccluder;
 enum class EPillowStarsSceneScanStatus : uint8;
 
 enum class EPillowScene : uint8
@@ -68,6 +68,8 @@ public:
     bool IsRainOn() const { return bRain; }
     bool IsCompanionOn() const { return bCompanion; }
     bool IsPlacingCompanion() const { return BedsidePlaneZ.IsSet(); }
+    bool IsPlacingLyingPose() const { return IsPlacingCompanion() && bTargetLyingPose; }
+    bool IsCompanionLying() const;
     bool IsControlVisible(EPillowControl Control) const;
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
@@ -109,13 +111,18 @@ private:
     void LeaveGoodnight();
     void SelectScene(EPillowScene NewScene);
     void ToggleBedsidePlacement();
+    void BeginBedsidePlacement(bool bLying);
+    void ToggleCompanionPose();
     void AdjustBedsideHeight(double Delta);
     void RequestSceneScan();
     void UpdateSceneScan();
     bool TryPlaceScannedCompanion();
     void PlaceCompanionOrOpenBedside();
-    bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed = nullptr) const;
-    void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr);
+    bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed = nullptr,
+        FPillowStarsBedOccluder* OutMattress = nullptr) const;
+    void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr,
+        const FPillowStarsBedOccluder* Mattress = nullptr);
+    void ApplyCompanionPose(const FTransform& Pose, bool bLying);
     void ClearCompanion();
     void InvalidateBedsideReferenceSpace();
     void InvalidateBedsidePlacement();
@@ -219,10 +226,17 @@ private:
     bool bRain = true;
     bool bCompanion = false;
     bool bBedsideViewValid = true;
+    bool bTargetLyingPose = false;
+    bool bLyingUsesBedOcclusion = false;
     TOptional<double> BedsidePlaneZ;
     double BedsideStartEyeZ = 0.0;
     TOptional<FVector> ConfirmedBedsideSeat;
     FVector ConfirmedBedsideFacing = FVector::ForwardVector;
+    FTransform CurrentSeatedPose = FTransform::Identity;
+    TOptional<FTransform> CurrentLyingPose;
+    FPillowStarsBedOccluder CurrentBedOccluder;
+    FPillowStarsBedOccluder CurrentMattress;
+    FVector PreferredFootDirection = FVector::ZeroVector;
     FTransform BedsideTrackingToWorld = FTransform::Identity;
     bool bUsingXRBedSeat = false;
     bool bAwaitingScannedBed = false;

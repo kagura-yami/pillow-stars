@@ -43,7 +43,12 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
 {
     switch (Control)
     {
-    case EPillowControl::Move: return Session.IsValid() && Session->IsPlacingCompanion()
+    case EPillowControl::Move:
+        if (Session.IsValid() && Session->IsPlacingLyingPose())
+        {
+            return LOCTEXT("AimBedCenter", "从床尾指床心");
+        }
+        return Session.IsValid() && Session->IsPlacingCompanion()
         ? LOCTEXT("AimBedside", "从床外指向床沿") : LOCTEXT("Move", "按住移动");
     case EPillowControl::NightScene: return LOCTEXT("NightScene", "夜间");
     case EPillowControl::Stars: return LOCTEXT("Stars", "星空");
@@ -59,6 +64,13 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");
     case EPillowControl::BedsideHigher: return LOCTEXT("RaiseBedside", "升高");
     case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
+    case EPillowControl::CompanionPose:
+        if (Session.IsValid() && Session->IsPlacingLyingPose())
+        {
+            return LOCTEXT("CancelLyingPlacement", "取消躺姿");
+        }
+        return Session.IsValid() && Session->IsCompanionLying()
+            ? LOCTEXT("SitUp", "坐起") : LOCTEXT("LieDown", "躺下");
     case EPillowControl::Ocean: return LOCTEXT("Ocean", "海浪");
     case EPillowControl::Brook: return LOCTEXT("Brook", "溪水");
     case EPillowControl::Crickets: return LOCTEXT("Crickets", "夜虫");
@@ -82,7 +94,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         {
             return &Hover;
         }
-        if (Control == EPillowControl::Move)
+        if (Control == EPillowControl::Move || Control == EPillowControl::CompanionPose)
         {
             return &Handle;
         }

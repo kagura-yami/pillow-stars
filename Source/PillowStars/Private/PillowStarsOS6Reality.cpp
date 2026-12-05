@@ -20,11 +20,15 @@ bool PillowStarsOS6Reality::IsEnabled()
 
 #if PLATFORM_ANDROID
 bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
-    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed)
+    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed, FPillowStarsBedOccluder* OutMattress)
 {
     if (OutBed)
     {
         *OutBed = {};
+    }
+    if (OutMattress)
+    {
+        *OutMattress = {};
     }
     if (!IsEnabled() || FAndroidMisc::GetDeviceModel() != TEXT("swan_x86_64") || !Hmd.IsRunning())
     {
@@ -87,6 +91,13 @@ bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTrans
         OutBed->Center = ToWorldPosition(CenterMeters);
         OutBed->Outward = ToWorldDirection(Outward).GetSafeNormal2D();
         OutBed->HalfExtents = HalfExtentsMeters * WorldToMeters;
+    }
+    if (OutMattress && GConfig->GetVector(Section, TEXT("MattressCenterInLocalMeters"), CenterMeters, GEngineIni)
+        && GConfig->GetVector(Section, TEXT("MattressHalfExtentsMeters"), HalfExtentsMeters, GEngineIni))
+    {
+        OutMattress->Center = ToWorldPosition(CenterMeters);
+        OutMattress->Outward = OutFacing.GetSafeNormal2D();
+        OutMattress->HalfExtents = HalfExtentsMeters * WorldToMeters;
     }
     return !OutSeat.ContainsNaN() && !OutFacing.ContainsNaN();
 }

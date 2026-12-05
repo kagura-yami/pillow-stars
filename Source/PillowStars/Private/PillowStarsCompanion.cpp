@@ -22,6 +22,8 @@ TAutoConsoleVariable<int32> CVarBedOcclusion(TEXT("pillowstars.BedOcclusion"), 1
 #endif
 constexpr TCHAR AwakePosePath[] = TEXT("/Game/PillowStars/Companion/SeatedOpen.SeatedOpen");
 constexpr TCHAR RestPosePath[] = TEXT("/Game/PillowStars/Companion/SeatedClosed.SeatedClosed");
+constexpr TCHAR LyingAwakePath[] = TEXT("/Game/PillowStars/Companion/LyingOpen.LyingOpen");
+constexpr TCHAR LyingRestPath[] = TEXT("/Game/PillowStars/Companion/LyingClosed.LyingClosed");
 const FLinearColor CloudColor(0.115f, 0.087f, 0.069f);
 const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
 const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
@@ -125,11 +127,24 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
     AuthoredPivot = AddPivot(Owner, Figure, FVector::ZeroVector);
     AwakePose = AddPart(Owner, AuthoredPivot, AwakeMesh, nullptr, FVector::ZeroVector, FVector::OneVector);
     RestPose = AddPart(Owner, AuthoredPivot, RestMesh, nullptr, FVector::ZeroVector, FVector::OneVector);
-    AuthoredBounds = AwakeMesh->GetBoundingBox() + RestMesh->GetBoundingBox();
+    SeatedBounds = AwakeMesh->GetBoundingBox() + RestMesh->GetBoundingBox();
+
+    UStaticMesh* LyingAwake = LoadObject<UStaticMesh>(nullptr, LyingAwakePath, nullptr, LOAD_NoWarn);
+    UStaticMesh* LyingRest = LoadObject<UStaticMesh>(nullptr, LyingRestPath, nullptr, LOAD_NoWarn);
+    if (LyingAwake && LyingRest && LyingAwake->GetBoundingBox().IsValid && LyingRest->GetBoundingBox().IsValid)
+    {
+        LyingAwakePose = AddPart(Owner, AuthoredPivot, LyingAwake, nullptr, FVector::ZeroVector, FVector::OneVector);
+        LyingRestPose = AddPart(Owner, AuthoredPivot, LyingRest, nullptr, FVector::ZeroVector, FVector::OneVector);
+        LyingBounds = LyingAwake->GetBoundingBox() + LyingRest->GetBoundingBox();
+    }
 
     TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Instances;
-    for (UStaticMeshComponent* Pose : {AwakePose.Get(), RestPose.Get()})
+    for (UStaticMeshComponent* Pose : {AwakePose.Get(), RestPose.Get(), LyingAwakePose.Get(), LyingRestPose.Get()})
     {
+        if (!Pose)
+        {
+            continue;
+        }
         for (int32 Index = 0; Index < Pose->GetNumMaterials(); ++Index)
         {
             UMaterialInterface* Material = Pose->GetMaterial(Index);
@@ -150,9 +165,9 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
     }
 }
 
-void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview)
+void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview, bool bLieDown)
 {
-    if (!Figure || SeatLocation.ContainsNaN() || FacingDirection.ContainsNaN())
+    if (!Figure || SeatLocation.ContainsNaN() || FacingDirection.ContainsNaN() || (bLieDown && !CanLieDown()))
     {
         return;
     }
@@ -160,6 +175,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
     SetBedOccluder({});
     bPlaced = true;
+    bLying = bLieDown;
     bViewerClear = false;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
@@ -167,7 +183,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     bAuthoredEyesClosed = false;
     SetSessionFade(1.0f);
     UpdateVisibility();
-    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion placed in its awake pose."));
+    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion placed in its %s pose."), bLying ? TEXT("lying") : TEXT("seated"));
 }
 
 void UPillowStarsCompanion::Clear()
@@ -214,7 +230,8 @@ void UPillowStarsCompanion::UpdateBedOcclusion()
     }
 }
 
-bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin) const
+bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin,
+    bool bLieDown) const
 {
     if (!UsesAuthoredModel())
     {
@@ -222,7 +239,8 @@ bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVe
     }
     const FVector FromSeat = ViewOrigin - Seat;
     const FVector ViewerInPose = FaceViewer(FacingDirection).UnrotateVector(FromSeat);
-    return AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(AuthoredFadeDistance);
+    const FBox& PoseBounds = bLieDown ? LyingBounds : SeatedBounds;
+    return PoseBounds.IsValid && PoseBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(AuthoredFadeDistance);
 }
 
 void UPillowStarsCompanion::SetSessionFade(float Visibility)
@@ -273,7 +291,8 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (bValidViewer)
         {
             const FVector ViewerInPose = AuthoredPivot->GetComponentTransform().InverseTransformPosition(ViewOrigin);
-            const double Distance = FMath::Sqrt(AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose));
+            const FBox& PoseBounds = bLying ? LyingBounds : SeatedBounds;
+            const double Distance = FMath::Sqrt(PoseBounds.ComputeSquaredDistanceToPoint(ViewerInPose));
             ProximityVisibility = static_cast<float>(FMath::SmoothStep(AuthoredHideDistance, AuthoredFadeDistance, Distance));
         }
         bViewerClear = ProximityVisibility > UE_KINDA_SMALL_NUMBER;
@@ -298,7 +317,6 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     if (UsesAuthoredModel())
     {
         bAuthoredEyesClosed = bResting || Blink > 0.6f;
-        AuthoredPivot->SetRelativeRotation(FRotator(-3.5f * Rest, 0.0, 0.0));
         AuthoredPivot->SetRelativeScale3D(FVector(1.0, 1.0, 1.0 + 0.006f * Breath));
         UpdateVisibility();
         return;
@@ -332,8 +350,13 @@ void UPillowStarsCompanion::UpdateVisibility()
                 Material->SetScalarParameterValue(CompanionFade, Opacity);
             }
         }
-        AwakePose->SetVisibility(bShowFigure && !bAuthoredEyesClosed);
-        RestPose->SetVisibility(bShowFigure && bAuthoredEyesClosed);
+        AwakePose->SetVisibility(bShowFigure && !bLying && !bAuthoredEyesClosed);
+        RestPose->SetVisibility(bShowFigure && !bLying && bAuthoredEyesClosed);
+        if (CanLieDown())
+        {
+            LyingAwakePose->SetVisibility(bShowFigure && bLying && !bAuthoredEyesClosed);
+            LyingRestPose->SetVisibility(bShowFigure && bLying && bAuthoredEyesClosed);
+        }
     }
     if (PreviewBed)
     {
