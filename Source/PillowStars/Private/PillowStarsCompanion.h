@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Components/SceneComponent.h"
+#include "Math/Box.h"
 #include "PillowStarsCompanion.generated.h"
 
 class UMaterialInstanceDynamic;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 UCLASS()
@@ -16,13 +18,21 @@ public:
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
+    bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
+    bool IsResting() const { return bPlaced && bResting; }
+    bool HasPlacementClearance(const FVector& Seat, const FVector& ViewOrigin) const;
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
 
 private:
+    void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
     void UpdateVisibility();
 
     UPROPERTY() TObjectPtr<USceneComponent> Figure;
+    UPROPERTY() TObjectPtr<USceneComponent> AuthoredPivot;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> AwakePose;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> RestPose;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> AuthoredMaterials;
     UPROPERTY() TObjectPtr<USceneComponent> HeadPivot;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Body;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LeftEye;
@@ -35,6 +45,9 @@ private:
     bool bPlaced = false;
     bool bViewerClear = false;
     bool bShowPreview = false;
+    bool bResting = false;
+    bool bAuthoredEyesClosed = false;
+    FBox AuthoredBounds{ForceInit};
     float SessionVisibility = 1.0f;
     float ElapsedSeconds = 0.0f;
 };

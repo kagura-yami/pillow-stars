@@ -1,0 +1,11 @@
+Victoria Rubin (β Ver AvatarSample_4) by pixiv Inc. — CC0 1.0 Universal
+Original model notice: https://vroid.pixiv.help/hc/ja/articles/360014900233
+Publisher listing: https://hub.vroid.com/en/characters/2792872861023597723/models/5013769147837660446
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Source file Victoria_Rubin.vrm was obtained from this public redistribution:
+https://github.com/madjin/vrm-samples/blob/e16eb187100149a315ad92c3c9968f1d5baa6c7d/vroid/beta/Victoria_Rubin.vrm
+Source SHA-256: b1372131bdbf233f46320146d565f342a7e4f6f4b8f2aefb301f1a283ec07e1e
+
+Pillow Stars modified the model by creating a seated pose, baking the supplied blink shape into a resting pose,
+and converting the materials for UE mobile rendering. The APK includes the resulting Unreal assets.

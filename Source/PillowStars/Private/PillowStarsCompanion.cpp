@@ -5,9 +5,14 @@
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogPillowStarsCompanion, Log, All);
+
 namespace
 {
 const FName Tint(TEXT("Tint"));
+const FName CompanionFade(TEXT("CompanionFade"));
+constexpr TCHAR AwakePosePath[] = TEXT("/Game/PillowStars/Companion/SeatedOpen.SeatedOpen");
+constexpr TCHAR RestPosePath[] = TEXT("/Game/PillowStars/Companion/SeatedClosed.SeatedClosed");
 const FLinearColor CloudColor(0.115f, 0.087f, 0.069f);
 const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
 const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
@@ -15,7 +20,15 @@ const FLinearColor BedColor(0.036f, 0.039f, 0.052f);
 
 constexpr double ViewerClearance = 95.0;
 constexpr double FigureRadius = 43.0;
+constexpr double AuthoredMotionPadding = 10.0;
+constexpr float RestVisibilityThreshold = 0.90f;
+constexpr float AuthoredFadeStart = 0.82f;
 const FVector FigureCenter(0.0, 0.0, 26.0);
+
+FRotator FaceViewer(const FVector& FacingDirection)
+{
+    return FRotator(0.0, FacingDirection.GetSafeNormal2D().Rotation().Yaw, 0.0);
+}
 
 USceneComponent* AddPivot(AActor* Owner, USceneComponent* Parent, const FVector& Location)
 {
@@ -33,7 +46,10 @@ UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMes
     UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Owner);
     Part->SetupAttachment(Parent);
     Part->SetStaticMesh(Mesh);
-    Part->SetMaterial(0, Material);
+    if (Material)
+    {
+        Part->SetMaterial(0, Material);
+    }
     Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Part->SetCastShadow(false);
     Part->SetRelativeLocation(Location);
@@ -51,37 +67,76 @@ void UPillowStarsCompanion::Build()
         return;
     }
 
-    UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    UStaticMesh* AwakeMesh = LoadObject<UStaticMesh>(nullptr, AwakePosePath, nullptr, LOAD_NoWarn);
+    UStaticMesh* RestMesh = LoadObject<UStaticMesh>(nullptr, RestPosePath, nullptr, LOAD_NoWarn);
+    const bool bHasAuthoredModel = AwakeMesh && RestMesh && AwakeMesh->GetBoundingBox().IsValid && RestMesh->GetBoundingBox().IsValid;
     UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Tint.M_Tint"));
-    if (!Sphere || !Base)
-    {
-        return;
-    }
 
     SetAbsolute(true, true, true);
     AActor* Owner = GetOwner();
-    CloudMaterial = UMaterialInstanceDynamic::Create(Base, this);
-    FaceMaterial = UMaterialInstanceDynamic::Create(Base, this);
-    EyeMaterial = UMaterialInstanceDynamic::Create(Base, this);
-    CloudMaterial->SetVectorParameterValue(Tint, CloudColor);
-    FaceMaterial->SetVectorParameterValue(Tint, FaceColor);
-    EyeMaterial->SetVectorParameterValue(Tint, EyeColor);
+    if (bHasAuthoredModel)
+    {
+        Figure = AddPivot(Owner, this, FVector::ZeroVector);
+        BuildAuthoredModel(AwakeMesh, RestMesh);
+        UE_LOG(LogPillowStarsCompanion, Display, TEXT("Loaded the seated companion awake and resting poses."));
+    }
+    else if (UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")); Sphere && Base)
+    {
+        CloudMaterial = UMaterialInstanceDynamic::Create(Base, this);
+        FaceMaterial = UMaterialInstanceDynamic::Create(Base, this);
+        EyeMaterial = UMaterialInstanceDynamic::Create(Base, this);
+        CloudMaterial->SetVectorParameterValue(Tint, CloudColor);
+        FaceMaterial->SetVectorParameterValue(Tint, FaceColor);
+        EyeMaterial->SetVectorParameterValue(Tint, EyeColor);
 
-    Figure = AddPivot(Owner, this, FVector::ZeroVector);
-    Body = AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(-6, 0, 16), FVector(0.39, 0.49, 0.32));
-    AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(11, -15, 4), FVector(0.24, 0.13, 0.15));
-    AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(11, 15, 4), FVector(0.24, 0.13, 0.15));
+        Figure = AddPivot(Owner, this, FVector::ZeroVector);
+        Body = AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(-6, 0, 16), FVector(0.39, 0.49, 0.32));
+        AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(11, -15, 4), FVector(0.24, 0.13, 0.15));
+        AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(11, 15, 4), FVector(0.24, 0.13, 0.15));
 
-    HeadPivot = AddPivot(Owner, Figure, FVector(2, 0, 35));
-    AddPart(Owner, HeadPivot, Sphere, FaceMaterial, FVector::ZeroVector, FVector(0.34, 0.39, 0.33));
-    LeftEye = AddPart(Owner, HeadPivot, Sphere, EyeMaterial, FVector(15.3, -7.6, 2.0), FVector(0.036, 0.045, 0.035));
-    RightEye = AddPart(Owner, HeadPivot, Sphere, EyeMaterial, FVector(15.3, 7.6, 2.0), FVector(0.036, 0.045, 0.035));
+        HeadPivot = AddPivot(Owner, Figure, FVector(2, 0, 35));
+        AddPart(Owner, HeadPivot, Sphere, FaceMaterial, FVector::ZeroVector, FVector(0.34, 0.39, 0.33));
+        LeftEye = AddPart(Owner, HeadPivot, Sphere, EyeMaterial, FVector(15.3, -7.6, 2.0), FVector(0.036, 0.045, 0.035));
+        RightEye = AddPart(Owner, HeadPivot, Sphere, EyeMaterial, FVector(15.3, 7.6, 2.0), FVector(0.036, 0.045, 0.035));
+        UE_LOG(LogPillowStarsCompanion, Display, TEXT("Using the cloud companion fallback because the seated poses were unavailable."));
+    }
 
-    if (UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
+    if (UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")); Cube && Base)
     {
         UMaterialInstanceDynamic* BedMaterial = UMaterialInstanceDynamic::Create(Base, this);
         BedMaterial->SetVectorParameterValue(Tint, BedColor);
         PreviewBed = AddPart(Owner, this, Cube, BedMaterial, FVector(-67, 0, -15), FVector(1.48, 1.22, 0.30));
+    }
+}
+
+void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh)
+{
+    AActor* Owner = GetOwner();
+    AuthoredPivot = AddPivot(Owner, Figure, FVector::ZeroVector);
+    AwakePose = AddPart(Owner, AuthoredPivot, AwakeMesh, nullptr, FVector::ZeroVector, FVector::OneVector);
+    RestPose = AddPart(Owner, AuthoredPivot, RestMesh, nullptr, FVector::ZeroVector, FVector::OneVector);
+    AuthoredBounds = (AwakeMesh->GetBoundingBox() + RestMesh->GetBoundingBox()).ExpandBy(AuthoredMotionPadding);
+
+    TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Instances;
+    for (UStaticMeshComponent* Pose : {AwakePose.Get(), RestPose.Get()})
+    {
+        for (int32 Index = 0; Index < Pose->GetNumMaterials(); ++Index)
+        {
+            UMaterialInterface* Material = Pose->GetMaterial(Index);
+            if (!Material)
+            {
+                continue;
+            }
+
+            UMaterialInstanceDynamic*& Instance = Instances.FindOrAdd(Material);
+            if (!Instance)
+            {
+                Instance = UMaterialInstanceDynamic::Create(Material, this);
+                Instance->SetScalarParameterValue(CompanionFade, 1.0f);
+                AuthoredMaterials.Add(Instance);
+            }
+            Pose->SetMaterial(Index, Instance);
+        }
     }
 }
 
@@ -92,22 +147,36 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
         return;
     }
 
-    const FVector Facing = FacingDirection.GetSafeNormal2D();
-    const FRotator Rotation(0.0, Facing.IsNearlyZero() ? 0.0 : Facing.Rotation().Yaw, 0.0);
-    SetWorldLocationAndRotation(SeatLocation, Rotation);
+    SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
     bPlaced = true;
     bViewerClear = false;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
+    bResting = false;
+    bAuthoredEyesClosed = false;
     SetSessionFade(1.0f);
     UpdateVisibility();
+    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion placed in its awake pose."));
 }
 
 void UPillowStarsCompanion::Clear()
 {
     bPlaced = false;
     bViewerClear = false;
+    bResting = false;
+    bAuthoredEyesClosed = false;
     UpdateVisibility();
+}
+
+bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVector& ViewOrigin) const
+{
+    if (!UsesAuthoredModel())
+    {
+        return true;
+    }
+    const FVector FromSeat = ViewOrigin - Seat;
+    const FVector ViewerInPose = FaceViewer(FromSeat).UnrotateVector(FromSeat);
+    return AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(ViewerClearance + 8.0);
 }
 
 void UPillowStarsCompanion::SetSessionFade(float Visibility)
@@ -119,11 +188,33 @@ void UPillowStarsCompanion::SetSessionFade(float Visibility)
     }
 
     SessionVisibility = NewVisibility;
-    const float Glow = FMath::Lerp(0.34f, 1.0f, NewVisibility);
-    CloudMaterial->SetVectorParameterValue(Tint, CloudColor * Glow);
-    FaceMaterial->SetVectorParameterValue(Tint, FaceColor * Glow);
-    EyeMaterial->SetVectorParameterValue(Tint, EyeColor * Glow);
-    Figure->SetRelativeScale3D(FVector(FMath::SmoothStep(0.0f, 0.40f, NewVisibility)));
+    const bool bNewResting = bPlaced && NewVisibility <= RestVisibilityThreshold;
+    if (bNewResting != bResting)
+    {
+        bResting = bNewResting;
+        bAuthoredEyesClosed = bResting;
+        if (bResting)
+        {
+            UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion entered its resting pose before fade completion."));
+        }
+    }
+
+    if (UsesAuthoredModel())
+    {
+        const float Opacity = FMath::Min(NewVisibility / AuthoredFadeStart, 1.0f);
+        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+        {
+            Material->SetScalarParameterValue(CompanionFade, Opacity);
+        }
+    }
+    else
+    {
+        const float Glow = FMath::Lerp(0.34f, 1.0f, NewVisibility);
+        CloudMaterial->SetVectorParameterValue(Tint, CloudColor * Glow);
+        FaceMaterial->SetVectorParameterValue(Tint, FaceColor * Glow);
+        EyeMaterial->SetVectorParameterValue(Tint, EyeColor * Glow);
+        Figure->SetRelativeScale3D(FVector(FMath::SmoothStep(0.0f, 0.40f, NewVisibility)));
+    }
     UpdateVisibility();
 }
 
@@ -134,13 +225,14 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         return;
     }
 
-    const FVector Center = GetComponentLocation() + FigureCenter;
-    const double Clearance = ViewerClearance + FigureRadius + (bViewerClear ? 0.0 : 8.0);
-    bViewerClear = bViewValid && !ViewOrigin.ContainsNaN()
-        && FVector::DistSquared(ViewOrigin, Center) >= FMath::Square(Clearance);
-    UpdateVisibility();
-    if (!Figure->IsVisible())
+    const double Clearance = ViewerClearance + (bViewerClear ? 0.0 : 8.0);
+    bViewerClear = bViewValid && !ViewOrigin.ContainsNaN() && (UsesAuthoredModel()
+        ? AuthoredBounds.ComputeSquaredDistanceToPoint(GetComponentTransform().InverseTransformPositionNoScale(ViewOrigin))
+            >= FMath::Square(Clearance)
+        : FVector::DistSquared(ViewOrigin, GetComponentLocation() + FigureCenter) >= FMath::Square(Clearance + FigureRadius));
+    if (!bViewerClear || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
     {
+        UpdateVisibility();
         return;
     }
 
@@ -149,6 +241,17 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     const float Blink = 1.0f - FMath::SmoothStep(0.0f, 0.14f, FMath::Abs(BlinkTime - 6.85f));
     const float Rest = 1.0f - FMath::SmoothStep(0.23f, 0.92f, SessionVisibility);
     const float Breath = FMath::Sin(ElapsedSeconds * (2.0f * PI / 10.0f));
+    if (UsesAuthoredModel())
+    {
+        bAuthoredEyesClosed = bResting || Blink > 0.6f;
+        AuthoredPivot->SetRelativeLocationAndRotation(FVector(0.0, 0.0, 0.45f * Breath - 1.3f * Rest),
+            FRotator(-3.5f * Rest, 0.0, 0.0));
+        AuthoredPivot->SetRelativeScale3D(FVector(1.0, 1.0, 1.0 + 0.006f * Breath));
+        UpdateVisibility();
+        return;
+    }
+
+    UpdateVisibility();
     Body->SetRelativeScale3D(FVector(0.39, 0.49, 0.32 + 0.008 * Breath));
     HeadPivot->SetRelativeLocation(FVector(2 + 3.5 * Rest, 0, 35 + 0.7 * Breath - 4 * Rest));
     HeadPivot->SetRelativeRotation(FRotator(-12.0 * Rest, 0, 0));
@@ -163,7 +266,12 @@ void UPillowStarsCompanion::UpdateVisibility()
     const bool bShowFigure = bPlaced && bViewerClear && SessionVisibility > UE_KINDA_SMALL_NUMBER;
     if (Figure && Figure->IsVisible() != bShowFigure)
     {
-        Figure->SetVisibility(bShowFigure, true);
+        Figure->SetVisibility(bShowFigure, !UsesAuthoredModel());
+    }
+    if (UsesAuthoredModel())
+    {
+        AwakePose->SetVisibility(bShowFigure && !bAuthoredEyesClosed);
+        RestPose->SetVisibility(bShowFigure && bAuthoredEyesClosed);
     }
     if (PreviewBed)
     {

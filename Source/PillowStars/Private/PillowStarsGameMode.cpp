@@ -615,7 +615,8 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     FVector CandidateSeat;
     const bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !Hit.bOnPanel && !bPanelPressActive
         && PillowStarsBedsidePlacement::TryResolveSeat(Origin, Direction, BedsidePlaneZ.GetValue(),
-            View->GetComponentLocation(), CandidateSeat);
+            View->GetComponentLocation(), CandidateSeat)
+        && Companion->HasPlacementClearance(CandidateSeat, View->GetComponentLocation());
     HoveredControl = Hit.Control;
     if (bSeatTargeted && bPressed && !bImmediateGrab)
     {

@@ -27,7 +27,7 @@
 
 定时按钮在 15 分钟、30 分钟和关闭之间切换。定时结束或主动点「晚安」时，虚拟场景和音轨约 5 秒淡出，房间透视保留原设定，淡出后显示摘镜提示。
 
-「陪伴」当前使用云团占位角色。可用「床侧」确认房间中的摆放点。摆放光点沿可调高度的水平面移动，位置在本次会话内有效。头部追踪丢失或重置参考空间后需要重新定位。空间遮挡和实际角色资产继续按参赛计划开发。
+「陪伴」使用 pixiv 以 CC0 发布的 Victoria Rubin。点「床侧」可在房间中确认坐姿角色的摆放点，摆放光点沿可调高度的水平面移动。角色会轻轻呼吸、眨眼，晚安时合眼后淡出。距离过近、头部追踪丢失或重置参考空间时隐藏角色。真实床沿遮挡在参赛计划中继续验证。 [模型署名](Content/CompanionCredits/ATTRIBUTION.txt)
 
 星空模式会间隔播放几颗安静的流星，也可以立即手动播放一轮。路径采用双子座流星雨的辐射点，流星从辐射区向外划过，尾迹渐隐。星座连线默认关闭。
 
@@ -73,6 +73,8 @@ PICO 4 Pro 的历史验证环境为 PICO OS 5.13.7、Android 10（API 29）。0.
 ### 资源与桌面回归
 
 音效和面板字体由 `Scripts/GenerateMedia.py` 生成。`Scripts/CreateAssets.py` 创建星点材质和 XR 输入映射。更新资源时，用 `UnrealEditor-Cmd.exe` 启动项目并传入 `-run=pythonscript -script=绝对路径/CreateAssets.py -AllowCommandletAudio -NullRHI -Unattended`。
+
+编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙两种坐姿。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
 
 导入录音前运行 `python Scripts/PrepareAmbience.py`，需要 FFmpeg 和 NumPy。APK 中的录音可离线播放。
 

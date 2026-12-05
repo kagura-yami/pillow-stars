@@ -12,6 +12,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -98,6 +99,69 @@ struct FPillowStarsPanelTestAccess
         return Pawn.Companion->IsPlaced();
     }
 
+    static bool HasAuthoredCompanion(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Companion->UsesAuthoredModel();
+    }
+
+    static bool IsCompanionResting(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Companion->IsResting();
+    }
+
+    static const UStaticMeshComponent* FindAuthoredCompanionPose(const APillowStarsPawn& Pawn, bool bResting)
+    {
+        const FName MeshName(bResting ? TEXT("SeatedClosed") : TEXT("SeatedOpen"));
+        TArray<USceneComponent*> Children;
+        Pawn.Companion->GetChildrenComponents(true, Children);
+        for (const USceneComponent* Child : Children)
+        {
+            const UStaticMeshComponent* Part = Cast<UStaticMeshComponent>(Child);
+            if (Part && Part->GetStaticMesh() && Part->GetStaticMesh()->GetFName() == MeshName)
+            {
+                return Part;
+            }
+        }
+        return nullptr;
+    }
+
+    static bool IsOnlyCompanionPoseVisible(const APillowStarsPawn& Pawn, bool bResting)
+    {
+        const UStaticMeshComponent* VisiblePose = FindAuthoredCompanionPose(Pawn, bResting);
+        const UStaticMeshComponent* HiddenPose = FindAuthoredCompanionPose(Pawn, !bResting);
+        return VisiblePose && VisiblePose->IsVisible() && HiddenPose && !HiddenPose->IsVisible();
+    }
+
+    static FRotator AimAtCompanion(const APillowStarsPawn& Pawn, const FVector& Eye)
+    {
+        const UStaticMeshComponent* Pose = FindAuthoredCompanionPose(Pawn, false);
+        const FVector Center = Pose ? Pose->GetStaticMesh()->GetBoundingBox().GetCenter() : FVector(0.0, 0.0, 24.0);
+        return (Pawn.Companion->GetComponentTransform().TransformPosition(Center) - Eye).Rotation();
+    }
+
+    static void FitSyntheticBedToCompanion(APillowStarsPawn& Pawn)
+    {
+        const UStaticMeshComponent* Awake = FindAuthoredCompanionPose(Pawn, false);
+        if (!Awake)
+        {
+            return;
+        }
+
+        const double CompanionFront = Awake->GetStaticMesh()->GetBoundingBox().Max.X;
+        for (USceneComponent* Child : Pawn.Companion->GetAttachChildren())
+        {
+            if (UStaticMeshComponent* PreviewBed = Cast<UStaticMeshComponent>(Child))
+            {
+                FVector Offset = PreviewBed->GetRelativeLocation();
+                const double BedHalfDepth = PreviewBed->GetStaticMesh()->GetBoundingBox().GetExtent().X
+                    * PreviewBed->GetRelativeScale3D().X;
+                Offset.X = CompanionFront + 8.0 - BedHalfDepth;
+                PreviewBed->SetRelativeLocation(Offset);
+                return;
+            }
+        }
+    }
+
     static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
     {
         const FVector Eye = Pawn.View->GetComponentLocation();
@@ -175,6 +239,13 @@ struct FPillowStarsPanelTestAccess
         Pawn.Tick(0.0f);
     }
 
+    static void AdvanceHalfwayThroughGoodnightFade(APillowStarsPawn& Pawn)
+    {
+        const double Now = FPlatformTime::Seconds();
+        Pawn.FadeDeadline = Now + (Pawn.FadeDeadline - Now) * 0.5;
+        Pawn.Tick(0.0f);
+    }
+
     static bool IsGoodnightHintVisible(const APillowStarsPawn& Pawn)
     {
         return Pawn.Goodnight->IsVisible();
@@ -192,9 +263,10 @@ namespace
 {
 constexpr int32 PreviewWidth = 1440;
 constexpr int32 PreviewHeight = 900;
+constexpr float CompanionPreviewFOV = 58.0f;
 
 bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectStars = false,
-    TArray<FColor>* CapturedPixels = nullptr, TOptional<FRotator> Direction = {})
+    TArray<FColor>* CapturedPixels = nullptr, TOptional<FRotator> Direction = {}, TOptional<float> FieldOfView = {})
 {
     USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(&Player);
     Capture->bCaptureEveryFrame = false;
@@ -207,7 +279,7 @@ bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectSt
     const FMinimalViewInfo& View = Player.PlayerCameraManager->GetCameraCacheView();
     Capture->SetWorldLocationAndRotation(View.Location,
         Direction.Get(bExpectStars ? View.Rotation + FRotator(24.0, 0.0, 0.0) : View.Rotation));
-    Capture->FOVAngle = View.FOV;
+    Capture->FOVAngle = FieldOfView.Get(View.FOV);
     Capture->RegisterComponentWithWorld(Player.GetWorld());
     Capture->CaptureScene();
 
@@ -243,12 +315,21 @@ bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectSt
     return bSaved && (bExpectStars ? StarsInUpperView > 12 : LitPixels > 500);
 }
 
-int32 CountCompanionPixels(const TArray<FColor>& Pixels)
+int32 CountCompanionPixels(const TArray<FColor>& Pixels, const FIntRect& Region = FIntRect(340, 45, 1100, 855))
 {
-    int32 WarmPixels = 0;
-    for (const FColor& Pixel : Pixels)
+    if (Pixels.Num() != PreviewWidth * PreviewHeight)
     {
-        WarmPixels += Pixel.R > Pixel.G + 5 && Pixel.G > Pixel.B + 5;
+        return 0;
+    }
+
+    int32 WarmPixels = 0;
+    for (int32 Y = Region.Min.Y; Y < Region.Max.Y; ++Y)
+    {
+        for (int32 X = Region.Min.X; X < Region.Max.X; ++X)
+        {
+            const FColor& Pixel = Pixels[Y * PreviewWidth + X];
+            WarmPixels += Pixel.R > Pixel.G + 5 && Pixel.G > Pixel.B + 5;
+        }
     }
     return WarmPixels;
 }
@@ -628,6 +709,7 @@ bool FCheckDesktopSession::Update()
         Check->TestTrue(TEXT("Brook ambience can be selected"), Pawn->IsControlSelected(EPillowControl::Brook));
 
         Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
+        Check->TestTrue(TEXT("Both seated companion meshes load at runtime"), PanelTest::HasAuthoredCompanion(*Pawn));
         PanelTest::CheckBedsidePlacement(*Check, *Pawn);
         PanelTest::Click(*Pawn, Origin, EPillowControl::Companion);
         Check->TestTrue(TEXT("Enabling the companion places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
@@ -638,24 +720,31 @@ bool FCheckDesktopSession::Update()
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
     {
         using PanelTest = FPillowStarsPanelTestAccess;
-        TArray<FColor> CompanionPixels;
-        CapturePreview(*Player, TEXT("Companion.png"), false, &CompanionPixels, FRotator(-15.0, 18.0, 0.0));
-        Check->TestTrue(TEXT("The companion preview renders"), CountCompanionPixels(CompanionPixels) > 500);
-
         const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
-        const FVector Seat = Eye + FVector(165.0, 45.0, 22.0);
-        const FRotator Look = (Seat + FVector(0.0, 0.0, 22.0) - Eye).Rotation();
+        const FVector AwakeSeat = Eye + FVector(208.0, 45.0, -68.0);
+        PanelTest::PlaceCompanionPreview(*Pawn, Eye, AwakeSeat, false);
+        Check->TestTrue(TEXT("The awake model is visible and its resting mesh is hidden"), PanelTest::IsOnlyCompanionPoseVisible(*Pawn, false));
+        TArray<FColor> CompanionPixels;
+        const bool bPreviewCaptured = CapturePreview(*Player, TEXT("Companion.png"), false, &CompanionPixels,
+            PanelTest::AimAtCompanion(*Pawn, Eye), CompanionPreviewFOV);
+        Check->TestTrue(TEXT("The companion preview renders"), bPreviewCaptured && CountCompanionPixels(CompanionPixels) > 500);
+
+        const FVector Seat = Eye + FVector(208.0, 45.0, 22.0);
         TArray<FColor> NoBed;
         PanelTest::PlaceCompanionPreview(*Pawn, Eye, Seat, false);
-        CapturePreview(*Player, TEXT("CompanionWithoutBed.png"), false, &NoBed, Look);
+        const FRotator Look = PanelTest::AimAtCompanion(*Pawn, Eye);
+        const bool bNoBedCaptured = CapturePreview(*Player, TEXT("CompanionWithoutBed.png"), false, &NoBed, Look);
         TArray<FColor> WithBed;
         PanelTest::PlaceCompanionPreview(*Pawn, Eye, Seat, true);
-        CapturePreview(*Player, TEXT("CompanionSyntheticBed.png"), false, &WithBed, Look);
+        PanelTest::FitSyntheticBedToCompanion(*Pawn);
+        const bool bBedCaptured = CapturePreview(*Player, TEXT("CompanionSyntheticBed.png"), false, &WithBed, Look);
         const int32 VisibleWithBed = CountCompanionPixels(WithBed);
+        const FIntRect HeadRegion(460, 80, 980, PreviewHeight / 2);
         Check->TestTrue(TEXT("The synthetic bed hides part of the companion while leaving its head visible"),
-            VisibleWithBed > 500 && CountCompanionPixels(NoBed) - VisibleWithBed > 25);
+            bNoBedCaptured && bBedCaptured && VisibleWithBed > 500 && CountCompanionPixels(NoBed) - VisibleWithBed > 25
+            && CountCompanionPixels(WithBed, HeadRegion) > 100);
 
-        PanelTest::PlaceCompanionPreview(*Pawn, Eye, Seat, false);
+        PanelTest::PlaceCompanionPreview(*Pawn, Eye, AwakeSeat, false);
         Pawn->TogglePanel();
 
         Tap(*Player, EKeys::Three);
@@ -692,10 +781,19 @@ bool FCheckDesktopSession::Update()
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, Panel]()
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
     {
         using PanelTest = FPillowStarsPanelTestAccess;
         Check->TestTrue(TEXT("The companion shortcut places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
+        const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+        PanelTest::PlaceCompanionPreview(*Pawn, Eye, Eye + FVector(208.0, 45.0, -68.0), false);
+        const FRotator Portrait = PanelTest::AimAtCompanion(*Pawn, Eye);
+        TArray<FColor> AwakePixels;
+        const bool bAwakeCaptured = CapturePreview(*Player, TEXT("CompanionAwake.png"), false, &AwakePixels, Portrait, CompanionPreviewFOV);
+        Check->TestTrue(TEXT("Opening goodnight starts with the authored awake pose"),
+            !PanelTest::IsCompanionResting(*Pawn) && PanelTest::IsOnlyCompanionPoseVisible(*Pawn, false)
+            && bAwakeCaptured && CountCompanionPixels(AwakePixels) > 500);
+
         PanelTest::HoldPanelShortcut(*Pawn);
         Check->TestFalse(TEXT("Goodnight turns white noise off"), Pawn->IsNoiseOn());
         Check->TestEqual(TEXT("Goodnight clears the timer"), Pawn->GetTimerLabel().ToString(), FString(TEXT("定时")));
@@ -703,6 +801,13 @@ bool FCheckDesktopSession::Update()
         Check->TestFalse(TEXT("Goodnight hides the controls"), Panel->IsVisible());
         Check->TestFalse(TEXT("The goodnight hint waits for fade completion"), PanelTest::IsGoodnightHintVisible(*Pawn));
         const float RoomTransmission = Pawn->GetSliderValue(EPillowControl::BrightnessSlider);
+        PanelTest::AdvanceHalfwayThroughGoodnightFade(*Pawn);
+        TArray<FColor> RestingPixels;
+        const bool bRestingCaptured = CapturePreview(*Player, TEXT("CompanionResting.png"), false, &RestingPixels, Portrait, CompanionPreviewFOV);
+        Check->TestTrue(TEXT("The companion closes its eyes while still visible during the real goodnight fade"),
+            PanelTest::IsCompanionResting(*Pawn) && PanelTest::IsOnlyCompanionPoseVisible(*Pawn, true)
+            && bRestingCaptured && CountCompanionPixels(RestingPixels) > 500);
+        Check->TestFalse(TEXT("The goodnight hint is still hidden halfway through the fade"), PanelTest::IsGoodnightHintVisible(*Pawn));
         PanelTest::CompleteGoodnightFade(*Pawn);
         Check->TestFalse(TEXT("Goodnight fade clears the companion"), PanelTest::HasPlacedCompanion(*Pawn));
         Check->TestFalse(TEXT("Goodnight returns the scene to night"), Pawn->IsStarMode());
