@@ -23,6 +23,9 @@ enum class EPillowControl : uint8
     Ocean,
     Brook,
     Crickets,
+    BedsidePlacement,
+    BedsideLower,
+    BedsideHigher,
 };
 
 struct FPillowControlBounds
@@ -59,7 +62,10 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::Ocean,          363, 157, 157,  70},
     {EPillowControl::Brook,          532, 157, 157,  70},
     {EPillowControl::Crickets,       701, 157, 157,  70},
-    {EPillowControl::Companion,      870, 157, 184,  70},
+    {EPillowControl::Companion,      870, 157,  89,  70},
+    {EPillowControl::BedsidePlacement, 963, 157, 91,  70},
+    {EPillowControl::BedsideLower,   224,   8,  82,  39},
+    {EPillowControl::BedsideHigher,  774,   8,  82,  39},
     BrightnessSlider,
     VolumeSlider,
     {EPillowControl::Timer,          724, 254, 118,  64},
@@ -70,6 +76,11 @@ inline constexpr FPillowControlBounds Controls[] = {
 inline bool IsSlider(EPillowControl Control)
 {
     return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider;
+}
+
+inline bool IsBedsideHeightControl(EPillowControl Control)
+{
+    return Control == EPillowControl::BedsideLower || Control == EPillowControl::BedsideHigher;
 }
 
 inline float SliderFraction(EPillowControl Control, double X)

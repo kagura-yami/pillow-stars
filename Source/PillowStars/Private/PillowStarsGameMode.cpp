@@ -1,7 +1,9 @@
 #include "PillowStarsGameMode.h"
 
 #include "PillowStarsAtmosphere.h"
+#include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsGoodnight.h"
 #include "PillowStarsOS6Reality.h"
 #include "PillowStarsPanel.h"
 #include "PillowStarsPassthrough.h"
@@ -31,6 +33,7 @@
 #include "IOpenXRHMD.h"
 #include "IXRTrackingSystem.h"
 #include "Misc/App.h"
+#include "Misc/CoreDelegates.h"
 #include "OpenXRCore.h"
 #endif
 
@@ -118,6 +121,8 @@ APillowStarsPawn::APillowStarsPawn()
     Atmosphere->SetupAttachment(GetRootComponent());
     Companion = CreateDefaultSubobject<UPillowStarsCompanion>(TEXT("Companion"));
     Companion->SetupAttachment(GetRootComponent());
+    Goodnight = CreateDefaultSubobject<UPillowStarsGoodnight>(TEXT("GoodnightHint"));
+    Goodnight->SetupAttachment(GetRootComponent());
 
     LeftAim = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("LeftHandAim"));
     LeftAim->SetupAttachment(GetRootComponent());
@@ -163,6 +168,7 @@ APillowStarsPawn::APillowStarsPawn()
 void APillowStarsPawn::BeginPlay()
 {
     Super::BeginPlay();
+    Goodnight->Build();
 
 #if PLATFORM_ANDROID
     bOS6Preview = PillowStarsOS6Reality::IsEnabled();
@@ -206,6 +212,8 @@ void APillowStarsPawn::BeginPlay()
         InputMode.SetHideCursorDuringCapture(false);
         Player->SetInputMode(InputMode);
     }
+#else
+    FCoreDelegates::VRHeadsetRecenter.AddUObject(this, &APillowStarsPawn::InvalidateBedsidePlacement);
 #endif
 
     PositionControls();
@@ -224,6 +232,12 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     const bool bHasXR = Hmd && Hmd->IsRunning();
     const bool bXRHasFocus = bHasXR && (!FApp::UseVRFocus() || FApp::HasVRFocus());
     bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition();
+    bBedsideViewValid = bViewValid;
+    if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet()) && (!bViewValid
+        || !PillowStarsBedsidePlacement::IsSameTrackingSpace(BedsideTrackingToWorld, GEngine->XRSystem->GetTrackingToWorldTransform())))
+    {
+        InvalidateBedsidePlacement();
+    }
     if (!bXRHasFocus)
     {
         CancelPanelShortcut();
@@ -283,6 +297,16 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
             Scene = EPillowScene::Night;
             SynchronizeMode();
         }
+    }
+    const bool bShowHint = bEnding && FadeDeadline == 0.0 && bViewValid && !Panel->IsVisible();
+    if (bShowHint != Goodnight->IsVisible())
+    {
+        if (bShowHint)
+        {
+            const FVector Forward = View->GetForwardVector();
+            Goodnight->SetWorldLocationAndRotation(View->GetComponentLocation() + Forward * 145.0, (-Forward).Rotation());
+        }
+        Goodnight->SetHintVisible(bShowHint);
     }
     if (IsStarMode())
     {
@@ -494,9 +518,10 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
     {
         AimingHand = ActiveHand != INDEX_NONE && Rays[ActiveHand].bTracked ? ActiveHand : (Rays[1].bTracked ? 1 : 0);
         const int32 OtherHand = 1 - AimingHand;
-        if (Rays[OtherHand].bTracked && (!Rays[AimingHand].bTracked
-            || (!TracePanel(Rays[AimingHand].Origin, Rays[AimingHand].Direction).bOnPanel
-                && TracePanel(Rays[OtherHand].Origin, Rays[OtherHand].Direction).bOnPanel)))
+        const bool bOtherHandOnPanel = !IsPlacingCompanion()
+            && !TracePanel(Rays[AimingHand].Origin, Rays[AimingHand].Direction).bOnPanel
+            && TracePanel(Rays[OtherHand].Origin, Rays[OtherHand].Direction).bOnPanel;
+        if (Rays[OtherHand].bTracked && (!Rays[AimingHand].bTracked || bOtherHandOnPanel))
         {
             AimingHand = OtherHand;
         }
@@ -574,6 +599,11 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     Hit.bOnPanel = Hit.Pixel.X >= 0.0 && Hit.Pixel.Y >= 0.0
         && Hit.Pixel.X < PillowPanelLayout::Size.X && Hit.Pixel.Y < PillowPanelLayout::Size.Y;
     Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel);
+    if (!IsPlacingCompanion() && PillowPanelLayout::IsBedsideHeightControl(Hit.Control))
+    {
+        Hit.Control = EPillowControl::None;
+        Hit.bOnPanel = false;
+    }
     return Hit;
 }
 
@@ -582,7 +612,20 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const FVector2D& PanelStick)
 {
     FPanelHit Hit = TracePanel(Origin, Direction);
+    FVector CandidateSeat;
+    const bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !Hit.bOnPanel && !bPanelPressActive
+        && PillowStarsBedsidePlacement::TryResolveSeat(Origin, Direction, BedsidePlaneZ.GetValue(),
+            View->GetComponentLocation(), CandidateSeat);
     HoveredControl = Hit.Control;
+    if (bSeatTargeted && bPressed && !bImmediateGrab)
+    {
+        ConfirmedBedsideSeat = CandidateSeat;
+        BedsidePlaneZ.Reset();
+        PlaceCompanion(CandidateSeat);
+        StartTrack(Purr, true);
+        Panel->RequestRenderUpdate();
+        UE_LOG(LogPillowPanel, Display, TEXT("Manual bedside position confirmed."));
+    }
     if (bPressed && !bPanelPressActive && Hit.bOnPanel)
     {
         bPanelPressActive = true;
@@ -683,7 +726,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         }
     }
 
-    const bool bShowDot = bShowBeam || Hit.bOnPanel || bDragging || bSliding;
+    const bool bShowDot = bShowBeam || Hit.bOnPanel || bDragging || bSliding || bSeatTargeted;
     PointerDot->SetVisibility(bShowDot);
     PointerBeam->SetVisibility(bShowBeam);
     if (!bShowDot)
@@ -691,12 +734,13 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         return;
     }
 
-    const FVector End = Hit.bOnPanel || (bSliding && Hit.bOnPlane) ? Hit.Point
-        : Origin + Direction * (bDragging ? GrabDistance : 165.0);
+    const FVector RayEnd = Origin + Direction * (bDragging ? GrabDistance : 165.0);
+    const FVector PanelEnd = Hit.bOnPanel || (bSliding && Hit.bOnPlane) ? Hit.Point : RayEnd;
+    const FVector End = bSeatTargeted ? CandidateSeat : PanelEnd;
     const FVector TowardView = (View->GetComponentLocation() - End).GetSafeNormal();
-    const bool bTargeted = Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
+    const bool bTargeted = bSeatTargeted || Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
     PointerDot->SetWorldLocation(End + TowardView * 0.9);
-    PointerDot->SetWorldScale3D(FVector(bTargeted ? 0.015 : 0.009));
+    PointerDot->SetWorldScale3D(FVector(bSeatTargeted ? 0.027 : (bTargeted ? 0.015 : 0.009)));
     PointerMaterial->SetVectorParameterValue(TintParameter, Tint(bTargeted ? TEXT("F0D5B5") : TEXT("C7C8CA")));
 
     if (bShowBeam)
@@ -761,6 +805,9 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::Rain: ToggleRain(); break;
     case EPillowControl::Noise: ToggleNoise(); break;
     case EPillowControl::Companion: ToggleCompanion(); break;
+    case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
+    case EPillowControl::BedsideLower: AdjustBedsideHeight(-10.0); break;
+    case EPillowControl::BedsideHigher: AdjustBedsideHeight(10.0); break;
     case EPillowControl::Timer: CycleTimer(); break;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -783,6 +830,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Rain: return IsRainOn();
     case EPillowControl::Noise: return IsNoiseOn();
     case EPillowControl::Companion: return IsCompanionOn();
+    case EPillowControl::BedsidePlacement: return IsPlacingCompanion();
     case EPillowControl::Timer: return TimerMinutes > 0;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -1000,6 +1048,7 @@ void APillowStarsPawn::LeaveGoodnight()
 
     bEnding = false;
     FadeDeadline = 0.0;
+    Goodnight->SetHintVisible(false);
     bCompanion = false;
     Companion->Clear();
     Sky->SetSessionFade(1.0f);
@@ -1058,20 +1107,71 @@ void APillowStarsPawn::ToggleRain()
 void APillowStarsPawn::ToggleCompanion()
 {
     LeaveGoodnight();
+    BedsidePlaneZ.Reset();
     bCompanion = !bCompanion;
     if (bCompanion)
     {
         const FVector Eye = View->GetComponentLocation();
         const FRotator Heading(0.0, View->GetComponentRotation().Yaw, 0.0);
         const FVector Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
-        Companion->Place(Seat, Eye - Seat);
-        Purr->SetWorldLocation(Seat);
+        PlaceCompanion(ConfirmedBedsideSeat.Get(Seat));
     }
     else
     {
         Companion->Clear();
     }
     StartTrack(Purr, bCompanion);
+}
+
+void APillowStarsPawn::ToggleBedsidePlacement()
+{
+    if (IsPlacingCompanion())
+    {
+        BedsidePlaneZ.Reset();
+    }
+    else if (bBedsideViewValid)
+    {
+        LeaveGoodnight();
+        BedsideStartEyeZ = View->GetComponentLocation().Z;
+        BedsidePlaneZ = ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat.GetValue().Z : BedsideStartEyeZ - 68.0;
+#if PLATFORM_ANDROID
+        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+#endif
+    }
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::AdjustBedsideHeight(double Delta)
+{
+    if (IsPlacingCompanion())
+    {
+        BedsidePlaneZ = FMath::Clamp(BedsidePlaneZ.GetValue() + Delta, BedsideStartEyeZ - 125.0, BedsideStartEyeZ + 30.0);
+    }
+}
+
+void APillowStarsPawn::PlaceCompanion(const FVector& Seat)
+{
+    bCompanion = true;
+    Companion->Place(Seat, View->GetComponentLocation() - Seat);
+    Purr->SetWorldLocation(Seat);
+}
+
+void APillowStarsPawn::InvalidateBedsidePlacement()
+{
+    if (!IsPlacingCompanion() && !ConfirmedBedsideSeat.IsSet())
+    {
+        return;
+    }
+    CancelPanelPointer();
+    BedsidePlaneZ.Reset();
+    if (ConfirmedBedsideSeat.IsSet())
+    {
+        ConfirmedBedsideSeat.Reset();
+        bCompanion = false;
+        Companion->Clear();
+        StartTrack(Purr, false);
+    }
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::ToggleRecording(EPillowControl Control)
@@ -1112,6 +1212,7 @@ void APillowStarsPawn::TogglePanel()
     }
     else
     {
+        BedsidePlaneZ.Reset();
         CancelPanelPointer();
     }
 }
@@ -1159,6 +1260,8 @@ void APillowStarsPawn::EndSession()
     }
 
     bEnding = true;
+    BedsidePlaneZ.Reset();
+    ConfirmedBedsideSeat.Reset();
     if (Panel->IsVisible())
     {
         TogglePanel();

@@ -2,8 +2,10 @@
 
 #include "PillowStarsGameMode.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsGoodnight.h"
 #include "PillowStarsPassthrough.h"
 #include "Algo/AllOf.h"
+#include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -25,6 +27,11 @@
 
 struct FPillowStarsPanelTestAccess
 {
+    static UWidgetComponent* GetPanel(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Panel;
+    }
+
     static FVector OnPanel(APillowStarsPawn& Pawn, const FVector2D& Pixel)
     {
         const FVector2D Local = Pawn.Panel->GetPivot() * PillowPanelLayout::Size - Pixel;
@@ -91,6 +98,36 @@ struct FPillowStarsPanelTestAccess
         return Pawn.Companion->IsPlaced();
     }
 
+    static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        Click(Pawn, Eye, EPillowControl::BedsidePlacement);
+        Test.TestTrue(TEXT("The bedside control enters placement"), Pawn.IsPlacingCompanion());
+        if (!Pawn.IsPlacingCompanion())
+        {
+            return;
+        }
+
+        const double StartingHeight = Pawn.BedsidePlaneZ.GetValue();
+        Click(Pawn, Eye, EPillowControl::BedsideHigher);
+        Test.TestEqual(TEXT("Raise adjusts the candidate plane"), Pawn.BedsidePlaneZ.Get(0.0), StartingHeight + 10.0);
+        Click(Pawn, Eye, EPillowControl::BedsidePlacement);
+        Test.TestFalse(TEXT("Cancel leaves the current companion placement alone"), Pawn.IsPlacingCompanion() || Pawn.IsCompanionOn());
+
+        Click(Pawn, Eye, EPillowControl::BedsidePlacement);
+        FVector Seat = Eye + FVector(170.0, 185.0, 0.0);
+        Seat.Z = Pawn.BedsidePlaneZ.Get(StartingHeight);
+        Point(Pawn, Eye, Seat, true);
+        Test.TestFalse(TEXT("A valid room selection completes placement"), Pawn.IsPlacingCompanion());
+        Test.TestTrue(TEXT("The companion is placed at the selected world location"),
+            Pawn.Companion->IsPlaced() && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1));
+        Pawn.Recenter();
+        Test.TestTrue(TEXT("Repositioning panel does not move the companion"), Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1));
+        Pawn.InvalidateBedsidePlacement();
+        Test.TestFalse(TEXT("Reference-space invalidation clears the companion and stored seat"),
+            Pawn.IsCompanionOn() || Pawn.Companion->IsPlaced() || Pawn.ConfirmedBedsideSeat.IsSet());
+    }
+
     static void PlaceCompanionPreview(APillowStarsPawn& Pawn, const FVector& Eye, const FVector& Seat, bool bShowBed)
     {
         Pawn.Companion->Place(Seat, Eye - Seat, bShowBed);
@@ -135,6 +172,18 @@ struct FPillowStarsPanelTestAccess
     static void CompleteGoodnightFade(APillowStarsPawn& Pawn)
     {
         Pawn.FadeDeadline = FPlatformTime::Seconds() - 1.0;
+        Pawn.Tick(0.0f);
+    }
+
+    static bool IsGoodnightHintVisible(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Goodnight->IsVisible();
+    }
+
+    static void ExpireTimer(APillowStarsPawn& Pawn)
+    {
+        Pawn.CycleTimer();
+        Pawn.TimerDeadline = FPlatformTime::Seconds() - 1.0;
         Pawn.Tick(0.0f);
     }
 };
@@ -225,7 +274,7 @@ bool FCheckDesktopSession::Update()
     }
     APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
     APillowStarsPawn* Pawn = Player ? Cast<APillowStarsPawn>(Player->GetPawn()) : nullptr;
-    UWidgetComponent* Panel = Pawn ? Pawn->FindComponentByClass<UWidgetComponent>() : nullptr;
+    UWidgetComponent* Panel = Pawn ? FPillowStarsPanelTestAccess::GetPanel(*Pawn) : nullptr;
     if (!Test->TestNotNull(TEXT("Bedside panel in the active game world"), Panel))
     {
         return true;
@@ -321,7 +370,8 @@ bool FCheckDesktopSession::Update()
         for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
         {
             PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, Bounds.Control));
-            Check->TestTrue(TEXT("The XR ray picks the visible center of each control"), Pawn->IsControlHovered(Bounds.Control));
+            Check->TestEqual(TEXT("The XR ray picks visible controls and skips inactive height controls"),
+                Pawn->IsControlHovered(Bounds.Control), !PillowPanelLayout::IsBedsideHeightControl(Bounds.Control));
         }
 
         const FVector Noise = PanelTest::Center(*Pawn, EPillowControl::Noise);
@@ -578,6 +628,7 @@ bool FCheckDesktopSession::Update()
         Check->TestTrue(TEXT("Brook ambience can be selected"), Pawn->IsControlSelected(EPillowControl::Brook));
 
         Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
+        PanelTest::CheckBedsidePlacement(*Check, *Pawn);
         PanelTest::Click(*Pawn, Origin, EPillowControl::Companion);
         Check->TestTrue(TEXT("Enabling the companion places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
         Pawn->TogglePanel();
@@ -650,14 +701,28 @@ bool FCheckDesktopSession::Update()
         Check->TestEqual(TEXT("Goodnight clears the timer"), Pawn->GetTimerLabel().ToString(), FString(TEXT("定时")));
         Check->TestTrue(TEXT("Holding the menu shortcut enters goodnight even with the panel hidden"), Pawn->IsEnding());
         Check->TestFalse(TEXT("Goodnight hides the controls"), Panel->IsVisible());
+        Check->TestFalse(TEXT("The goodnight hint waits for fade completion"), PanelTest::IsGoodnightHintVisible(*Pawn));
         const float RoomTransmission = Pawn->GetSliderValue(EPillowControl::BrightnessSlider);
         PanelTest::CompleteGoodnightFade(*Pawn);
         Check->TestFalse(TEXT("Goodnight fade clears the companion"), PanelTest::HasPlacedCompanion(*Pawn));
         Check->TestFalse(TEXT("Goodnight returns the scene to night"), Pawn->IsStarMode());
         Check->TestTrue(TEXT("Goodnight keeps room transmission independent of virtual dimming"),
             PanelTest::HasUnfilteredRoom(*Pawn, RoomTransmission));
+        Check->TestTrue(TEXT("The completed fade shows the headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.25f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        CapturePreview(*Player, TEXT("Goodnight.png"));
         Pawn->ToggleStars();
         Check->TestTrue(TEXT("Selecting a scene starts a new session"), Pawn->IsStarMode() && !Pawn->IsEnding());
+        Check->TestFalse(TEXT("A new session hides the headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));
+        PanelTest::ExpireTimer(*Pawn);
+        Check->TestTrue(TEXT("The timer starts the same goodnight flow"), Pawn->IsEnding());
+        PanelTest::CompleteGoodnightFade(*Pawn);
+        Check->TestTrue(TEXT("The timer shows the same headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));
         return true;
     }));
     return true;

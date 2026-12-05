@@ -43,7 +43,8 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
 {
     switch (Control)
     {
-    case EPillowControl::Move: return LOCTEXT("Move", "按住移动");
+    case EPillowControl::Move: return Session.IsValid() && Session->IsPlacingCompanion()
+        ? LOCTEXT("AimBedside", "指向床侧并确认") : LOCTEXT("Move", "按住移动");
     case EPillowControl::NightScene: return LOCTEXT("NightScene", "夜间");
     case EPillowControl::Stars: return LOCTEXT("Stars", "星空");
     case EPillowControl::RainScene: return LOCTEXT("RainScene", "雨夜");
@@ -53,6 +54,10 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::Rain: return LOCTEXT("Rain", "细雨");
     case EPillowControl::Noise: return LOCTEXT("Noise", "白噪音");
     case EPillowControl::Companion: return LOCTEXT("Companion", "陪伴");
+    case EPillowControl::BedsidePlacement: return Session.IsValid() && Session->IsPlacingCompanion()
+        ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "床侧");
+    case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");
+    case EPillowControl::BedsideHigher: return LOCTEXT("RaiseBedside", "升高");
     case EPillowControl::Ocean: return LOCTEXT("Ocean", "海浪");
     case EPillowControl::Brook: return LOCTEXT("Brook", "溪水");
     case EPillowControl::Crickets: return LOCTEXT("Crickets", "夜虫");
@@ -98,7 +103,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
                         [ SNew(SBorder).BorderImage(&Grip).Padding(0) ]
                     ]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [ SNew(STextBlock).Text(GetControlLabel(Control)).Font(Font(19)).ColorAndOpacity(SecondaryInk) ]
+                    [ SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); }).Font(Font(19)).ColorAndOpacity(SecondaryInk) ]
                 ]
             ]
         ];
@@ -209,8 +214,17 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
 
     for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
     {
+        const EPillowControl Control = Bounds.Control;
         Canvas->AddSlot().Position(FVector2D(Bounds.X, Bounds.Y)).Size(FVector2D(Bounds.Width, Bounds.Height))
-        [ PillowPanelLayout::IsSlider(Bounds.Control) ? MakeSlider(Bounds) : MakeControl(Bounds.Control) ];
+        [
+            SNew(SBox).Visibility_Lambda([WeakSession = Session, Control]
+            {
+                const APillowStarsPawn* Pawn = WeakSession.Get();
+                return PillowPanelLayout::IsBedsideHeightControl(Control) && (!Pawn || !Pawn->IsPlacingCompanion())
+                    ? EVisibility::Collapsed : EVisibility::Visible;
+            })
+            [ PillowPanelLayout::IsSlider(Control) ? MakeSlider(Bounds) : MakeControl(Control) ]
+        ];
     }
 
     ChildSlot

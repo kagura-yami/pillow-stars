@@ -16,6 +16,7 @@ class UPillowStarsPassthrough;
 class UPillowStarsSky;
 class UPillowStarsAtmosphere;
 class UPillowStarsCompanion;
+class UPillowStarsGoodnight;
 class USceneComponent;
 class USoundWave;
 class UStaticMesh;
@@ -63,6 +64,7 @@ public:
     bool IsNoiseOn() const { return bNoise; }
     bool IsRainOn() const { return bRain; }
     bool IsCompanionOn() const { return bCompanion; }
+    bool IsPlacingCompanion() const { return BedsidePlaneZ.IsSet(); }
     FText GetTimerLabel() const;
     FText GetVolumeLabel() const;
     FText GetBrightnessLabel() const;
@@ -101,6 +103,10 @@ private:
     void BuildSky();
     void LeaveGoodnight();
     void SelectScene(EPillowScene NewScene);
+    void ToggleBedsidePlacement();
+    void AdjustBedsideHeight(double Delta);
+    void PlaceCompanion(const FVector& Seat);
+    void InvalidateBedsidePlacement();
     void SynchronizeMode();
     void ApplyEnvironmentBrightness();
     void SetSliderValue(EPillowControl Control, float Value);
@@ -139,6 +145,7 @@ private:
     UPROPERTY() TObjectPtr<UPillowStarsSky> Sky;
     UPROPERTY() TObjectPtr<UPillowStarsAtmosphere> Atmosphere;
     UPROPERTY() TObjectPtr<UPillowStarsCompanion> Companion;
+    UPROPERTY() TObjectPtr<UPillowStarsGoodnight> Goodnight;
     UPROPERTY() TObjectPtr<UPillowStarsPassthrough> PassthroughLayer;
     UPROPERTY() TObjectPtr<UWidgetComponent> Panel;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> PointerDot;
@@ -198,6 +205,11 @@ private:
     bool bNoise = false;
     bool bRain = true;
     bool bCompanion = false;
+    bool bBedsideViewValid = true;
+    TOptional<double> BedsidePlaneZ;
+    double BedsideStartEyeZ = 0.0;
+    TOptional<FVector> ConfirmedBedsideSeat;
+    FTransform BedsideTrackingToWorld = FTransform::Identity;
     bool bEnding = false;
     int32 TimerMinutes = 0;
     float Volume = 0.45f;
