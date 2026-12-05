@@ -1,0 +1,1249 @@
+#include "PillowStarsGameMode.h"
+
+#include "PillowStarsAtmosphere.h"
+#include "PillowStarsCompanion.h"
+#include "PillowStarsOS6Reality.h"
+#include "PillowStarsPanel.h"
+#include "PillowStarsPassthrough.h"
+#include "PillowStarsSky.h"
+#include "Camera/CameraComponent.h"
+#include "Components/AudioComponent.h"
+#include "Components/InputComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/StaticMesh.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedPlayerInput.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/PlatformTime.h"
+#include "InputAction.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "MotionControllerComponent.h"
+#include "OpenXRBlueprintFunctionLibrary.h"
+#include "Sound/SoundWave.h"
+
+#if PLATFORM_ANDROID
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/WorldSettings.h"
+#include "HeadMountedDisplayFunctionLibrary.h"
+#include "IOpenXRHMD.h"
+#include "IXRTrackingSystem.h"
+#include "Misc/App.h"
+#include "OpenXRCore.h"
+#endif
+
+#define LOCTEXT_NAMESPACE "PillowStars"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPillowPanel, Log, All);
+
+namespace
+{
+constexpr float ControlDistance = 145.0f;
+constexpr double GoodnightFadeSeconds = 5.0;
+constexpr double PanelShortcutHoldSeconds = 0.85;
+constexpr float PointerReach = 420.0f;
+constexpr double DefaultPanelScale = 0.084;
+constexpr double MinimumPanelDistance = 80.0;
+constexpr double MaximumPanelDistance = 310.0;
+constexpr double MinimumPanelScale = DefaultPanelScale * 0.65;
+constexpr double MaximumPanelScale = DefaultPanelScale * 1.6;
+const FName TintParameter(TEXT("Tint"));
+constexpr float GrabHoldTime = 0.24f;
+constexpr double ControllerReleaseGrace = 0.045;
+constexpr EPillowControl RecordingControls[] = {EPillowControl::Ocean, EPillowControl::Brook, EPillowControl::Crickets};
+const TCHAR* const RecordingAssets[] = {TEXT("S_Ocean"), TEXT("S_Brook"), TEXT("S_Crickets")};
+
+#if PLATFORM_ANDROID
+bool SupportsPassthroughBlend(IOpenXRHMD& Hmd)
+{
+    uint32 Count = 0;
+    XrEnvironmentBlendMode Modes[3];
+    const XrResult Result = OpenXRDynamicAPI::xrEnumerateEnvironmentBlendModes(
+        Hmd.GetInstance(), Hmd.GetSystem(), XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, UE_ARRAY_COUNT(Modes), &Count, Modes);
+    return XR_SUCCEEDED(Result) && MakeArrayView(Modes, Count).Contains(XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND);
+}
+#endif
+
+FLinearColor Tint(const TCHAR* Hex)
+{
+    return FLinearColor(FColor::FromHex(Hex));
+}
+
+void SetSound(UAudioComponent* Audio, const TCHAR* Name)
+{
+    const FString Path = FString::Printf(TEXT("/Game/PillowStars/Audio/%s.%s"), Name, Name);
+    Audio->SetSound(LoadObject<USoundWave>(nullptr, *Path));
+}
+
+void SetSpatialSound(UAudioComponent* Audio, float Radius)
+{
+    Audio->bOverrideAttenuation = true;
+    Audio->AttenuationOverrides.bSpatialize = true;
+    Audio->AttenuationOverrides.AttenuationShapeExtents = FVector(Radius, 0, 0);
+    Audio->AttenuationOverrides.FalloffDistance = 600;
+}
+
+UInputAction* LoadBedsideAction(const TCHAR* Name)
+{
+    return LoadObject<UInputAction>(nullptr, *FString::Printf(TEXT("/Game/PillowStars/Input/%s.%s"), Name, Name));
+}
+
+double ApplyStickDeadZone(double Axis)
+{
+    constexpr double DeadZone = 0.18;
+    const double Strength = FMath::GetMappedRangeValueClamped(FVector2D(DeadZone, 1.0), FVector2D(0.0, 1.0), FMath::Abs(Axis));
+    return FMath::Sign(Axis) * Strength;
+}
+}
+
+APillowStarsGameMode::APillowStarsGameMode()
+{
+    DefaultPawnClass = APillowStarsPawn::StaticClass();
+}
+
+APillowStarsPawn::APillowStarsPawn()
+{
+    PrimaryActorTick.bCanEverTick = true;
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("RoomOrigin")));
+
+    View = CreateDefaultSubobject<UCameraComponent>(TEXT("View"));
+    View->SetupAttachment(GetRootComponent());
+    View->SetFieldOfView(82.0f);
+
+    Sky = CreateDefaultSubobject<UPillowStarsSky>(TEXT("Sky"));
+    Sky->SetupAttachment(GetRootComponent());
+    Atmosphere = CreateDefaultSubobject<UPillowStarsAtmosphere>(TEXT("Atmosphere"));
+    Atmosphere->SetupAttachment(GetRootComponent());
+    Companion = CreateDefaultSubobject<UPillowStarsCompanion>(TEXT("Companion"));
+    Companion->SetupAttachment(GetRootComponent());
+
+    LeftAim = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("LeftHandAim"));
+    LeftAim->SetupAttachment(GetRootComponent());
+    LeftAim->SetTrackingMotionSource(TEXT("LeftAim"));
+    RightAim = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("RightHandAim"));
+    RightAim->SetupAttachment(GetRootComponent());
+    RightAim->SetTrackingMotionSource(TEXT("RightAim"));
+    LeftGrip = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("LeftHandGrip"));
+    LeftGrip->SetupAttachment(GetRootComponent());
+    LeftGrip->SetTrackingMotionSource(TEXT("LeftGrip"));
+    RightGrip = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("RightHandGrip"));
+    RightGrip->SetupAttachment(GetRootComponent());
+    RightGrip->SetTrackingMotionSource(TEXT("RightGrip"));
+
+    Controls = CreateDefaultSubobject<USceneComponent>(TEXT("Controls"));
+    Controls->SetupAttachment(GetRootComponent());
+
+    Panel = CreateDefaultSubobject<UWidgetComponent>(TEXT("BedsideControls"));
+    Panel->SetupAttachment(Controls);
+    Panel->SetRelativeRotation(FRotator(0, 180, 0));
+    Panel->SetRelativeScale3D(FVector(DefaultPanelScale));
+    Panel->SetDrawSize(PillowPanelLayout::Size);
+    Panel->SetWidgetSpace(EWidgetSpace::World);
+    Panel->SetBlendMode(EWidgetBlendMode::Masked);
+    Panel->SetVisibility(false);
+    Panel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+    Noise = CreateDefaultSubobject<UAudioComponent>(TEXT("WhiteNoise"));
+    Noise->SetupAttachment(GetRootComponent());
+    Noise->bAutoActivate = false;
+    Rain = CreateDefaultSubobject<UAudioComponent>(TEXT("BedsideRain"));
+    Rain->SetupAttachment(GetRootComponent());
+    Rain->SetRelativeLocation(FVector(145, -65, 20));
+    Rain->bAutoActivate = false;
+    SetSpatialSound(Rain, 250);
+    Purr = CreateDefaultSubobject<UAudioComponent>(TEXT("CatPurr"));
+    Purr->SetupAttachment(GetRootComponent());
+    Purr->SetRelativeLocation(FVector(105, 48, -36));
+    Purr->bAutoActivate = false;
+    SetSpatialSound(Purr, 230);
+}
+
+void APillowStarsPawn::BeginPlay()
+{
+    Super::BeginPlay();
+
+#if PLATFORM_ANDROID
+    bOS6Preview = PillowStarsOS6Reality::IsEnabled();
+    if (bOS6Preview)
+    {
+        Brightness = 0.35f;
+    }
+#endif
+    Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    TintMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Tint.M_Tint"));
+    BuildSky();
+    Atmosphere->Build(bOS6Preview ? 1.8f : 1.0f);
+    Companion->Build();
+    PointerMaterial = MakeTint(Tint(TEXT("C7C8CA")));
+    PointerDot = AddPart(GetRootComponent(), Sphere, FVector::ZeroVector, FVector(0.9), FRotator::ZeroRotator, PointerMaterial);
+    PointerDot->SetVisibility(false);
+    UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    PointerBeam = AddPart(GetRootComponent(), Cube, FVector::ZeroVector, FVector::OneVector, FRotator::ZeroRotator,
+        MakeTint(Tint(TEXT("777984"))));
+    PointerBeam->SetVisibility(false);
+    Panel->SetSlateWidget(SNew(SPillowStarsPanel).Session(this));
+    SetSound(Noise, TEXT("S_WhiteNoise"));
+    SetSound(Rain, TEXT("S_Rain"));
+    SetSound(Purr, TEXT("S_Purr"));
+    for (const TCHAR* Asset : RecordingAssets)
+    {
+        UAudioComponent* Recording = NewObject<UAudioComponent>(this);
+        Recording->bAutoActivate = false;
+        Recording->SetupAttachment(GetRootComponent());
+        SetSound(Recording, Asset);
+        Recording->RegisterComponent();
+        Recordings.Add(Recording);
+    }
+
+#if !PLATFORM_ANDROID
+    View->bLockToHmd = false;
+    if (APlayerController* Player = Cast<APlayerController>(GetController()))
+    {
+        Player->bShowMouseCursor = true;
+        FInputModeGameAndUI InputMode;
+        InputMode.SetHideCursorDuringCapture(false);
+        Player->SetInputMode(InputMode);
+    }
+#endif
+
+    PositionControls();
+    SynchronizeMode();
+    StartTrack(Rain, bRain);
+}
+
+void APillowStarsPawn::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    const double Now = FPlatformTime::Seconds();
+    bool bViewValid = true;
+
+#if PLATFORM_ANDROID
+    IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr;
+    const bool bHasXR = Hmd && Hmd->IsRunning();
+    const bool bXRHasFocus = bHasXR && (!FApp::UseVRFocus() || FApp::HasVRFocus());
+    bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition();
+    if (!bXRHasFocus)
+    {
+        CancelPanelShortcut();
+    }
+    if (bHasXR != bDeviceXR)
+    {
+        bDeviceXR = bHasXR;
+        bCanPassthrough = bHasXR && SupportsPassthroughBlend(*Hmd);
+        if (bHasXR)
+        {
+            PillowStarsOS6Reality::LogRuntimeCapabilities(*Hmd);
+            PositionControls();
+            bool bSupported = false;
+            bool bHasColor = false;
+            bool bHasDepth = false;
+            if (UPassthroughFunctionLibraryPICO::GetSupportedPassthroughPICO(bSupported, bHasColor, bHasDepth) && bSupported)
+            {
+                PassthroughLayer = NewObject<UPillowStarsPassthrough>(this);
+                PassthroughLayer->SetupAttachment(GetRootComponent());
+                PassthroughLayer->SetRoomTransmission(bOS6Preview ? 1.0f : Brightness);
+                PassthroughLayer->RegisterComponent();
+            }
+        }
+        else if (PassthroughLayer)
+        {
+            PassthroughLayer->DestroyComponent();
+            PassthroughLayer = nullptr;
+        }
+        SynchronizeMode();
+    }
+    UpdateXRInteraction(DeltaSeconds, Now);
+#else
+    UpdateMousePanel(false, false, DeltaSeconds);
+#endif
+
+    if (PanelShortcutDeadline > 0.0 && Now >= PanelShortcutDeadline)
+    {
+        CancelPanelShortcut();
+        EndSession();
+    }
+    if (TimerDeadline > 0.0 && Now >= TimerDeadline)
+    {
+        EndSession();
+    }
+    if (FadeDeadline > 0.0)
+    {
+        const float Remaining = static_cast<float>(FMath::Clamp((FadeDeadline - Now) / GoodnightFadeSeconds, 0.0, 1.0));
+        const float Fade = FMath::SmoothStep(0.0f, 1.0f, Remaining);
+        Sky->SetSessionFade(Fade);
+        Atmosphere->SetSessionFade(Fade);
+        Companion->SetSessionFade(Fade);
+        if (Remaining == 0.0f)
+        {
+            FadeDeadline = 0.0;
+            bCompanion = false;
+            Companion->Clear();
+            Scene = EPillowScene::Night;
+            SynchronizeMode();
+        }
+    }
+    if (IsStarMode())
+    {
+        Sky->Advance(DeltaSeconds, View->GetForwardVector());
+    }
+    Atmosphere->Advance(DeltaSeconds);
+    Companion->Advance(DeltaSeconds, View->GetComponentLocation(), bViewValid);
+}
+
+bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, double Now)
+{
+    constexpr float ReleaseThreshold = 0.18f;
+    constexpr float PressThreshold = 0.34f;
+    if (!bTracked)
+    {
+        *this = {};
+        return false;
+    }
+    if (!bArmed)
+    {
+        bArmed = Value <= ReleaseThreshold;
+        return false;
+    }
+
+    if (!bDown)
+    {
+        bDown = Value >= PressThreshold;
+        return bDown;
+    }
+    if (Value >= ReleaseThreshold)
+    {
+        ReleaseAt = 0.0;
+    }
+    else if (ReleaseAt == 0.0)
+    {
+        ReleaseAt = Now + ControllerReleaseGrace;
+    }
+    else if (Now >= ReleaseAt)
+    {
+        bDown = false;
+        ReleaseAt = 0.0;
+    }
+    return false;
+}
+
+#if PLATFORM_ANDROID
+void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
+{
+    if (!bDeviceXR || (FApp::UseVRFocus() && !FApp::HasVRFocus()))
+    {
+        HandInputs[0] = {};
+        HandInputs[1] = {};
+        ActiveHand = INDEX_NONE;
+        CancelPanelPointer();
+        return;
+    }
+
+    struct FHandRay
+    {
+        FVector Origin = FVector::ZeroVector;
+        FVector Direction = FVector::ForwardVector;
+        bool bTracked = false;
+        bool bFromHand = false;
+        bool bFromControllerAim = false;
+        EPanelPress Pressed = EPanelPress::None;
+    };
+
+    const APlayerController* Player = Cast<APlayerController>(GetController());
+    const UEnhancedPlayerInput* Input = Player ? Cast<UEnhancedPlayerInput>(Player->PlayerInput) : nullptr;
+    const UInputAction* SelectActions[] = {LeftSelect.Get(), RightSelect.Get()};
+    const UInputAction* GripActions[] = {LeftSqueeze.Get(), RightSqueeze.Get()};
+    const UInputAction* StickActions[] = {LeftPanelStick.Get(), RightPanelStick.Get()};
+    const UMotionControllerComponent* AimSources[] = {LeftAim.Get(), RightAim.Get()};
+    const UMotionControllerComponent* GripSources[] = {LeftGrip.Get(), RightGrip.Get()};
+    const EControllerHand Hands[] = {EControllerHand::Left, EControllerHand::Right};
+    FHandRay Rays[2];
+    const float UnitsPerCentimeter = GetWorldSettings()->WorldToMeters * 0.01f;
+    const bool bPanelVisible = Panel->IsVisible();
+    int32 SelectingHand = INDEX_NONE;
+    bool bRevealPanel = false;
+    bool bRecenterPanel = false;
+
+    const auto UpdateButton = [Input, Now](const UInputAction* Action, FAnalogPanelButton& Button, bool bTracked)
+    {
+        const float Value = Input && Action ? Input->GetActionValue(Action).Get<float>() : 0.0f;
+        return Button.Update(Value, bTracked && Input && Action, Now);
+    };
+
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Hands); ++Index)
+    {
+        FHandInput& HandInput = HandInputs[Index];
+        FHandRay& Ray = Rays[Index];
+        const UMotionControllerComponent* Aim = AimSources[Index];
+        const UMotionControllerComponent* Grip = GripSources[Index];
+        const bool bControllerTracked = Aim->IsTracked() || Grip->IsTracked();
+        const bool bTriggerPressed = UpdateButton(SelectActions[Index], HandInput.Trigger, bControllerTracked);
+        const bool bGripPressed = UpdateButton(GripActions[Index], HandInput.Grip, bControllerTracked);
+        bool bPinchPressed = false;
+
+        FXRHandTrackingState Tracking;
+        UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
+        const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
+        const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
+        const bool bHandTracked = Tracking.bValid && Tracking.TrackingStatus == ETrackingStatus::Tracked
+            && Tracking.HandKeyLocations.Num() == EHandKeypointCount;
+        if (bHandTracked)
+        {
+            const double Gap = FVector::Distance(Tracking.HandKeyLocations[Thumb], Tracking.HandKeyLocations[Finger]);
+            if (Gap >= 3.7 * UnitsPerCentimeter)
+            {
+                HandInput.bPinchArmed = true;
+                HandInput.bPinchDown = false;
+                HandInput.RevealAt = 0.0;
+            }
+            else if (HandInput.bPinchArmed && !HandInput.bPinchDown && Gap <= 2.45 * UnitsPerCentimeter)
+            {
+                HandInput.bPinchDown = true;
+                HandInput.RevealAt = bPanelVisible ? 0.0 : Now + 0.55;
+                bPinchPressed = true;
+            }
+        }
+        else
+        {
+            HandInput.bPinchArmed = false;
+            HandInput.bPinchDown = false;
+            HandInput.RevealAt = 0.0;
+        }
+
+        const bool bUsingHand = CapturedHand == Index ? CapturedPress == EPanelPress::Pinch
+            : bHandTracked && !HandInput.Trigger.bDown && !HandInput.Grip.bDown;
+        if (bUsingHand && bHandTracked)
+        {
+            const FVector Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
+            const FVector Wrist = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Wrist)];
+            const FVector Knuckle = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::IndexProximal)];
+            Ray.Origin = Knuckle;
+            Ray.Direction = (Knuckle - (Palm + Wrist) * 0.5).GetSafeNormal();
+            Ray.bTracked = !Ray.Direction.ContainsNaN() && !Ray.Direction.IsNearlyZero();
+            Ray.bFromHand = Ray.bTracked;
+        }
+        else if (!bUsingHand && bControllerTracked)
+        {
+            const bool bUseAim = Aim->IsTracked()
+                && (CapturedHand != Index || bCapturedAimRay || !Grip->IsTracked());
+            const UMotionControllerComponent* PoseSource = bUseAim ? Aim : Grip;
+            if (PoseSource->IsTracked())
+            {
+                Ray.Origin = PoseSource->GetComponentLocation();
+                Ray.Direction = PoseSource->GetForwardVector();
+                Ray.bTracked = true;
+                Ray.bFromControllerAim = bUseAim;
+            }
+        }
+
+        if (!bPanelVisible && (bTriggerPressed || (HandInput.RevealAt > 0.0 && Now >= HandInput.RevealAt)))
+        {
+            HandInput.RevealAt = 0.0;
+            bRevealPanel = true;
+        }
+        if (bGripPressed && bPanelVisible && Ray.bTracked && !Ray.bFromHand
+            && TracePanel(Ray.Origin, Ray.Direction).bOnPanel)
+        {
+            Ray.Pressed = EPanelPress::Grip;
+        }
+        else if (bTriggerPressed && Ray.bTracked && !Ray.bFromHand)
+        {
+            Ray.Pressed = EPanelPress::Trigger;
+        }
+        else if (bPinchPressed && Ray.bFromHand)
+        {
+            Ray.Pressed = EPanelPress::Pinch;
+        }
+        else if (bGripPressed)
+        {
+            bRecenterPanel = true;
+        }
+        if (Ray.Pressed != EPanelPress::None)
+        {
+            SelectingHand = Index;
+        }
+    }
+
+    const bool bRecenterRequested = bRecenterPanel && SelectingHand == INDEX_NONE && CapturedHand == INDEX_NONE;
+    if (bRecenterRequested)
+    {
+        Recenter();
+    }
+
+    if (!bPanelVisible)
+    {
+        CancelPanelPointer();
+        ActiveHand = INDEX_NONE;
+        if (bRevealPanel || bRecenterRequested)
+        {
+            TogglePanel();
+        }
+        return;
+    }
+
+    if (CapturedHand != INDEX_NONE && !Rays[CapturedHand].bTracked)
+    {
+        HandInputs[CapturedHand] = {};
+        CancelPanelPointer();
+        SelectingHand = INDEX_NONE;
+    }
+
+    int32 AimingHand = CapturedHand != INDEX_NONE ? CapturedHand : SelectingHand;
+    if (AimingHand == INDEX_NONE)
+    {
+        AimingHand = ActiveHand != INDEX_NONE && Rays[ActiveHand].bTracked ? ActiveHand : (Rays[1].bTracked ? 1 : 0);
+        const int32 OtherHand = 1 - AimingHand;
+        if (Rays[OtherHand].bTracked && (!Rays[AimingHand].bTracked
+            || (!TracePanel(Rays[AimingHand].Origin, Rays[AimingHand].Direction).bOnPanel
+                && TracePanel(Rays[OtherHand].Origin, Rays[OtherHand].Direction).bOnPanel)))
+        {
+            AimingHand = OtherHand;
+        }
+    }
+
+    const FHandRay& Ray = Rays[AimingHand];
+    if (!Ray.bTracked)
+    {
+        CancelPanelPointer();
+        ActiveHand = INDEX_NONE;
+        return;
+    }
+
+    const bool bPressed = CapturedHand == INDEX_NONE && SelectingHand != INDEX_NONE;
+    const float Blend = AimingHand == ActiveHand && !bPressed ? 1.0f - FMath::Exp(-45.0f * DeltaSeconds) : 1.0f;
+    SmoothedRayOrigin = FMath::Lerp(SmoothedRayOrigin, Ray.Origin, Blend);
+    SmoothedRayDirection = FMath::Lerp(SmoothedRayDirection, Ray.Direction, Blend).GetSafeNormal();
+    ActiveHand = AimingHand;
+
+    const FHandInput& HandInput = HandInputs[AimingHand];
+    const bool bHeld = (CapturedPress == EPanelPress::Trigger && HandInput.Trigger.bDown)
+        || (CapturedPress == EPanelPress::Grip && HandInput.Grip.bDown)
+        || (CapturedPress == EPanelPress::Pinch && HandInput.bPinchDown);
+    const bool bReleased = CapturedHand != INDEX_NONE && !bHeld;
+    const EPanelPress Press = CapturedHand != INDEX_NONE ? CapturedPress : Ray.Pressed;
+    // Keep the grabbed point attached to the same tracked ray used to select the panel.
+    const FTransform Pose(Ray.Direction.Rotation(), Ray.Origin);
+    if (CapturedHand != INDEX_NONE && Press != EPanelPress::Pinch && Ray.bFromControllerAim != bCapturedAimRay)
+    {
+        if (!bDragging)
+        {
+            CancelPanelPointer();
+            return;
+        }
+        RebasePanelGrab(Pose);
+        bCapturedAimRay = Ray.bFromControllerAim;
+        SmoothedRayOrigin = Ray.Origin;
+        SmoothedRayDirection = Ray.Direction;
+    }
+    const UInputAction* StickAction = bHeld && (Press == EPanelPress::Trigger || Press == EPanelPress::Grip)
+        ? StickActions[AimingHand] : nullptr;
+    const FVector2D PanelStick = Input && StickAction ? Input->GetActionValue(StickAction).Get<FVector2D>() : FVector2D::ZeroVector;
+    UpdatePanelRay(SmoothedRayOrigin, SmoothedRayDirection, bPressed, bReleased, true, DeltaSeconds,
+        &Pose, Press == EPanelPress::Grip, PanelStick);
+    if (bPressed && bPanelPressActive)
+    {
+        CapturedHand = AimingHand;
+        CapturedPress = Press;
+        bCapturedAimRay = Ray.bFromControllerAim;
+    }
+}
+#endif
+
+APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, const FVector& Direction) const
+{
+    FPanelHit Hit;
+    const FTransform& Transform = Panel->GetComponentTransform();
+    const FVector Normal = Transform.GetUnitAxis(EAxis::X);
+    const double Facing = FVector::DotProduct(Direction, Normal);
+    if (Facing >= -0.001)
+    {
+        return Hit;
+    }
+
+    Hit.Distance = FVector::DotProduct(Transform.GetLocation() - Origin, Normal) / Facing;
+    if (Hit.Distance < 0.0 || Hit.Distance > PointerReach)
+    {
+        return Hit;
+    }
+
+    Hit.Point = Origin + Direction * Hit.Distance;
+    const FVector Local = Transform.InverseTransformPosition(Hit.Point);
+    Hit.Pixel = FVector2D(-Local.Y, -Local.Z) + PillowPanelLayout::Size * Panel->GetPivot();
+    Hit.bOnPlane = true;
+    Hit.bOnPanel = Hit.Pixel.X >= 0.0 && Hit.Pixel.Y >= 0.0
+        && Hit.Pixel.X < PillowPanelLayout::Size.X && Hit.Pixel.Y < PillowPanelLayout::Size.Y;
+    Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel);
+    return Hit;
+}
+
+void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
+    bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose, bool bImmediateGrab,
+    const FVector2D& PanelStick)
+{
+    FPanelHit Hit = TracePanel(Origin, Direction);
+    HoveredControl = Hit.Control;
+    if (bPressed && !bPanelPressActive && Hit.bOnPanel)
+    {
+        bPanelPressActive = true;
+        PressedControl = bImmediateGrab ? EPillowControl::Move : Hit.Control;
+        HeldSeconds = 0.0f;
+        GrabDistance = Hit.Distance;
+        GrabStartPosition = Controls->GetComponentLocation();
+        bGrabHasPose = TrackingPose != nullptr;
+        if (TrackingPose)
+        {
+            RebasePanelGrab(*TrackingPose);
+        }
+        else
+        {
+            GrabDepthOffset = 0.0;
+            GrabOffset = GrabStartPosition - Hit.Point;
+        }
+    }
+
+    const bool bSliding = bPanelPressActive && PillowPanelLayout::IsSlider(PressedControl);
+    if (bSliding && Hit.bOnPlane && !bReleased)
+    {
+        SetSliderValue(PressedControl, PillowPanelLayout::SliderFraction(PressedControl, Hit.Pixel.X));
+    }
+    if (bPanelPressActive && !bSliding && !bPressed && !bReleased)
+    {
+        HeldSeconds += DeltaSeconds;
+    }
+    if (bPanelPressActive && !bSliding && !bDragging && !bReleased
+        && (bImmediateGrab || PressedControl == EPillowControl::Move || HeldSeconds >= GrabHoldTime))
+    {
+        bDragging = true;
+        UE_LOG(LogPillowPanel, Display, TEXT("Bedside panel grab started (%s)."), bGrabHasPose ? TEXT("tracked pose") : TEXT("ray"));
+    }
+
+    if (bDragging && !bPressed && !bReleased && (!bGrabHasPose || TrackingPose))
+    {
+        const FQuat CurrentRotation = Controls->GetComponentQuat();
+        FVector DesiredLocation = bGrabHasPose
+            ? TrackingPose->TransformPositionNoScale(GrabOffset)
+            : Origin + Direction * GrabDistance + GrabOffset;
+        const FVector ViewLocation = View->GetComponentLocation();
+        const double StickSeconds = FMath::Min(DeltaSeconds, 0.05f);
+        const double DepthInput = ApplyStickDeadZone(PanelStick.Y);
+        if (DepthInput != 0.0 || GrabDepthOffset != 0.0)
+        {
+            constexpr double DepthSpeed = 100.0;
+            const FVector FromView = DesiredLocation - ViewLocation;
+            const double Distance = FromView.Size();
+            const double TargetDistance = FMath::Clamp(Distance + GrabDepthOffset + DepthInput * DepthSpeed * StickSeconds,
+                MinimumPanelDistance, MaximumPanelDistance);
+            GrabDepthOffset = TargetDistance - Distance;
+            DesiredLocation = ViewLocation + FromView.GetSafeNormal(UE_SMALL_NUMBER, View->GetForwardVector()) * TargetDistance;
+        }
+        const double ScaleInput = ApplyStickDeadZone(PanelStick.X);
+        if (ScaleInput != 0.0)
+        {
+            constexpr double ScaleSpeed = 1.15;
+            const double Scale = FMath::Clamp(
+                Panel->GetRelativeScale3D().X * FMath::Exp(ScaleInput * ScaleSpeed * StickSeconds),
+                MinimumPanelScale, MaximumPanelScale);
+            Panel->SetRelativeScale3D(FVector(Scale));
+        }
+        const FQuat DesiredRotation = (DesiredLocation - ViewLocation).Rotation().Quaternion();
+        const float Blend = 1.0f - FMath::Exp(-25.0f * DeltaSeconds);
+        const FQuat Rotation = FQuat::Slerp(CurrentRotation, DesiredRotation, Blend);
+        const FVector Position = FMath::Lerp(Controls->GetComponentLocation(), DesiredLocation, Blend);
+        Controls->SetWorldLocationAndRotation(Position, Rotation);
+        bPanelMoved = true;
+        Hit = TracePanel(Origin, Direction);
+        HoveredControl = Hit.Control;
+    }
+
+    if (bReleased)
+    {
+        const EPillowControl ReleasedControl = PressedControl;
+        const bool bLetGoOfPanel = bDragging;
+        bDragging = false;
+        bPanelPressActive = false;
+        PressedControl = EPillowControl::None;
+        CapturedHand = INDEX_NONE;
+        CapturedPress = EPanelPress::None;
+        bCapturedAimRay = false;
+        if (bLetGoOfPanel)
+        {
+            UE_LOG(LogPillowPanel, Display, TEXT("Bedside panel moved %.1f cm (distance %.0f cm, scale %.0f%%)."),
+                FVector::Distance(GrabStartPosition, Controls->GetComponentLocation()),
+                FVector::Distance(View->GetComponentLocation(), Controls->GetComponentLocation()),
+                Panel->GetRelativeScale3D().X * 100.0 / DefaultPanelScale);
+        }
+        else if (!bSliding && ReleasedControl != EPillowControl::None && ReleasedControl == Hit.Control)
+        {
+            ActivateControl(ReleasedControl);
+            if (!Panel->IsVisible())
+            {
+                return;
+            }
+        }
+    }
+
+    const bool bShowDot = bShowBeam || Hit.bOnPanel || bDragging || bSliding;
+    PointerDot->SetVisibility(bShowDot);
+    PointerBeam->SetVisibility(bShowBeam);
+    if (!bShowDot)
+    {
+        return;
+    }
+
+    const FVector End = Hit.bOnPanel || (bSliding && Hit.bOnPlane) ? Hit.Point
+        : Origin + Direction * (bDragging ? GrabDistance : 165.0);
+    const FVector TowardView = (View->GetComponentLocation() - End).GetSafeNormal();
+    const bool bTargeted = Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
+    PointerDot->SetWorldLocation(End + TowardView * 0.9);
+    PointerDot->SetWorldScale3D(FVector(bTargeted ? 0.015 : 0.009));
+    PointerMaterial->SetVectorParameterValue(TintParameter, Tint(bTargeted ? TEXT("F0D5B5") : TEXT("C7C8CA")));
+
+    if (bShowBeam)
+    {
+        const FVector Start = Origin + Direction * 6.0;
+        const double Length = FVector::Distance(Start, End);
+        PointerBeam->SetWorldLocationAndRotation((Start + End) * 0.5, Direction.Rotation());
+        PointerBeam->SetWorldScale3D(FVector(Length / 100.0, 0.0026, 0.0026));
+    }
+}
+
+void APillowStarsPawn::RebasePanelGrab(const FTransform& TrackingPose)
+{
+    GrabOffset = TrackingPose.InverseTransformPositionNoScale(Controls->GetComponentLocation());
+    GrabDepthOffset = 0.0;
+}
+
+void APillowStarsPawn::UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds)
+{
+    if (!Panel->IsVisible())
+    {
+        return;
+    }
+
+    APlayerController* Player = Cast<APlayerController>(GetController());
+    FVector Origin, Direction;
+    if (Player && Player->DeprojectMousePositionToWorld(Origin, Direction))
+    {
+        UpdatePanelRay(Origin, Direction, bPressed, bReleased, false, DeltaSeconds);
+    }
+    else
+    {
+        CancelPanelPointer();
+    }
+}
+
+void APillowStarsPawn::CancelPanelPointer()
+{
+    HoveredControl = EPillowControl::None;
+    PressedControl = EPillowControl::None;
+    bPanelPressActive = false;
+    bDragging = false;
+    bMouseDown = false;
+    CapturedHand = INDEX_NONE;
+    CapturedPress = EPanelPress::None;
+    bCapturedAimRay = false;
+    PointerDot->SetVisibility(false);
+    PointerBeam->SetVisibility(false);
+}
+
+void APillowStarsPawn::ActivateControl(EPillowControl Control)
+{
+    UE_LOG(LogPillowPanel, Display, TEXT("Bedside control confirmed: %d."), static_cast<int32>(Control));
+    switch (Control)
+    {
+    case EPillowControl::Stars: SelectScene(EPillowScene::Stars); break;
+    case EPillowControl::NightScene: UseNightMode(); break;
+    case EPillowControl::RainScene: SelectScene(EPillowScene::Rain); break;
+    case EPillowControl::MoonScene: SelectScene(EPillowScene::Moon); break;
+    case EPillowControl::Constellations: ToggleConstellations(); break;
+    case EPillowControl::Meteors: PlayMeteorShower(); break;
+    case EPillowControl::Rain: ToggleRain(); break;
+    case EPillowControl::Noise: ToggleNoise(); break;
+    case EPillowControl::Companion: ToggleCompanion(); break;
+    case EPillowControl::Timer: CycleTimer(); break;
+    case EPillowControl::Ocean:
+    case EPillowControl::Brook:
+    case EPillowControl::Crickets: ToggleRecording(Control); break;
+    case EPillowControl::Goodnight: EndSession(); break;
+    case EPillowControl::Close: TogglePanel(); break;
+    default: break;
+    }
+}
+
+bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
+{
+    switch (Control)
+    {
+    case EPillowControl::Stars: return IsStarMode();
+    case EPillowControl::NightScene: return Scene == EPillowScene::Night;
+    case EPillowControl::RainScene: return Scene == EPillowScene::Rain;
+    case EPillowControl::MoonScene: return Scene == EPillowScene::Moon;
+    case EPillowControl::Constellations: return AreConstellationsVisible();
+    case EPillowControl::Rain: return IsRainOn();
+    case EPillowControl::Noise: return IsNoiseOn();
+    case EPillowControl::Companion: return IsCompanionOn();
+    case EPillowControl::Timer: return TimerMinutes > 0;
+    case EPillowControl::Ocean:
+    case EPillowControl::Brook:
+    case EPillowControl::Crickets: return ActiveRecording == Control;
+    default: return false;
+    }
+}
+
+void APillowStarsPawn::SetupPlayerInputComponent(UInputComponent* Input)
+{
+    Super::SetupPlayerInputComponent(Input);
+    Input->BindAction(TEXT("Select"), IE_Pressed, this, &APillowStarsPawn::SelectPressed);
+    Input->BindAction(TEXT("Select"), IE_Released, this, &APillowStarsPawn::SelectReleased);
+    Input->BindAction(TEXT("Night"), IE_Pressed, this, &APillowStarsPawn::UseNightMode);
+    Input->BindAction(TEXT("Stars"), IE_Pressed, this, &APillowStarsPawn::ToggleStars);
+    Input->BindAction(TEXT("Constellations"), IE_Pressed, this, &APillowStarsPawn::ToggleConstellations);
+    Input->BindAction(TEXT("MeteorShower"), IE_Pressed, this, &APillowStarsPawn::PlayMeteorShower);
+    Input->BindAction(TEXT("WhiteNoise"), IE_Pressed, this, &APillowStarsPawn::ToggleNoise);
+    Input->BindAction(TEXT("Rain"), IE_Pressed, this, &APillowStarsPawn::ToggleRain);
+    Input->BindAction(TEXT("Companion"), IE_Pressed, this, &APillowStarsPawn::ToggleCompanion);
+    Input->BindAction(TEXT("Timer"), IE_Pressed, this, &APillowStarsPawn::CycleTimer);
+    Input->BindAction(TEXT("Recenter"), IE_Pressed, this, &APillowStarsPawn::Recenter);
+    Input->BindAction(TEXT("Panel"), IE_Pressed, this, &APillowStarsPawn::TogglePanel);
+    Input->BindAction(TEXT("Quiet"), IE_Pressed, this, &APillowStarsPawn::EndSession);
+    Input->BindAction(TEXT("VolumeUp"), IE_Pressed, this, &APillowStarsPawn::IncreaseVolume);
+    Input->BindAction(TEXT("VolumeDown"), IE_Pressed, this, &APillowStarsPawn::DecreaseVolume);
+
+#if PLATFORM_ANDROID
+    if (PillowStarsOS6Reality::IsEnabled())
+    {
+        Input->BindKey(EKeys::LeftBracket, IE_Pressed, this, &APillowStarsPawn::DarkenRoom);
+        Input->BindKey(EKeys::RightBracket, IE_Pressed, this, &APillowStarsPawn::BrightenRoom);
+        Input->BindKey(EKeys::Seven, IE_Pressed, this, &APillowStarsPawn::UseRainMode);
+        Input->BindKey(EKeys::Eight, IE_Pressed, this, &APillowStarsPawn::UseMoonMode);
+    }
+#endif
+
+    if (UEnhancedInputComponent* XRInput = Cast<UEnhancedInputComponent>(Input))
+    {
+        LeftSelect = LoadBedsideAction(TEXT("IA_LeftSelect"));
+        RightSelect = LoadBedsideAction(TEXT("IA_RightSelect"));
+        LeftSqueeze = LoadBedsideAction(TEXT("IA_LeftSqueeze"));
+        RightSqueeze = LoadBedsideAction(TEXT("IA_RightSqueeze"));
+        LeftPanelStick = LoadBedsideAction(TEXT("IA_LeftPanelStick"));
+        RightPanelStick = LoadBedsideAction(TEXT("IA_RightPanelStick"));
+        for (const UInputAction* Action : {LeftSelect.Get(), RightSelect.Get(), LeftSqueeze.Get(), RightSqueeze.Get(),
+            LeftPanelStick.Get(), RightPanelStick.Get()})
+        {
+            if (Action)
+            {
+                XRInput->BindActionValue(Action);
+            }
+        }
+        if (const UInputAction* ShowPanel = LoadBedsideAction(TEXT("IA_Panel")))
+        {
+            XRInput->BindAction(ShowPanel, ETriggerEvent::Started, this, &APillowStarsPawn::BeginPanelShortcut);
+            XRInput->BindAction(ShowPanel, ETriggerEvent::Completed, this, &APillowStarsPawn::ReleasePanelShortcut);
+            XRInput->BindAction(ShowPanel, ETriggerEvent::Canceled, this, &APillowStarsPawn::CancelPanelShortcut);
+        }
+        if (const UInputAction* Stars = LoadBedsideAction(TEXT("IA_Stars")))
+        {
+            XRInput->BindAction(Stars, ETriggerEvent::Started, this, &APillowStarsPawn::ToggleStars);
+        }
+    }
+}
+
+UStaticMeshComponent* APillowStarsPawn::AddPart(USceneComponent* Parent, UStaticMesh* Mesh,
+    const FVector& Position, const FVector& Size, const FRotator& Rotation, UMaterialInterface* Material)
+{
+    UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this);
+    Part->SetupAttachment(Parent);
+    Part->SetRelativeLocationAndRotation(Position, Rotation);
+    Part->SetRelativeScale3D(Size / 100.0);
+    Part->SetStaticMesh(Mesh);
+    Part->SetMaterial(0, Material);
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->SetCastShadow(false);
+    Part->RegisterComponent();
+    return Part;
+}
+
+UMaterialInstanceDynamic* APillowStarsPawn::MakeTint(const FLinearColor& Color)
+{
+    UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(TintMaterial, this);
+    if (Material)
+    {
+        Material->SetVectorParameterValue(TEXT("Tint"), Color);
+    }
+    return Material;
+}
+
+void APillowStarsPawn::BuildSky()
+{
+    PreviewShade = MakeTint(Tint(TEXT("151515")));
+    UMaterialInterface* Dimmer = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Dimmer.M_Dimmer"));
+    TranslucentShade = UMaterialInstanceDynamic::Create(Dimmer, this);
+    RoomShade = AddPart(GetRootComponent(), Sphere, FVector::ZeroVector, FVector(2.0 * (UPillowStarsSky::Radius + 1800.0)),
+        FRotator::ZeroRotator, PreviewShade);
+    Sky->Build();
+    Sky->SetExposureScale(bOS6Preview ? 1.8f : 1.0f);
+    Sky->SetSessionFade(1.0f);
+}
+
+void APillowStarsPawn::PositionControls()
+{
+    const FRotator ViewRotation = View->GetComponentRotation();
+    const FRotator Placement(FMath::ClampAngle(ViewRotation.Pitch, -80.0f, 80.0f), ViewRotation.Yaw, 0);
+    Controls->SetWorldLocationAndRotation(
+        View->GetComponentLocation() + Placement.RotateVector(FVector(ControlDistance, 0, -16)), Placement);
+}
+
+void APillowStarsPawn::SynchronizeMode()
+{
+    const bool bNativePassthrough = PassthroughLayer != nullptr;
+    const bool bAlphaPassthrough = bDeviceXR && bCanPassthrough && !bNativePassthrough;
+    // The OS 6 simulator composites its room under this dimmer, behind the virtual sky and panel.
+    const bool bUseRoomDimmer = bAlphaPassthrough || (bNativePassthrough && bOS6Preview);
+    RoomShade->SetMaterial(0, bUseRoomDimmer && TranslucentShade ? TranslucentShade : PreviewShade);
+    RoomShade->SetVisibility(!bNativePassthrough || bOS6Preview);
+    Sky->SetSkyVisibility(IsStarMode(), bConstellations);
+    Atmosphere->Show(Scene == EPillowScene::Rain, Scene == EPillowScene::Moon);
+    ApplyEnvironmentBrightness();
+#if PLATFORM_ANDROID
+    if (bDeviceXR)
+    {
+        // A reconstruction layer already supplies the background. Alpha blend is the fallback for runtimes that supply it themselves.
+        UOpenXRBlueprintFunctionLibrary::SetEnvironmentBlendMode(
+            bAlphaPassthrough ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND : XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
+    }
+#endif
+}
+
+void APillowStarsPawn::ApplyEnvironmentBrightness()
+{
+    const bool bCool = Scene == EPillowScene::Rain || Scene == EPillowScene::Moon;
+    const float Preview = FMath::Lerp(0.0025f, 0.014f, Brightness);
+    PreviewShade->SetVectorParameterValue(TintParameter, FLinearColor(Preview * (bCool ? 0.82f : 1.0f),
+        Preview, Preview * (bCool ? 1.14f : 1.0f)));
+    if (TranslucentShade)
+    {
+        TranslucentShade->SetScalarParameterValue(TEXT("Shade"), 1.0f - Brightness);
+    }
+#if PLATFORM_ANDROID
+    if (PassthroughLayer && !bOS6Preview)
+    {
+        PassthroughLayer->SetRoomTransmission(Brightness);
+    }
+#endif
+}
+
+void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
+{
+    const float Rounded = FMath::RoundToFloat(Value * 100.0f) / 100.0f;
+    if (Control == EPillowControl::BrightnessSlider && Brightness != Rounded)
+    {
+        Brightness = Rounded;
+        ApplyEnvironmentBrightness();
+        if (bOS6Preview)
+        {
+            UE_LOG(LogPillowPanel, Display, TEXT("OS 6 room transmission %.0f%%"), Brightness * 100.0f);
+        }
+    }
+    else if (Control == EPillowControl::VolumeSlider && Volume != Rounded)
+    {
+        SetVolume(Rounded);
+    }
+}
+
+void APillowStarsPawn::DarkenRoom()
+{
+    SetSliderValue(EPillowControl::BrightnessSlider, FMath::Max(0.0f, Brightness - 0.1f));
+}
+
+void APillowStarsPawn::BrightenRoom()
+{
+    SetSliderValue(EPillowControl::BrightnessSlider, FMath::Min(1.0f, Brightness + 0.1f));
+}
+
+void APillowStarsPawn::UseRainMode()
+{
+    SelectScene(EPillowScene::Rain);
+}
+
+void APillowStarsPawn::UseMoonMode()
+{
+    SelectScene(EPillowScene::Moon);
+}
+
+void APillowStarsPawn::StartTrack(UAudioComponent* Track, bool bEnabled)
+{
+    if (bEnabled && Track->Sound)
+    {
+        Track->SetVolumeMultiplier(Volume);
+        if (Track->IsPlaying())
+        {
+            Track->AdjustVolume(0.45f, 1.0f);
+        }
+        else
+        {
+            Track->FadeIn(1.4f, 1.0f);
+        }
+    }
+    else if (Track->IsPlaying())
+    {
+        Track->FadeOut(0.85f, 0.0f);
+    }
+}
+
+void APillowStarsPawn::LeaveGoodnight()
+{
+    if (!bEnding)
+    {
+        return;
+    }
+
+    bEnding = false;
+    FadeDeadline = 0.0;
+    bCompanion = false;
+    Companion->Clear();
+    Sky->SetSessionFade(1.0f);
+    Atmosphere->SetSessionFade(1.0f);
+    Companion->SetSessionFade(1.0f);
+}
+
+void APillowStarsPawn::UseNightMode()
+{
+    SelectScene(EPillowScene::Night);
+}
+
+void APillowStarsPawn::ToggleStars()
+{
+    SelectScene(IsStarMode() ? EPillowScene::Night : EPillowScene::Stars);
+}
+
+void APillowStarsPawn::SelectScene(EPillowScene NewScene)
+{
+    LeaveGoodnight();
+    Scene = NewScene;
+    if (bOS6Preview && Scene == EPillowScene::Moon)
+    {
+        Atmosphere->PositionMoon(View->GetComponentLocation(), View->GetComponentRotation());
+    }
+    SynchronizeMode();
+}
+
+void APillowStarsPawn::ToggleConstellations()
+{
+    LeaveGoodnight();
+    bConstellations = !IsStarMode() || !bConstellations;
+    SelectScene(EPillowScene::Stars);
+}
+
+void APillowStarsPawn::PlayMeteorShower()
+{
+    SelectScene(EPillowScene::Stars);
+    Sky->StartShower();
+}
+
+void APillowStarsPawn::ToggleNoise()
+{
+    LeaveGoodnight();
+    bNoise = !bNoise;
+    StartTrack(Noise, bNoise);
+}
+
+void APillowStarsPawn::ToggleRain()
+{
+    LeaveGoodnight();
+    bRain = !bRain;
+    StartTrack(Rain, bRain);
+}
+
+void APillowStarsPawn::ToggleCompanion()
+{
+    LeaveGoodnight();
+    bCompanion = !bCompanion;
+    if (bCompanion)
+    {
+        const FVector Eye = View->GetComponentLocation();
+        const FRotator Heading(0.0, View->GetComponentRotation().Yaw, 0.0);
+        const FVector Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
+        Companion->Place(Seat, Eye - Seat);
+        Purr->SetWorldLocation(Seat);
+    }
+    else
+    {
+        Companion->Clear();
+    }
+    StartTrack(Purr, bCompanion);
+}
+
+void APillowStarsPawn::ToggleRecording(EPillowControl Control)
+{
+    LeaveGoodnight();
+    ActiveRecording = ActiveRecording == Control ? EPillowControl::None : Control;
+    for (int32 Index = 0; Index < Recordings.Num(); ++Index)
+    {
+        StartTrack(Recordings[Index], RecordingControls[Index] == ActiveRecording);
+    }
+}
+
+void APillowStarsPawn::CycleTimer()
+{
+    LeaveGoodnight();
+    TimerMinutes = TimerMinutes == 0 ? 15 : (TimerMinutes == 15 ? 30 : 0);
+    TimerDeadline = TimerMinutes > 0 ? FPlatformTime::Seconds() + TimerMinutes * 60.0 : 0.0;
+}
+
+void APillowStarsPawn::Recenter()
+{
+    CancelPanelPointer();
+    bPanelMoved = false;
+    PositionControls();
+}
+
+void APillowStarsPawn::TogglePanel()
+{
+    const bool bShow = !Panel->IsVisible();
+    if (bShow && !bPanelMoved)
+    {
+        PositionControls();
+    }
+    Panel->SetVisibility(bShow);
+    if (bShow)
+    {
+        Panel->RequestRenderUpdate();
+    }
+    else
+    {
+        CancelPanelPointer();
+    }
+}
+
+void APillowStarsPawn::BeginPanelShortcut()
+{
+    PanelShortcutDeadline = FPlatformTime::Seconds() + PanelShortcutHoldSeconds;
+}
+
+void APillowStarsPawn::ReleasePanelShortcut()
+{
+    if (PanelShortcutDeadline <= 0.0)
+    {
+        return;
+    }
+#if PLATFORM_ANDROID
+    if (!bDeviceXR || (FApp::UseVRFocus() && !FApp::HasVRFocus()))
+    {
+        CancelPanelShortcut();
+        return;
+    }
+#endif
+    const bool bHeld = FPlatformTime::Seconds() >= PanelShortcutDeadline;
+    CancelPanelShortcut();
+    if (bHeld)
+    {
+        EndSession();
+    }
+    else
+    {
+        TogglePanel();
+    }
+}
+
+void APillowStarsPawn::CancelPanelShortcut()
+{
+    PanelShortcutDeadline = 0.0;
+}
+
+void APillowStarsPawn::EndSession()
+{
+    if (bEnding)
+    {
+        return;
+    }
+
+    bEnding = true;
+    if (Panel->IsVisible())
+    {
+        TogglePanel();
+    }
+    bNoise = false;
+    bRain = false;
+    ActiveRecording = EPillowControl::None;
+    TimerMinutes = 0;
+    TimerDeadline = 0.0;
+    FadeDeadline = FPlatformTime::Seconds() + GoodnightFadeSeconds;
+    for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get()})
+    {
+        if (Track->IsPlaying())
+        {
+            Track->FadeOut(GoodnightFadeSeconds, 0.0f);
+        }
+    }
+    for (UAudioComponent* Recording : Recordings)
+    {
+        if (Recording->IsPlaying())
+        {
+            Recording->FadeOut(GoodnightFadeSeconds, 0.0f);
+        }
+    }
+}
+
+void APillowStarsPawn::SetVolume(float Value)
+{
+    Volume = FMath::Clamp(Value, 0.0f, 1.0f);
+    for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get()})
+    {
+        Track->SetVolumeMultiplier(Volume);
+    }
+    for (UAudioComponent* Recording : Recordings)
+    {
+        Recording->SetVolumeMultiplier(Volume);
+    }
+}
+
+void APillowStarsPawn::IncreaseVolume()
+{
+    SetVolume(Volume + 0.05f);
+}
+
+void APillowStarsPawn::DecreaseVolume()
+{
+    SetVolume(Volume - 0.05f);
+}
+
+void APillowStarsPawn::SelectPressed()
+{
+    if (Panel->IsVisible() && !bDeviceXR && !bMouseDown)
+    {
+        bMouseDown = true;
+        UpdateMousePanel(true, false, 0.0f);
+    }
+}
+
+void APillowStarsPawn::SelectReleased()
+{
+    if (bMouseDown)
+    {
+        bMouseDown = false;
+        UpdateMousePanel(false, true, 0.0f);
+    }
+}
+
+FText APillowStarsPawn::GetTimerLabel() const
+{
+    if (TimerMinutes == 0)
+    {
+        return LOCTEXT("TimerOff", "定时");
+    }
+    const int32 Total = FMath::Max(0, FMath::CeilToInt(TimerDeadline - FPlatformTime::Seconds()));
+    return FText::Format(LOCTEXT("TimerOn", "{0}:{1}"), Total / 60, FText::FromString(FString::Printf(TEXT("%02d"), Total % 60)));
+}
+
+FText APillowStarsPawn::GetVolumeLabel() const
+{
+    return FText::Format(LOCTEXT("Volume", "音量 {0}%"), FMath::RoundToInt(Volume * 100.0f));
+}
+
+FText APillowStarsPawn::GetBrightnessLabel() const
+{
+    return FText::Format(LOCTEXT("RoomTransmission", "房间透视 {0}%"), FMath::RoundToInt(Brightness * 100.0f));
+}
+
+#undef LOCTEXT_NAMESPACE

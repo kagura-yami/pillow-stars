@@ -1,0 +1,21 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.6",
+  "Category": "Mixed Reality",
+  "Description": "A quiet, seated bedtime experience for PICO.",
+  "DisableEnginePluginsByDefault": true,
+  "Modules": [
+    { "Name": "PillowStars", "Type": "Runtime", "LoadingPhase": "Default" }
+  ],
+  "Plugins": [
+    { "Name": "PICOOpenXR", "Enabled": true },
+    { "Name": "OpenXR", "Enabled": true },
+    { "Name": "OpenXRHandTracking", "Enabled": true, "PlatformAllowList": ["Android"] },
+    { "Name": "AndroidDeviceProfileSelector", "Enabled": true, "PlatformAllowList": ["Android"] },
+    { "Name": "XRBase", "Enabled": true },
+    { "Name": "ACLPlugin", "Enabled": true },
+    { "Name": "EnhancedInput", "Enabled": true },
+    { "Name": "PythonScriptPlugin", "Enabled": true, "TargetAllowList": ["Editor"] }
+  ],
+  "TargetPlatforms": ["Android", "Windows"]
+}

@@ -1,0 +1,12 @@
+/.vs/
+*.sln
+/Binaries/
+/Build/Android/gradle/
+/Build/Android/src/
+/Build/*/FileOpenOrder/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Artifacts/
+/Content/PillowStars/Visuals/
+__pycache__/

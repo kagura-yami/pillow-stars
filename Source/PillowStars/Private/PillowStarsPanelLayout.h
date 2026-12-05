@@ -1,0 +1,92 @@
+#pragma once
+
+#include "Math/Vector2D.h"
+
+enum class EPillowControl : uint8
+{
+    None,
+    Move,
+    Stars,
+    Constellations,
+    Meteors,
+    Rain,
+    Noise,
+    Companion,
+    Timer,
+    VolumeSlider,
+    Goodnight,
+    Close,
+    NightScene,
+    RainScene,
+    MoonScene,
+    BrightnessSlider,
+    Ocean,
+    Brook,
+    Crickets,
+};
+
+struct FPillowControlBounds
+{
+    EPillowControl Control;
+    int32 X;
+    int32 Y;
+    int32 Width;
+    int32 Height;
+
+    bool Contains(const FVector2D& Point) const
+    {
+        return Point.X >= X && Point.X < X + Width && Point.Y >= Y && Point.Y < Y + Height;
+    }
+};
+
+namespace PillowPanelLayout
+{
+inline const FVector2D Size(1080, 342);
+inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 25, 252, 322, 68};
+inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 372, 252, 322, 68};
+inline constexpr double TrackInset = 18.0;
+
+inline constexpr FPillowControlBounds Controls[] = {
+    {EPillowControl::Move,           332,   3, 416,  48},
+    {EPillowControl::NightScene,      25,  63, 157,  70},
+    {EPillowControl::Stars,          194,  63, 157,  70},
+    {EPillowControl::RainScene,      363,  63, 157,  70},
+    {EPillowControl::MoonScene,      532,  63, 157,  70},
+    {EPillowControl::Constellations, 728,  63, 148,  70},
+    {EPillowControl::Meteors,        891,  63, 163,  70},
+    {EPillowControl::Rain,            25, 157, 157,  70},
+    {EPillowControl::Noise,          194, 157, 157,  70},
+    {EPillowControl::Ocean,          363, 157, 157,  70},
+    {EPillowControl::Brook,          532, 157, 157,  70},
+    {EPillowControl::Crickets,       701, 157, 157,  70},
+    {EPillowControl::Companion,      870, 157, 184,  70},
+    BrightnessSlider,
+    VolumeSlider,
+    {EPillowControl::Timer,          724, 254, 118,  64},
+    {EPillowControl::Goodnight,      850, 254,  98,  64},
+    {EPillowControl::Close,          955, 254,  99,  64},
+};
+
+inline bool IsSlider(EPillowControl Control)
+{
+    return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider;
+}
+
+inline float SliderFraction(EPillowControl Control, double X)
+{
+    const FPillowControlBounds& Bounds = Control == EPillowControl::BrightnessSlider ? BrightnessSlider : VolumeSlider;
+    return static_cast<float>(FMath::Clamp((X - Bounds.X - TrackInset) / (Bounds.Width - 2.0 * TrackInset), 0.0, 1.0));
+}
+
+inline EPillowControl HitTest(const FVector2D& Point)
+{
+    for (const FPillowControlBounds& Bounds : Controls)
+    {
+        if (Bounds.Contains(Point))
+        {
+            return Bounds.Control;
+        }
+    }
+    return EPillowControl::None;
+}
+}

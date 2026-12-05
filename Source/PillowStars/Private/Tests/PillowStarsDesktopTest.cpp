@@ -1,0 +1,676 @@
+#if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
+
+#include "PillowStarsGameMode.h"
+#include "PillowStarsCompanion.h"
+#include "PillowStarsPassthrough.h"
+#include "Algo/AllOf.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/AudioComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
+#include "InputMappingContext.h"
+#include "InputKeyEventArgs.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Tests/AutomationCommon.h"
+#include "Widgets/SWidget.h"
+
+struct FPillowStarsPanelTestAccess
+{
+    static FVector OnPanel(APillowStarsPawn& Pawn, const FVector2D& Pixel)
+    {
+        const FVector2D Local = Pawn.Panel->GetPivot() * PillowPanelLayout::Size - Pixel;
+        return Pawn.Panel->GetComponentTransform().TransformPosition(FVector(0.0, Local.X, Local.Y));
+    }
+
+    static FVector Center(APillowStarsPawn& Pawn, EPillowControl Control)
+    {
+        for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
+        {
+            if (Bounds.Control == Control)
+            {
+                const FVector2D Pixel(Bounds.X + Bounds.Width * 0.5, Bounds.Y + Bounds.Height * 0.5);
+                return OnPanel(Pawn, Pixel);
+            }
+        }
+        return FVector::ZeroVector;
+    }
+
+    static void Point(APillowStarsPawn& Pawn, const FVector& Origin, const FVector& Point,
+        bool bPress = false, bool bRelease = false, const FTransform* Pose = nullptr, bool bImmediateGrab = false,
+        const FVector2D& Stick = FVector2D::ZeroVector)
+    {
+        Pawn.UpdatePanelRay(Origin, (Point - Origin).GetSafeNormal(), bPress, bRelease, true, 1.0f / 90.0f, Pose, bImmediateGrab, Stick);
+    }
+
+    static void Click(APillowStarsPawn& Pawn, const FVector& Origin, EPillowControl Control)
+    {
+        const FVector Target = Center(Pawn, Control);
+        Point(Pawn, Origin, Target, true);
+        Point(Pawn, Origin, Target, false, true);
+    }
+
+    static void RebaseGrab(APillowStarsPawn& Pawn, const FTransform& Pose)
+    {
+        Pawn.RebasePanelGrab(Pose);
+    }
+
+    static bool CursorVisible(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.PointerDot->IsVisible() && Pawn.PointerBeam->IsVisible();
+    }
+
+    static bool HasRecordings(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Recordings.Num() == 3 && Algo::AllOf(Pawn.Recordings, [](const UAudioComponent* Recording)
+        {
+            return Recording && Recording->Sound;
+        });
+    }
+
+    static bool HasUnfilteredRoom(APillowStarsPawn& Pawn, float ExpectedTransmission)
+    {
+        UPillowStarsPassthrough* Layer = NewObject<UPillowStarsPassthrough>(&Pawn);
+        Layer->SetRoomTransmission(Pawn.GetSliderValue(EPillowControl::BrightnessSlider));
+        const auto* Style = Cast<UPassthroughFullScreenLayerPICO>(Layer->Shape);
+        return Style && !Style->bEnableColorMap && !Style->bEnableEdgeColor
+            && Style->ColorMapType == EColorMapTypePICO::ColorMapType_None
+            && FMath::IsNearlyEqual(Style->TextureOpacityFactor, ExpectedTransmission);
+    }
+
+    static bool HasPlacedCompanion(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Companion->IsPlaced();
+    }
+
+    static void PlaceCompanionPreview(APillowStarsPawn& Pawn, const FVector& Eye, const FVector& Seat, bool bShowBed)
+    {
+        Pawn.Companion->Place(Seat, Eye - Seat, bShowBed);
+        Pawn.Companion->Advance(0.0f, Eye);
+    }
+
+    static void CheckTriggerRearm(FAutomationTestBase& Test)
+    {
+        APillowStarsPawn::FAnalogPanelButton Button;
+        Test.TestFalse(TEXT("A controller tracking in with its trigger held does not press"), Button.Update(1.0f, true, 10.0));
+        Button.Update(0.0f, true, 10.01);
+        Test.TestTrue(TEXT("A released and armed trigger can press"), Button.Update(0.4f, true, 10.02));
+        Button.Update(0.0f, true, 10.03);
+        Test.TestTrue(TEXT("A one-frame analog dropout preserves the hold"), Button.bDown);
+        Button.Update(0.0f, false, 10.04);
+        Test.TestFalse(TEXT("Tracking loss clears the held state"), Button.bDown);
+        Test.TestFalse(TEXT("The trigger must release again after tracking returns"), Button.Update(1.0f, true, 10.05));
+
+        Button.Update(0.0f, true, 10.06);
+        Test.TestTrue(TEXT("The rearmed trigger can start another hold"), Button.Update(0.4f, true, 10.07));
+        Button.Update(0.0f, true, 10.16);
+        Test.TestTrue(TEXT("A first missing trigger sample keeps the hold across a slow frame"), Button.bDown);
+        Test.TestFalse(TEXT("Resumed trigger input continues the original hold"), Button.Update(0.4f, true, 10.17));
+        Button.Update(0.0f, true, 10.28);
+        Button.Update(0.0f, true, 10.35);
+        Test.TestFalse(TEXT("A sustained release ends the hold"), Button.bDown);
+    }
+
+    static void HoldPanelShortcut(APillowStarsPawn& Pawn)
+    {
+        Pawn.BeginPanelShortcut();
+        Pawn.PanelShortcutDeadline = FPlatformTime::Seconds() - 1.0;
+        Pawn.ReleasePanelShortcut();
+    }
+
+    static void TapPanelShortcut(APillowStarsPawn& Pawn)
+    {
+        Pawn.BeginPanelShortcut();
+        Pawn.ReleasePanelShortcut();
+    }
+
+    static void CompleteGoodnightFade(APillowStarsPawn& Pawn)
+    {
+        Pawn.FadeDeadline = FPlatformTime::Seconds() - 1.0;
+        Pawn.Tick(0.0f);
+    }
+};
+
+namespace
+{
+constexpr int32 PreviewWidth = 1440;
+constexpr int32 PreviewHeight = 900;
+
+bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectStars = false,
+    TArray<FColor>* CapturedPixels = nullptr, TOptional<FRotator> Direction = {})
+{
+    USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(&Player);
+    Capture->bCaptureEveryFrame = false;
+    Capture->bCaptureOnMovement = false;
+    Capture->CaptureSource = SCS_FinalColorLDR;
+    Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
+    Capture->TextureTarget->InitCustomFormat(PreviewWidth, PreviewHeight, PF_B8G8R8A8, false);
+    Capture->TextureTarget->UpdateResourceImmediate(true);
+
+    const FMinimalViewInfo& View = Player.PlayerCameraManager->GetCameraCacheView();
+    Capture->SetWorldLocationAndRotation(View.Location,
+        Direction.Get(bExpectStars ? View.Rotation + FRotator(24.0, 0.0, 0.0) : View.Rotation));
+    Capture->FOVAngle = View.FOV;
+    Capture->RegisterComponentWithWorld(Player.GetWorld());
+    Capture->CaptureScene();
+
+    TArray<FColor> Pixels;
+    FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
+    ReadFlags.SetLinearToGamma(false);
+    const bool bRead = Capture->TextureTarget->GameThread_GetRenderTargetResource()->ReadPixels(Pixels, ReadFlags);
+    Capture->DestroyComponent();
+    if (!bRead || Pixels.Num() != PreviewWidth * PreviewHeight)
+    {
+        return false;
+    }
+
+    int32 LitPixels = 0;
+    int32 StarsInUpperView = 0;
+    for (int32 Index = 0; Index < Pixels.Num(); ++Index)
+    {
+        FColor& Pixel = Pixels[Index];
+        Pixel.A = 255;
+        LitPixels += Pixel.R > 65 || Pixel.G > 65 || Pixel.B > 65;
+        StarsInUpperView += Index / PreviewWidth < PreviewHeight / 6 && Pixel.R > 65 && Pixel.G > 65;
+    }
+
+    TArray64<uint8> Png;
+    FImageUtils::PNGCompressImageArray(PreviewWidth, PreviewHeight, MakeArrayView(Pixels), Png);
+    const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
+    IFileManager::Get().MakeDirectory(*Directory, true);
+    const bool bSaved = FFileHelper::SaveArrayToFile(Png, *(Directory / Name));
+    if (CapturedPixels)
+    {
+        *CapturedPixels = MoveTemp(Pixels);
+    }
+    return bSaved && (bExpectStars ? StarsInUpperView > 12 : LitPixels > 500);
+}
+
+int32 CountCompanionPixels(const TArray<FColor>& Pixels)
+{
+    int32 WarmPixels = 0;
+    for (const FColor& Pixel : Pixels)
+    {
+        WarmPixels += Pixel.R > Pixel.G + 5 && Pixel.G > Pixel.B + 5;
+    }
+    return WarmPixels;
+}
+
+void Tap(APlayerController& Player, const FKey& Key)
+{
+    Player.InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.0f));
+    Player.InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.0f));
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCheckDesktopSession, FAutomationTestBase*, Test);
+
+bool FCheckDesktopSession::Update()
+{
+    UWorld* World = nullptr;
+    for (const FWorldContext& Context : GEngine->GetWorldContexts())
+    {
+        if (Context.World() && Context.World()->IsGameWorld())
+        {
+            World = Context.World();
+            break;
+        }
+    }
+    APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+    APillowStarsPawn* Pawn = Player ? Cast<APillowStarsPawn>(Player->GetPawn()) : nullptr;
+    UWidgetComponent* Panel = Pawn ? Pawn->FindComponentByClass<UWidgetComponent>() : nullptr;
+    if (!Test->TestNotNull(TEXT("Bedside panel in the active game world"), Panel))
+    {
+        return true;
+    }
+
+    Panel->SetTickWhenOffscreen(true);
+    FAutomationTestBase* const Check = Test;
+    const TSharedRef<TArray<FColor>> FirstStars = MakeShared<TArray<FColor>>();
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.35f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel, FirstStars]()
+    {
+        Check->TestTrue(TEXT("Starts with sparse stars"), Pawn->IsStarMode());
+        Check->TestFalse(TEXT("The control strip starts hidden"), Panel->IsVisible());
+        Check->TestTrue(TEXT("Sparse white stars render across the view"), CapturePreview(*Player, TEXT("Stars.png"), true, &FirstStars.Get()));
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.6f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, FirstStars]()
+    {
+        TArray<FColor> LaterStars;
+        Check->TestTrue(TEXT("Sparse stars remain visible over time"), CapturePreview(*Player, TEXT("StarsLater.png"), true, &LaterStars));
+        int32 ChangedStarPixels = 0;
+        if (FirstStars->Num() == LaterStars.Num() && LaterStars.Num() == PreviewWidth * PreviewHeight)
+        {
+            for (int32 Index = 0; Index < PreviewWidth * PreviewHeight / 6; ++Index)
+            {
+                const int32 Before = (*FirstStars)[Index].R;
+                const int32 After = LaterStars[Index].R;
+                ChangedStarPixels += FMath::Max(Before, After) > 65 && FMath::Abs(Before - After) > 5;
+            }
+        }
+        Check->TestTrue(TEXT("Star pixels change with the camera fixed"), ChangedStarPixels > 12);
+        *FirstStars = MoveTemp(LaterStars);
+        Tap(*Player, EKeys::C);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.15f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, FirstStars]()
+    {
+        Check->TestTrue(TEXT("C displays constellation guides"), Pawn->AreConstellationsVisible());
+        TArray<FColor> WithGuides;
+        Check->TestTrue(TEXT("The constellation sky renders"), CapturePreview(*Player, TEXT("Constellations.png"), true, &WithGuides));
+        int32 GuidePixels = 0;
+        if (WithGuides.Num() == FirstStars->Num())
+        {
+            for (int32 Index = 0; Index < WithGuides.Num(); ++Index)
+            {
+                GuidePixels += static_cast<int32>(WithGuides[Index].G) - (*FirstStars)[Index].G > 25;
+            }
+        }
+        Check->TestTrue(TEXT("Constellation guides add visible light above the dark sky"), GuidePixels > 80);
+        Tap(*Player, EKeys::C);
+        Tap(*Player, EKeys::M);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.44f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        UStaticMeshComponent* Head = FindObjectFast<UStaticMeshComponent>(Pawn, TEXT("MeteorHead"));
+        Check->TestTrue(TEXT("M shows a meteor with a position above the horizon"),
+            Head && Head->IsVisible() && Head->GetRelativeLocation().Z > 0.0);
+        if (Head && Head->IsVisible())
+        {
+            const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+            CapturePreview(*Player, TEXT("Meteor.png"), true, nullptr, (Head->GetComponentLocation() - Eye).Rotation());
+        }
+        Tap(*Player, EKeys::One);
+        Tap(*Player, EKeys::Tab);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.85f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
+    {
+        Check->TestFalse(TEXT("1 selects night without stars"), Pawn->IsStarMode());
+        Check->TestTrue(TEXT("Tab reveals the control strip"), Panel->IsVisible());
+        Check->TestTrue(TEXT("The revealed controls render"), CapturePreview(*Player, TEXT("Night.png")));
+        const FVector2D DesiredSize = Panel->GetSlateWidget()->GetDesiredSize();
+        const FVector2D DrawSize = Panel->GetDrawSize();
+        Check->TestTrue(TEXT("The panel fits its draw surface"), DesiredSize.X <= DrawSize.X && DesiredSize.Y <= DrawSize.Y);
+        Tap(*Player, EKeys::Two);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
+    {
+        Check->TestTrue(TEXT("2 selects star mode"), Pawn->IsStarMode());
+        using PanelTest = FPillowStarsPanelTestAccess;
+        PanelTest::CheckTriggerRearm(*Check);
+        const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
+        const FVector Away = Origin + FVector(30.0, 110.0, 0.0);
+        PanelTest::Point(*Pawn, Origin, Away);
+        Check->TestTrue(TEXT("A tracked ray shows its cursor before reaching the panel"), PanelTest::CursorVisible(*Pawn));
+        for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
+        {
+            PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, Bounds.Control));
+            Check->TestTrue(TEXT("The XR ray picks the visible center of each control"), Pawn->IsControlHovered(Bounds.Control));
+        }
+
+        const FVector Noise = PanelTest::Center(*Pawn, EPillowControl::Noise);
+        PanelTest::Point(*Pawn, Origin, Noise, true);
+        Check->TestFalse(TEXT("Pressing a button does not fire before release"), Pawn->IsNoiseOn());
+        PanelTest::Point(*Pawn, Origin, Away, false, true);
+        Check->TestFalse(TEXT("Releasing off the button cancels the click"), Pawn->IsNoiseOn());
+        PanelTest::Point(*Pawn, Origin, Noise, true);
+        PanelTest::Point(*Pawn, Origin, Noise, false, true);
+        Check->TestTrue(TEXT("An XR press and release on the button toggles white noise"), Pawn->IsNoiseOn());
+
+        const FVector Before = Panel->GetComponentLocation();
+        const FVector Handle = PanelTest::Center(*Pawn, EPillowControl::Move);
+        PanelTest::Point(*Pawn, Origin, Handle, true);
+        Check->TestTrue(TEXT("Pressing the handle keeps the original panel position"), Panel->GetComponentLocation().Equals(Before));
+        const FVector Dragged = Handle + FVector(0.0, 48.0, 20.0);
+        for (int32 Frame = 0; Frame < 30; ++Frame)
+        {
+            PanelTest::Point(*Pawn, Origin, Dragged);
+        }
+        PanelTest::Point(*Pawn, Origin, Dragged, false, true);
+        const FVector After = Panel->GetComponentLocation();
+        Check->TestTrue(TEXT("Holding the handle moves the panel along the tracked ray"), FVector::Distance(Before, After) > 28.0);
+        PanelTest::Point(*Pawn, Origin, Away);
+        Check->TestTrue(TEXT("The panel stays put once the grab has been released"), Panel->GetComponentLocation().Equals(After));
+        const FVector MovedNoise = PanelTest::Center(*Pawn, EPillowControl::Noise);
+        PanelTest::Point(*Pawn, Origin, MovedNoise, true);
+        PanelTest::Point(*Pawn, Origin, MovedNoise, false, true);
+        Check->TestFalse(TEXT("Button hits use the panel's new transform"), Pawn->IsNoiseOn());
+        PanelTest::Point(*Pawn, Origin, MovedNoise, true);
+        PanelTest::Point(*Pawn, Origin, MovedNoise, false, true);
+
+        const FVector BeforePhysicalGrab = Panel->GetComponentLocation();
+        const FVector OrdinaryButton = PanelTest::Center(*Pawn, EPillowControl::Noise);
+        const FTransform GripStart(FQuat::Identity, Origin);
+        const FTransform TranslatedGrip(FQuat::Identity, Origin + FVector(0.0, 34.0, 10.0));
+        PanelTest::Point(*Pawn, Origin, OrdinaryButton, true, false, &GripStart);
+        for (int32 Frame = 0; Frame < 48; ++Frame)
+        {
+            PanelTest::Point(*Pawn, Origin, OrdinaryButton, false, false, &TranslatedGrip);
+        }
+        PanelTest::Point(*Pawn, Origin, OrdinaryButton, false, true, &TranslatedGrip);
+        Check->TestTrue(TEXT("Holding over a button follows hand translation even with an unchanged pointer ray"),
+            FVector::Distance(BeforePhysicalGrab, Panel->GetComponentLocation()) > 30.0);
+        Check->TestTrue(TEXT("Releasing a long press does not activate the original button"), Pawn->IsNoiseOn());
+
+        Pawn->Recenter();
+        const FVector AimHandle = PanelTest::Center(*Pawn, EPillowControl::Move);
+        const FVector BeforeAimGrab = Panel->GetComponentLocation();
+        const FRotator AimRotation = (AimHandle - Origin).Rotation();
+        const FTransform AimStart(AimRotation, Origin);
+        const FTransform AimedSideways(AimRotation + FRotator(0.0, 21.0, 0.0), Origin);
+        const FVector AimedTarget = Origin + AimedSideways.GetRotation().GetForwardVector() * 150.0;
+        PanelTest::Point(*Pawn, Origin, AimHandle, true, false, &AimStart);
+        for (int32 Frame = 0; Frame < 30; ++Frame)
+        {
+            PanelTest::Point(*Pawn, Origin, AimedTarget, false, false, &AimedSideways);
+        }
+        const FVector BeforeFallback = Panel->GetComponentLocation();
+        Check->TestTrue(TEXT("Turning the aim ray while holding the handle moves the panel without moving the controller origin"),
+            FVector::Distance(BeforeAimGrab, BeforeFallback) > 25.0);
+
+        const FVector FallbackOrigin = Origin + FVector(0.0, -28.0, 12.0);
+        const FTransform Fallback(AimRotation + FRotator(7.0, -17.0, 0.0), FallbackOrigin);
+        const FVector FallbackTarget = FallbackOrigin + Fallback.GetRotation().GetForwardVector() * 150.0;
+        PanelTest::RebaseGrab(*Pawn, Fallback);
+        PanelTest::Point(*Pawn, FallbackOrigin, FallbackTarget, false, false, &Fallback);
+        Check->TestTrue(TEXT("Switching to a different pose source during a grab keeps the panel in place"),
+            Panel->GetComponentLocation().Equals(BeforeFallback, 0.1));
+
+        FTransform MovedFallback = Fallback;
+        const FVector FallbackShift(0.0, -22.0, 0.0);
+        MovedFallback.AddToTranslation(FallbackShift);
+        for (int32 Frame = 0; Frame < 24; ++Frame)
+        {
+            PanelTest::Point(*Pawn, FallbackOrigin + FallbackShift, FallbackTarget + FallbackShift, false, false, &MovedFallback);
+        }
+        const FVector AfterFallback = Panel->GetComponentLocation();
+        Check->TestTrue(TEXT("The ongoing grab follows movement from the fallback pose"),
+            FVector::Distance(BeforeFallback, AfterFallback) > 18.0);
+        PanelTest::Point(*Pawn, FallbackOrigin + FallbackShift, FallbackTarget + FallbackShift, false, true, &MovedFallback);
+        Pawn->Recenter();
+
+        const UInputMappingContext* Mappings = LoadObject<UInputMappingContext>(
+            nullptr, TEXT("/Game/PillowStars/Input/IMC_Bedside.IMC_Bedside"));
+        const auto HasMapping = [Mappings](FName Key, FName Action, EInputActionValueType Type)
+        {
+            return Mappings && Mappings->GetMappings().ContainsByPredicate([Key, Action, Type](const FEnhancedActionKeyMapping& Mapping)
+            {
+                return Mapping.Key.GetFName() == Key && Mapping.Action && Mapping.Action->GetFName() == Action
+                    && Mapping.Action->ValueType == Type;
+            });
+        };
+        Check->TestTrue(TEXT("PICO 4 grip axes are bound separately for each hand"),
+            HasMapping(TEXT("PICO4_Left_Grip_Axis"), TEXT("IA_LeftSqueeze"), EInputActionValueType::Axis1D)
+            && HasMapping(TEXT("PICO4_Right_Grip_Axis"), TEXT("IA_RightSqueeze"), EInputActionValueType::Axis1D));
+        Check->TestTrue(TEXT("PICO 4 thumbsticks are bound as independent 2D actions"),
+            HasMapping(TEXT("PICO4_Left_Thumbstick_2D"), TEXT("IA_LeftPanelStick"), EInputActionValueType::Axis2D)
+            && HasMapping(TEXT("PICO4_Right_Thumbstick_2D"), TEXT("IA_RightPanelStick"), EInputActionValueType::Axis2D));
+        const FVector BeforeSqueeze = Panel->GetComponentLocation();
+        const FVector GripTarget = PanelTest::Center(*Pawn, EPillowControl::Noise);
+        PanelTest::Point(*Pawn, Origin, GripTarget, true, false, &GripStart, true);
+        PanelTest::Point(*Pawn, Origin, GripTarget, false, false, &TranslatedGrip);
+        PanelTest::Point(*Pawn, Origin, GripTarget, false, true, &TranslatedGrip);
+        Check->TestTrue(TEXT("The dedicated squeeze moves the panel before the trigger hold threshold"),
+            FVector::Distance(BeforeSqueeze, Panel->GetComponentLocation()) > 5.0);
+        Check->TestTrue(TEXT("Releasing squeeze over a button leaves it alone"), Pawn->IsNoiseOn());
+
+        Pawn->Recenter();
+        const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+        const FVector MoveTarget = PanelTest::Center(*Pawn, EPillowControl::Move);
+        const FVector InitialScale = Panel->GetRelativeScale3D();
+        const auto Distance = [Panel, Eye] { return FVector::Distance(Eye, Panel->GetComponentLocation()); };
+        const double InitialDistance = Distance();
+        const auto ApplyStick = [&](const FVector2D& Stick, int32 Frames)
+        {
+            for (int32 Frame = 0; Frame < Frames; ++Frame)
+            {
+                PanelTest::Point(*Pawn, Origin, MoveTarget, false, false, &GripStart, false, Stick);
+            }
+        };
+        ApplyStick(FVector2D(1.0, 1.0), 12);
+        Check->TestTrue(TEXT("Thumbstick input has no effect outside a panel grab"),
+            FMath::IsNearlyEqual(Distance(), InitialDistance) && Panel->GetRelativeScale3D().Equals(InitialScale));
+        PanelTest::Point(*Pawn, Origin, MoveTarget, true, false, &GripStart, true);
+        ApplyStick(FVector2D(0.10, -0.10), 25);
+        Check->TestTrue(TEXT("The stick center dead zone keeps the grabbed panel steady"),
+            FMath::IsNearlyEqual(Distance(), InitialDistance, 0.1) && Panel->GetRelativeScale3D().Equals(InitialScale));
+        ApplyStick(FVector2D(0.0, 1.0), 55);
+        const double PushedDistance = Distance();
+        Check->TestTrue(TEXT("Pushing the stick moves the panel farther without resizing it"),
+            PushedDistance > InitialDistance + 40.0 && Panel->GetRelativeScale3D().Equals(InitialScale));
+        ApplyStick(FVector2D(0.0, -1.0), 30);
+        ApplyStick(FVector2D::ZeroVector, 28);
+        const double PulledDistance = Distance();
+        Check->TestTrue(TEXT("Pulling the stick brings the panel closer"), PulledDistance < PushedDistance - 20.0);
+        ApplyStick(FVector2D(1.0, 0.0), 20);
+        const double EnlargedScale = Panel->GetRelativeScale3D().X;
+        Check->TestTrue(TEXT("Right enlarges the panel without changing its depth"),
+            EnlargedScale > InitialScale.X * 1.20 && FMath::IsNearlyEqual(Distance(), PulledDistance, 0.1));
+        ApplyStick(FVector2D(-1.0, 0.0), 18);
+        Check->TestTrue(TEXT("Left shrinks the panel"), Panel->GetRelativeScale3D().X < EnlargedScale * 0.85);
+        ApplyStick(FVector2D(1.0, 1.0), 260);
+        Check->TestTrue(TEXT("Holding the stick respects maximum size and distance"),
+            FMath::IsNearlyEqual(Distance(), 310.0, 0.1) && FMath::IsNearlyEqual(Panel->GetRelativeScale3D().X / InitialScale.X, 1.6, 0.001));
+        ApplyStick(FVector2D(-1.0, -1.0), 270);
+        Check->TestTrue(TEXT("Holding the stick respects minimum size and distance"),
+            FMath::IsNearlyEqual(Distance(), 80.0, 0.2) && FMath::IsNearlyEqual(Panel->GetRelativeScale3D().X / InitialScale.X, 0.65, 0.001));
+        PanelTest::Point(*Pawn, Origin, MoveTarget, false, true, &GripStart, false, FVector2D(-1.0, -1.0));
+        const FTransform ReleasedPanel = Panel->GetComponentTransform();
+        ApplyStick(FVector2D(1.0, 1.0), 25);
+        Pawn->TogglePanel();
+        Pawn->TogglePanel();
+        Check->TestTrue(TEXT("The new size and depth persist after release and reopening"),
+            Panel->GetComponentTransform().Equals(ReleasedPanel));
+        PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, EPillowControl::Noise));
+        Check->TestTrue(TEXT("Button hits follow the resized panel"), Pawn->IsControlHovered(EPillowControl::Noise));
+
+        Pawn->Recenter();
+        Panel->SetRelativeScale3D(InitialScale);
+        const FVector BeforeSlider = Panel->GetComponentLocation();
+        const auto Brightness = EPillowControl::BrightnessSlider;
+        const auto Volume = EPillowControl::VolumeSlider;
+        using namespace PillowPanelLayout;
+        const double BrightnessY = BrightnessSlider.Y + 49.0;
+        const float VolumeBefore = Pawn->GetSliderValue(Volume);
+        Check->TestTrue(TEXT("Room passthrough starts at full opacity with its color map disabled"),
+            PanelTest::HasUnfilteredRoom(*Pawn, 1.0f));
+        PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, Brightness), true, false, &GripStart);
+        Check->TestTrue(TEXT("Pressing the center of the brightness track updates it immediately"),
+            FMath::IsNearlyEqual(Pawn->GetSliderValue(Brightness), 0.50f));
+        Check->TestTrue(TEXT("A midrange brightness value keeps unfiltered room passthrough"),
+            PanelTest::HasUnfilteredRoom(*Pawn, 0.50f));
+        for (int32 Frame = 0; Frame < 48; ++Frame)
+        {
+            PanelTest::Point(*Pawn, Origin, PanelTest::OnPanel(*Pawn, FVector2D(-30.0, BrightnessY)), false, false,
+                &TranslatedGrip, false, FVector2D(1.0, 1.0));
+        }
+        Check->TestTrue(TEXT("Dragging past the left edge sets zero passthrough opacity"),
+            PanelTest::HasUnfilteredRoom(*Pawn, 0.0f));
+        Check->TestTrue(TEXT("The brightness label reports zero at the left edge"),
+            Pawn->GetBrightnessLabel().ToString().EndsWith(TEXT(" 0%")));
+        const FVector BeyondRight = PanelTest::OnPanel(*Pawn, FVector2D(Size.X + 60.0, BrightnessY));
+        PanelTest::Point(*Pawn, Origin, BeyondRight, false, false, &TranslatedGrip);
+        PanelTest::Point(*Pawn, Origin, BeyondRight, false, true, &TranslatedGrip);
+        Check->TestTrue(TEXT("Dragging past the right edge restores unfiltered full opacity"),
+            PanelTest::HasUnfilteredRoom(*Pawn, 1.0f));
+        Check->TestTrue(TEXT("Dragging a brightness slider leaves the panel position, size, and volume in place"),
+            Panel->GetComponentLocation().Equals(BeforeSlider) && Panel->GetRelativeScale3D().Equals(InitialScale)
+            && Pawn->GetSliderValue(Volume) == VolumeBefore);
+        const double VolumeY = VolumeSlider.Y + 49.0;
+        const FVector Mute = PanelTest::OnPanel(*Pawn, FVector2D(VolumeSlider.X + TrackInset, VolumeY));
+        PanelTest::Point(*Pawn, Origin, Mute, true);
+        Check->TestEqual(TEXT("Volume track can mute immediately on press"), Pawn->GetSliderValue(Volume), 0.0f);
+        const double VolumeTrackWidth = VolumeSlider.Width - 2.0 * TrackInset;
+        const FVector VolumeTarget = PanelTest::OnPanel(*Pawn, FVector2D(VolumeSlider.X + TrackInset + VolumeTrackWidth * 0.72, VolumeY));
+        PanelTest::Point(*Pawn, Origin, VolumeTarget);
+        PanelTest::Point(*Pawn, Origin, VolumeTarget, false, true);
+        Check->TestTrue(TEXT("Volume drag reaches an intermediate value"),
+            FMath::IsNearlyEqual(Pawn->GetSliderValue(Volume), 0.72f, UE_KINDA_SMALL_NUMBER));
+        Check->TestTrue(TEXT("Volume drag preserves the current room brightness"), PanelTest::HasUnfilteredRoom(*Pawn, 1.0f));
+        PanelTest::Click(*Pawn, Origin, Brightness);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.35f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        Check->TestTrue(TEXT("The updated sliders render"), CapturePreview(*Player, TEXT("Sliders.png")));
+        const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
+        PanelTest::Click(*Pawn, Origin, EPillowControl::RainScene);
+        Check->TestTrue(TEXT("Rain preset is selected"), Pawn->IsControlSelected(EPillowControl::RainScene));
+        Check->TestFalse(TEXT("Rain preset hides the catalog star field"), Pawn->IsStarMode());
+        Pawn->TogglePanel();
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.55f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        CapturePreview(*Player, TEXT("RainScene.png"), false, nullptr, FRotator(10.0, -25.0, 0.0));
+        Pawn->TogglePanel();
+        const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
+        PanelTest::Click(*Pawn, Origin, EPillowControl::MoonScene);
+        Check->TestTrue(TEXT("Moon preset is selected"), Pawn->IsControlSelected(EPillowControl::MoonScene));
+        Pawn->TogglePanel();
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.55f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        TArray<FColor> MoonPixels;
+        CapturePreview(*Player, TEXT("MoonScene.png"), false, &MoonPixels, FRotator(26.0, -14.0, 0.0));
+        int32 MoonLight = 0;
+        for (int32 Y = PreviewHeight / 2 - 26; Y < PreviewHeight / 2 + 26; ++Y)
+        {
+            for (int32 X = PreviewWidth / 2 - 26; X < PreviewWidth / 2 + 26; ++X)
+            {
+                const int32 Pixel = Y * PreviewWidth + X;
+                MoonLight += MoonPixels.IsValidIndex(Pixel) && MoonPixels[Pixel].R > 70;
+            }
+        }
+        Check->TestTrue(TEXT("The crescent renders softly near the center of the moon preview"), MoonLight > 30);
+        Pawn->TogglePanel();
+        const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Stars);
+        Check->TestTrue(TEXT("Star preset can be restored from moon mode"), Pawn->IsStarMode());
+        Check->TestTrue(TEXT("All recorded ambience assets are loaded"), PanelTest::HasRecordings(*Pawn));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Ocean);
+        Check->TestTrue(TEXT("Ocean ambience can be selected"), Pawn->IsControlSelected(EPillowControl::Ocean));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Brook);
+        Check->TestFalse(TEXT("Switching recording deselects the previous recording"), Pawn->IsControlSelected(EPillowControl::Ocean));
+        Check->TestTrue(TEXT("Brook ambience can be selected"), Pawn->IsControlSelected(EPillowControl::Brook));
+
+        Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Companion);
+        Check->TestTrue(TEXT("Enabling the companion places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
+        Pawn->TogglePanel();
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        TArray<FColor> CompanionPixels;
+        CapturePreview(*Player, TEXT("Companion.png"), false, &CompanionPixels, FRotator(-15.0, 18.0, 0.0));
+        Check->TestTrue(TEXT("The companion preview renders"), CountCompanionPixels(CompanionPixels) > 500);
+
+        const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+        const FVector Seat = Eye + FVector(165.0, 45.0, 22.0);
+        const FRotator Look = (Seat + FVector(0.0, 0.0, 22.0) - Eye).Rotation();
+        TArray<FColor> NoBed;
+        PanelTest::PlaceCompanionPreview(*Pawn, Eye, Seat, false);
+        CapturePreview(*Player, TEXT("CompanionWithoutBed.png"), false, &NoBed, Look);
+        TArray<FColor> WithBed;
+        PanelTest::PlaceCompanionPreview(*Pawn, Eye, Seat, true);
+        CapturePreview(*Player, TEXT("CompanionSyntheticBed.png"), false, &WithBed, Look);
+        const int32 VisibleWithBed = CountCompanionPixels(WithBed);
+        Check->TestTrue(TEXT("The synthetic bed hides part of the companion while leaving its head visible"),
+            VisibleWithBed > 500 && CountCompanionPixels(NoBed) - VisibleWithBed > 25);
+
+        PanelTest::PlaceCompanionPreview(*Pawn, Eye, Seat, false);
+        Pawn->TogglePanel();
+
+        Tap(*Player, EKeys::Three);
+        Tap(*Player, EKeys::Four);
+        Tap(*Player, EKeys::Five);
+        Tap(*Player, EKeys::Six);
+        Tap(*Player, EKeys::Tab);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
+    {
+        Check->TestFalse(TEXT("3 turns white noise off"), Pawn->IsNoiseOn());
+        Check->TestFalse(TEXT("4 turns rain off"), Pawn->IsRainOn());
+        Check->TestFalse(TEXT("5 hides the companion"), Pawn->IsCompanionOn());
+        Check->TestFalse(TEXT("Tab hides the panel"), Panel->IsVisible());
+        const FString Timer = Pawn->GetTimerLabel().ToString();
+        Check->TestTrue(TEXT("6 starts the 15-minute timer"), Timer.EndsWith(TEXT("15:00")) || Timer.Contains(TEXT("14:")));
+        Tap(*Player, EKeys::Six);
+        Tap(*Player, EKeys::Tab);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        Check->TestTrue(TEXT("Tab shows the panel again"), Panel->IsVisible());
+        const FString Timer = Pawn->GetTimerLabel().ToString();
+        Check->TestTrue(TEXT("6 advances to the 30-minute timer"), Timer.EndsWith(TEXT("30:00")) || Timer.Contains(TEXT("29:")));
+        PanelTest::TapPanelShortcut(*Pawn);
+        Check->TestFalse(TEXT("The menu shortcut can dismiss the panel without a pointer"), Panel->IsVisible());
+        Tap(*Player, EKeys::Three);
+        Tap(*Player, EKeys::Five);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, Panel]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        Check->TestTrue(TEXT("The companion shortcut places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
+        PanelTest::HoldPanelShortcut(*Pawn);
+        Check->TestFalse(TEXT("Goodnight turns white noise off"), Pawn->IsNoiseOn());
+        Check->TestEqual(TEXT("Goodnight clears the timer"), Pawn->GetTimerLabel().ToString(), FString(TEXT("定时")));
+        Check->TestTrue(TEXT("Holding the menu shortcut enters goodnight even with the panel hidden"), Pawn->IsEnding());
+        Check->TestFalse(TEXT("Goodnight hides the controls"), Panel->IsVisible());
+        const float RoomTransmission = Pawn->GetSliderValue(EPillowControl::BrightnessSlider);
+        PanelTest::CompleteGoodnightFade(*Pawn);
+        Check->TestFalse(TEXT("Goodnight fade clears the companion"), PanelTest::HasPlacedCompanion(*Pawn));
+        Check->TestFalse(TEXT("Goodnight returns the scene to night"), Pawn->IsStarMode());
+        Check->TestTrue(TEXT("Goodnight keeps room transmission independent of virtual dimming"),
+            PanelTest::HasUnfilteredRoom(*Pawn, RoomTransmission));
+        Pawn->ToggleStars();
+        Check->TestTrue(TEXT("Selecting a scene starts a new session"), Pawn->IsStarMode() && !Pawn->IsEnding());
+        return true;
+    }));
+    return true;
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsDesktopTest, "PillowStars.Desktop.Session",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowStarsDesktopTest::RunTest(const FString& Parameters)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FCheckDesktopSession(this));
+    return true;
+}
+
+#endif

@@ -1,0 +1,80 @@
+# 枕边星窗
+
+为 PICO 制作的睡前混合现实体验。保留房间透视，在视野中叠加北半球冬夜星空预设。星点来自真实星表，保留星等和相对位置，可辨认猎户座、金牛座、双子座、仙后座、北斗七星、昴星团和银河星带。星空预设可离线使用，不读取所在地或当前天象。
+
+参赛首版范围与验收见 [《星栖·同频岛》参赛首版执行方案](方案/详细实施方案/05-参赛首版执行方案.md)。
+
+裸手操作需要先在头显上开启手部追踪。拇指和食指捏合约半秒可以呼出控制条。对准按钮后短捏并松开来确认，对准面板持续捏合约四分之一秒即可抓取并移动。点「收起」可隐藏控制条。
+
+## 操作
+
+| 功能 | PICO 4 Pro | Windows 预览 |
+| --- | --- | --- |
+| 选择控制项 | 指向按钮后短按食指扳机。裸手可短捏 | 鼠标单击 |
+| 移动控制条 | 指向面板按住侧面握键，或指向顶部按住食指扳机 | 按住顶部后拖动 |
+| 调整控制条远近和大小 | 抓住面板后，用同一只手柄的摇杆前推移远、后拉移近、右拨放大、左拨缩小 |  |
+| 将控制条摆回当前视线前 | 指向面板之外，按一下握键；面板收起时按握键可回中并呼出 | R |
+| 呼出或收起控制条 | 短按右手柄 B 或左手柄 Y，或裸手捏住呼出后点「收起」 | Tab |
+| 开关星点 | 右手柄 A | 2 |
+| 开关星座连线 | 控制条「星座」 | C |
+| 播放一轮流星雨 | 控制条「流星」 | M |
+| 切换场景 | 面板「夜间」「星空」「雨夜」「月夜」 | 1 进入夜间，2 切换星空，其余从面板选择 |
+| 调整房间透视或总音量 | 指向对应滑块，按住食指扳机或捏合，左右移动光标 | 点击或拖动滑块，音量支持 +、− |
+| 选择录音 | 「海浪」「溪水」「夜虫」，再次点击取消 | 面板 |
+| 白噪音、细雨、陪伴、定时 | 控制条 | 3、4、5、6 |
+| 结束 | 面板「晚安」，或按住 B／Y 约一秒 | Esc |
+
+定时按钮在 15 分钟、30 分钟和关闭之间切换。定时结束或主动点「晚安」时，虚拟场景和音轨约 5 秒淡出，房间透视保留原设定。
+
+「陪伴」当前使用云团占位角色。开启时将它放在面朝方向的前方偏右，关掉再开启可重新放置。距离过近或头部追踪失效时，角色会隐藏。床沿校准和实际角色资产在参赛版中继续开发。
+
+星空模式会间隔播放几颗安静的流星，也可以立即手动播放一轮。路径采用双子座流星雨的辐射点，流星从辐射区向外划过，尾迹渐隐。星座连线默认关闭。
+
+「房间透视」控制现实画面的合成强度，范围为 0% 到 100%，默认 100% 使用原生透视。0% 隐去透视画面。各场景有独立的星月光效。「音量」控制应用内所有声音。三种环境录音互相淡入淡出，可以和细雨、白噪音、陪伴呼噜声搭配。录音署名随 APK 分发，详情见 `Content/AudioCredits/ATTRIBUTION.txt`。
+
+## 开发
+
+使用 Windows、Unreal Engine 5.6 和 PICO Unreal OpenXR 1.6.1。通过 Epic Games Launcher 为引擎安装 Android 目标平台，将 PICO Unreal OpenXR 安装到 UE 5.6，并安装 Visual Studio 2022 的 C++ 游戏开发组件。Android 工具链使用 NDK r27c，SDK 平台按下表安装。在编辑器的项目设置中检查 `Platforms > Android SDK` 的 SDK、NDK 和 JDK 路径。构建时建议用路径较短的英文工程目录。 [UE 5.6 Android 开发要求](https://dev.epicgames.com/documentation/en-us/unreal-engine/android-development-requirements-for-unreal-engine?application_version=5.6) · [PICO Unreal OpenXR 文档](https://developer.picoxr.com/document/unreal-openxr/)
+
+打开仓库根目录的 [PillowStars.uproject](PillowStars.uproject)，在 `Night` 关卡点击运行即可预览。桌面以暗灰底显示星点，房间透视来自头显。
+
+### Android 构建目标
+
+| 目标 | 最低 Android API | 编译和目标 API | 包名 | 构建脚本 |
+| --- | --- | --- | --- | --- |
+| PICO 4 Pro | 29（Android 10） | 34 | `com.kagurayami.pillowstars` | [BuildPico4.ps1](Scripts/BuildPico4.ps1) |
+| PICO OS 6 模拟器 | 36（Android 16） | 36 | `com.kagurayami.pillowstars.spacepro` | [BuildSpacePro.ps1](Scripts/BuildSpacePro.ps1) |
+
+两种开发包都使用 ASTC、Vulkan 和 ARM64。用 PowerShell 在仓库根目录执行对应命令，将 `$EngineRoot` 改为本机引擎目录。
+
+```powershell
+$EngineRoot = 'C:\Program Files\Epic Games\UE_5.6'
+
+# PICO 4 Pro
+.\Scripts\BuildPico4.ps1 -EngineRoot $EngineRoot
+
+# PICO OS 6 模拟器
+.\Scripts\BuildSpacePro.ps1 -ProjectRoot (Get-Location).Path -EngineRoot $EngineRoot
+```
+
+PICO 4 Pro 的 APK 输出到 `Artifacts/Android/<版本>/PillowStars-arm64.apk`，PICO OS 6 模拟器的 APK 输出到 `Artifacts/Android/SpacePro/<版本>/PillowStars-arm64.apk`。版本号读取 `Config/DefaultGame.ini` 的 `ProjectVersion`。APK 可以通过 PICO Developer Center 或 `adb install -r <APK路径>` 侧载。
+
+PICO 4 Pro 的历史验证环境为 PICO OS 5.13.7、Android 10（API 29）。0.1.15 的 PICO 4 Pro 构建配置沿用该 Android 安装门槛。OS 6 模拟器包从 API 36 起装，PICO 4 Pro 调试应从第一行构建。
+
+### PICO OS 6 模拟器
+
+脚本在 `Intermediate/SpacePro/arm64` 创建独立的构建输入，并应用 [OS 6 配置](Config/Variants/SpacePro/AndroidEngine.ini)。应用名显示为 `Pillow Stars Space Pro`。
+
+0.1.15 的模拟器验证使用 PICO Emulator 6.2.1，来宾系统为 PICO OS 6.2.0（Android 16 / API 36）。该镜像的 OpenXR 运行库是 ARM64，应用通过模拟器的 ARM 转译运行。房间透视从 35% 开始，用独立的虚拟遮光层调暗模拟房间。星点、雨丝与月亮在遮光层前绘制，保留各自的亮度。启用模拟器的键盘输入时，可用 `[`／`]` 调整房间透视，用 `1`／`2`／`7`／`8` 选择夜间、星空、雨夜、月夜。
+
+开发包启动时在 `LogPillowOS6` 记录运行时、合成模式、手部追踪和空间扩展。床、墙和家具数据仍按真机可用能力验收。
+
+### 资源与桌面回归
+
+音效和面板字体由 `Scripts/GenerateMedia.py` 生成。`Scripts/CreateAssets.py` 创建星点材质和 XR 输入映射。更新资源时，用 `UnrealEditor-Cmd.exe` 启动项目并传入 `-run=pythonscript -script=绝对路径/CreateAssets.py -AllowCommandletAudio -NullRHI -Unattended`。
+
+导入录音前运行 `python Scripts/PrepareAmbience.py`，需要 FFmpeg 和 NumPy。APK 中的录音可离线播放。
+
+Windows 测试 `PillowStars.Desktop.Session` 在 `Night` 启动后的游戏进程中运行，验证光标、射线命中、点击、拖动、快捷键、定时器和场景渲染。使用 `-game -NoHMD -RenderOffscreen -d3d12 -nosound -unattended -ExecCmds="Automation RunTests PillowStars.Desktop.Session" -TestExit="Automation Test Queue Empty"` 运行，场景截图输出到 `Saved/DesktopChecks`。
+
+星表由 `python Scripts/BuildStarCatalog.py path/to/hygdata_v41.csv` 从 Astronexus HYG v4.1 生成，数据署名和授权随星表一并打包。流星辐射点参考国际流星组织。 [HYG 星表](https://github.com/astronexus/HYG-Database/blob/main/hyg/README.md) · [IMO 2026 流星雨日历](https://www.imo.net/files/meteor-shower/cal2026.pdf)

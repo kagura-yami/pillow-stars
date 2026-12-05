@@ -1,0 +1,26 @@
+#pragma once
+
+#include "PillowStarsPanelLayout.h"
+#include "Widgets/SCompoundWidget.h"
+
+class APillowStarsPawn;
+struct FCompositeFont;
+
+class SPillowStarsPanel final : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SPillowStarsPanel) {}
+        SLATE_ARGUMENT(TWeakObjectPtr<APillowStarsPawn>, Session)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& Args);
+
+private:
+    TSharedRef<SWidget> MakeControl(EPillowControl Control) const;
+    TSharedRef<SWidget> MakeSlider(const FPillowControlBounds& Bounds) const;
+    FText GetControlLabel(EPillowControl Control) const;
+    FSlateFontInfo Font(int32 Size) const;
+
+    TWeakObjectPtr<APillowStarsPawn> Session;
+    TSharedPtr<const FCompositeFont> PanelFont;
+};

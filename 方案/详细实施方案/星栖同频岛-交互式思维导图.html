@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>《星栖·同频岛》MR 睡眠应用 · 交互式全景思维导图</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --bg-light: #f6f7fb;
+      --bg-dark: #0e111a;
+      --surface-light: #ffffff;
+      --surface-dark: #161b29;
+      --surface-2-light: #eef1f7;
+      --surface-2-dark: #1f263a;
+      --text-light: #171c2b;
+      --text-dark: #e8ecf7;
+      --muted-light: #5c657c;
+      --muted-dark: #97a3bf;
+      --border-light: #dbe1ee;
+      --border-dark: #2a334d;
+      --accent-light: #5b4df5;
+      --accent-dark: #9388ff;
+      --highlight-light: #fef08a;
+      --highlight-dark: #854d0e;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-2: var(--surface-2-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --border: var(--border-light);
+      --accent: var(--accent-light);
+      --highlight: var(--highlight-light);
+
+      --b1: #7c6bf2;
+      --b2: #0ea5e9;
+      --b3: #ec4899;
+      --b4: #10b981;
+      --b5: #f59e0b;
+      --b6: #6366f1;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-2: var(--surface-2-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --border: var(--border-dark);
+        --accent: var(--accent-dark);
+        --highlight: var(--highlight-dark);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-2: light-dark(var(--surface-2-light), var(--surface-2-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --highlight: light-dark(var(--highlight-light), var(--highlight-dark));
+      }
+    }
+
+    html {
+      accent-color: var(--accent);
+      scrollbar-color: var(--border) var(--surface);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+      flex-shrink: 0;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .brand span {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--surface-2);
+      padding: 3px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, color 0.15s;
+    }
+    .tab-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+    }
+
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .search-box input {
+      width: 170px;
+      padding: 6px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      outline: none;
+    }
+    .search-box input:focus {
+      border-color: var(--accent);
+    }
+
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { opacity: 0.92; background: var(--accent); }
+
+    .workspace {
+      flex: 1;
+      position: relative;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    #canvas-wrap {
+      flex: 1;
+      position: relative;
+      cursor: grab;
+      overflow: hidden;
+      background-image: radial-gradient(var(--border) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    #canvas-wrap.dragging { cursor: grabbing; }
+
+    svg#mindmap {
+      width: 100%;
+      height: 100%;
+      display: block;
+      user-select: none;
+    }
+
+    .node-group { cursor: pointer; }
+    .node-rect {
+      transition: filter 0.15s, stroke-width 0.15s;
+    }
+    .node-group:hover .node-rect {
+      filter: brightness(1.06);
+      stroke-width: 2.2px;
+    }
+
+    .detail-panel {
+      width: 310px;
+      max-width: 85vw;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      z-index: 5;
+    }
+    .detail-panel.hidden { display: none; }
+    .detail-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .detail-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      color: #fff;
+      margin-bottom: 6px;
+    }
+    .detail-title {
+      margin: 0;
+      font-size: 16px;
+      line-height: 1.4;
+    }
+    .detail-desc {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+    .detail-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      line-height: 1.7;
+    }
+    .detail-doc {
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    .floating-controls {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 5px 8px;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+      font-size: 12px;
+    }
+    .hint-bar {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 8px;
+      pointer-events: none;
+    }
+
+    @media (max-width: 760px) {
+      .detail-panel {
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        box-shadow: -6px 0 24px rgba(0,0,0,0.22);
+      }
+      .hint-bar { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <h1>《星栖·同频岛》MR 睡眠应用全景导图</h1>
+      <span>PICO Space Program 2026</span>
+    </div>
+    <div class="toolbar">
+      <div class="tabs" id="viewTabs" role="tablist">
+        <button class="tab-btn active" data-filter="all">全景视图</button>
+        <button class="tab-btn" data-filter="pillars">三大核心板块</button>
+        <button class="tab-btn" data-filter="engines">UE5 主力 & Unity 备选</button>
+        <button class="tab-btn" data-filter="delivery">排期与参赛</button>
+      </div>
+      <div class="search-box">
+        <input id="searchInput" type="search" placeholder="搜索节点（如 VRM / 纸鹤）" aria-label="搜索思维导图节点" />
+      </div>
+      <button class="btn" id="btnExpandAll">全部展开</button>
+      <button class="btn" id="btnCollapseL2">收起至二级</button>
+      <button class="btn btn-primary" id="btnExportSvg">导出 SVG</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <div id="canvas-wrap">
+      <svg id="mindmap" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="floating-controls">
+        <button class="btn" id="btnZoomOut" title="缩小">−</button>
+        <span id="zoomLabel" style="min-width:44px;text-align:center;font-variant-numeric:tabular-nums;">100%</span>
+        <button class="btn" id="btnZoomIn" title="放大">+</button>
+        <button class="btn" id="btnFit" title="居中适配画面">适配全屏</button>
+      </div>
+      <div class="hint-bar">滚轮缩放 · 拖拽移动 · 点击节点查看详情 · 点击 +/− 折叠展开</div>
+    </div>
+
+    <aside class="detail-panel" id="detailPanel">
+      <div class="detail-header">
+        <div>
+          <span class="detail-badge" id="detailBadge" style="background:var(--accent);">根节点</span>
+          <h2 class="detail-title" id="detailTitle">星栖·同频岛（Starlight Co-Sleep MR）</h2>
+        </div>
+        <button class="btn" id="btnCloseDetail" title="关闭详情">✕</button>
+      </div>
+      <p class="detail-desc" id="detailDesc">点击导图中的任意节点，查看详细设计规格、技术落点与对应方案文档。</p>
+      <ul class="detail-list" id="detailBullets"></ul>
+      <div class="detail-doc" id="detailDoc">对应文档：方案/README.md</div>
+    </aside>
+  </div>
+
+  <script>
+    const TREE_DATA = {
+      id: "root",
+      title: "星栖·同频岛 (Starlight Co-Sleep MR)",
+      subtitle: "PICO Space Program 2026",
+      colorKey: "--accent",
+      tag: "总架构",
+      doc: "方案/README.md",
+      desc: "面向 PICO Space Pro（264g / Micro-OLED / 12ms VST）与 PICO OS 6 的治愈系二次元室友陪睡 × 好友跨空间共眠 MR 应用。头显专注睡前 15–25 分钟过渡，不强迫整夜佩戴。",
+      bullets: [
+        "主次清晰：单人治愈室友「星汐」为主体验，好友「同频岛」为高差异化可选模式",
+        "三大核心板块：睡眠导入 + 睡眠陪伴 + 睡眠监测共享同一套 C++ 状态机",
+        "赛期主力选型：UE5（OpenXR 赛道），同时保留 Unity（Spatial/OpenXR）作为应急备选"
+      ],
+      children: [
+        {
+          id: "pos",
+          group: "pos",
+          title: "1. 产品定位与合规红线",
+          colorKey: "--b1",
+          tag: "定位与伦理",
+          doc: "详细实施方案/01-产品策划与交互详细设计书.md",
+          desc: "既牢牢抓住 Z 世代“二次元伴侣哄睡 + 异地连麦睡觉”高频刚需，又建立 7 条钢铁合规与心理健康红线，确保稳过官方赛事评审。",
+          bullets: [
+            "MR 不可替代性：真实卧室融界 + 零素颜/乱房隐私泄露 + 2000K Micro-OLED 护眼",
+            "0.95m 防贴脸安全保护球：床侧/窗边落位，杜绝穿模眩晕与擦边观感",
+            "反情感操控：禁用占有/愧疚话术，无连续签到惩罚与睡眠总分排名"
+          ],
+          children: [
+            {
+              id: "pos-mode",
+              title: "双模式主次（单人主 + 好友选）",
+              desc: "单人「星汐」离线 100% 稳跑、日常每天可用；好友「同频岛」提供稀缺跨空间社交亮点，另有「仅听声景」零视觉兜底。",
+              bullets: ["共用一套锚点/低刺激/退出闭环", "不依赖好友在线也能完整演示"],
+              doc: "01-产品策划与交互详细设计书.md §1.1"
+            },
+            {
+              id: "pos-rules",
+              title: "7 条官方合规与心理红线",
+              desc: "纯治愈居家睡衣形象、0.95m 安全距离、反占有话术、好友零卧室画面/零原音外传、零监视礼仪、绝不伪造医疗分期、严重情绪危机转介现实专业支持。",
+              bullets: ["无擦边无低俗", "绝不强迫戴头显睡整晚", "任何记录均可无痕跳过或一键抹除"],
+              doc: "01-产品策划与交互详细设计书.md §2.2"
+            }
+          ]
+        },
+        {
+          id: "onset",
+          group: "pillars",
+          title: "2. 板块一：睡眠导入 & 硬核MR",
+          colorKey: "--b2",
+          tag: "导入与真MR",
+          doc: "详细实施方案/01-产品策划与交互详细设计书.md §2.0-2.1",
+          desc: "彻底打破“VR换透明底贴纸感”：以 P0 真实床沿遮挡+接触阴影、呼吸微光过墙角到柜边裁齐为核心真 MR 证据，叠加温和睡前导入。",
+          bullets: [
+            "P0 真 MR 双证据：真实结构挡住角色 + 真实结构约束光效",
+            "0.95m 预测显示时刻每帧硬拦截 + 三姿态自适应（0°/+28°/+64°）",
+            "Micro-OLED 四级暖光渐暗（2400K → 1800K）"
+          ],
+          children: [
+            {
+              id: "onset-posture",
+              title: "★ P0 床沿每眼遮挡 + 接触阴影",
+              desc: "星汐坐于真实床沿安全点，侧头时真实床垫按 Vulkan Multi-View 当前眼位精准遮挡其腿部，床面留下一片零动态阴影图的柔和接触阴影。",
+              bullets: ["每眼视线-有限平面求交裁片（1-3面代理）", "不可变 FRoomSnapshot 保证角色/阴影/遮挡同帧更新"],
+              doc: "01-产品策划 §2.0 & 03-UE5 §2.3"
+            },
+            {
+              id: "onset-dome",
+              title: "★ P0 墙角折转与柜边裁齐微光",
+              desc: "2000K 暖琥珀呼吸微光沿真实墙面移动，经确认墙角共享边折转，滑到床头柜顶面后在柜边精准裁齐、空气中零溢出（梦境球亦稳放柜顶）。",
+              bullets: ["低面数 Unlit 表面 UV 接收面，无需实时投灯", "P1 可扩展真实窗框同频潮汐 Portal 与天花板局部星纹"],
+              doc: "01-产品策划 §2.0 & 03-UE5 §2.3"
+            },
+            {
+              id: "onset-crane",
+              title: "烦恼折纸鹤（胶囊避障）",
+              desc: "按住麦克风倾诉 ≤15 秒（松手即关麦、零原音落盘），微光纸鹤遇真实墙/柜盒胶囊避障绕飞，再穿出天花板局部星纹化作星尘消散。",
+              bullets: ["精准击中“躺下脑子停不下来”痛点", "可选匿名标签归档至晨起胶囊"],
+              doc: "01-产品策划与交互详细设计书.md §2.1"
+            },
+            {
+              id: "onset-breath",
+              title: "云灯 4-6 呼吸 + 四态暗光滞回",
+              desc: "星汐怀中云灯同步 4-6 节律（不强制屏气、不打分、1 分钟 AutoHide）；暗光采用候选 1s→锁定→短暂下降 0.5-1s 缓冲→跳变当帧隐藏并滞回恢复。",
+              bullets: ["支持跟随云灯 / 只听声音 / 关闭视觉", "彻底消除暗光抖动闪烁与穿模"],
+              doc: "01-产品策划 §2.1 & 03-UE5 §2.3"
+            }
+          ]
+        },
+        {
+          id: "comp",
+          group: "pillars",
+          title: "3. 板块二：睡眠陪伴",
+          colorKey: "--b3",
+          tag: "睡眠陪伴",
+          doc: "详细实施方案/01-产品策划与交互详细设计书.md §2.2",
+          desc: "真正懂睡眠的陪伴不是不断抢占注意力，而是有意识地从互动走向安静，最后优雅退场。",
+          bullets: [
+            "单人「星汐」四态温柔收敛 + 镜像先睡共情",
+            "PICO OS 6 Shared Space 窗口边电子室友",
+            "房间级 3D 拖拽声景工坊 + 好友「同频岛」"
+          ],
+          children: [
+            {
+              id: "comp-solo",
+              title: "星汐四态收敛与“镜像渐睡”",
+              desc: "欢迎定调（0-2min）→ 温柔陪伴（最多 3 轮短对话收束）→ 镜像渐睡（轻打哈欠靠抱枕合眼）→ 45s 无铃声告别摘镜。",
+              bullets: ["她先安然合眼，镜像带动用户放松摘镜", "隔空挥手 / 轻触云灯触发微光微笑"],
+              doc: "01-产品策划与交互详细设计书.md §2.2"
+            },
+            {
+              id: "comp-shared",
+              title: "床侧轻伴随态（Unity备选支持多窗口）",
+              desc: "UE5 主线在真实卧室 OpenXR 透视下支持收起面板的极简床侧静坐陪伴，看实体书或放空无遮挡；若启用 Unity 备选线可扩展至 Shared Space 多窗口伴随。",
+              bullets: ["一键收起菜单进入极简轻陪伴", "Unity Spatial 备选线预留多窗口扩展"],
+              doc: "01-产品策划与交互详细设计书.md §2.2"
+            },
+            {
+              id: "comp-sound",
+              title: "房间级 3D 拖拽声景工坊",
+              desc: "将「窗边细雨 / 壁炉微火 / 松林夜风 / 远方潮汐」光珠直接拖放到真实窗户或床尾，拉近清晰、推远柔化混响。",
+              bullets: ["Ambience / Voice / SoftCue 三独立音轨", "强制最大安全响度上限，防突发耳语惊吓"],
+              doc: "01-产品策划与交互详细设计书.md §2.2"
+            },
+            {
+              id: "comp-friend",
+              title: "好友跨空间共眠「同频岛」",
+              desc: "4 位房间号极速配对 + 透明共享/不共享确认卡；MVP 先跑极稳低频状态同步（<0.5 KB/s）与同步熄灯盖星光毯，实时加密语音为独立可开关通道（P1）。",
+              bullets: ["绝不传卧室画面、素颜、网格与骨骼流", "断线仅给中性提示，绝不自动重开麦、绝不监视是否睡着"],
+              doc: "01-产品策划与交互详细设计书.md §2.2"
+            }
+          ]
+        },
+        {
+          id: "mon",
+          group: "pillars",
+          title: "4. 板块三：睡眠监测",
+          colorKey: "--b4",
+          tag: "诚实监测",
+          doc: "详细实施方案/01-产品策划与交互详细设计书.md §2.3",
+          desc: "直面 2–2.5h 续航与整夜佩戴不适限制，采用来源绝对透明的分层记录 + 有温度的 3D 晨起情感复盘。",
+          bullets: [
+            "绝不假装戴头显睡 8 小时，绝不伪造深睡/REM 医疗分期",
+            "每项指标强制携带数据来源铭牌，并公示“未记录项清单”",
+            "支持“仅本次不保存”无痕模式与一键彻底抹除"
+          ],
+          children: [
+            {
+              id: "mon-l1",
+              title: "L1 基础必做 + 午间 Power Nap",
+              desc: "L1 记录本次 MR 睡前会话 + 45 秒晨起轻自评；另支持可选 20–40 分钟日间 Power Nap 小憩（Micro-OLED 纯黑息屏 + 空间日出微光轻唤）。",
+              bullets: ["[来源：本次 MR 会话] / [来源：用户晨起自评]", "充分发挥 264g 轻量化午休场景价值"],
+              doc: "01-产品策划与交互详细设计书.md §2.3"
+            },
+            {
+              id: "mon-l23",
+              title: "L2 床边波动 / L3 外设摘要（可选）",
+              desc: "摘下头显后可显式开启 L2 床边相对环境波动（零原音落盘、绝不标虚假分贝），或主动授权导入 L3 手表/手环/Health Connect 摘要分轨展示。",
+              bullets: ["原始音频绝不落盘、绝不上传云端", "第三方估算清晰标注设备来源"],
+              doc: "01-产品策划与交互详细设计书.md §2.3"
+            },
+            {
+              id: "mon-morning",
+              title: "晨起 3D 梦境球 / 双人星空岛",
+              desc: "次日 45 秒快评后，星汐捧起悬浮 3D 睡眠梦境球（好友模式汇聚双人星空岛并可戳破早安留言气泡）；系统每次仅给出 1 条“单变量微调建议”。",
+              bullets: ["无总分评判、无好友睡眠排名焦虑", "一键采纳单变量微调形成正向闭环"],
+              doc: "01-产品策划与交互详细设计书.md §2.3"
+            }
+          ]
+        },
+        {
+          id: "eng",
+          group: "engines",
+          title: "5. UE5 主力 & Unity 备选方案",
+          colorKey: "--b5",
+          tag: "双引擎研发",
+          doc: "详细实施方案/03-UE5... & 02-Unity...",
+          desc: "明确以 UE5（OpenXR 赛道）作为团队唯一主力工程，发挥 MetaSounds 呼吸声景与暗光风格化表现上限；Unity 作为应急备选方案完整留存。",
+          bullets: [
+            "均采用平台抽象门面层（XRPlatformFacade / XRFacade）隔离厂商扩展与无真机 Mock",
+            "切忌 17 天赛期内双引擎并行开发分散精力"
+          ],
+          children: [
+            {
+              id: "eng-ue5",
+              title: "★ UE5 主力方案（OpenXR 赛道）",
+              desc: "基于 UE 5.4/5.5 + OpenXR + Mobile Forward + Vulkan Multi-View，72Hz GPU P95≤10.5ms（MR 遮挡+阴影+微光+Portal ≤1.5ms），15 分钟热稳帧准入。",
+              bullets: [
+                "不可变 FRoomSnapshot + 每眼有限平面遮挡 + Unlit 接触阴影/微光",
+                "7 大 C++ UGameInstanceSubsystem + 双权限域/单向隐私隔离 + 双卧室出站一致性测试",
+                "MetaSounds 呼吸调制实时声景 + 明确砍掉实时投灯/SceneCapture/全身IK"
+              ],
+              doc: "详细实施方案/03-UE5完整研发与落地实施方案.md"
+            },
+            {
+              id: "eng-unity",
+              title: "Unity 备选方案（Spatial / OpenXR）",
+              desc: "作为 UE5 首包遇底层阻塞时的应急回退，或赛后专门拓展 PICO OS 6 Shared Space 多窗口生态的完整预案。",
+              bullets: [
+                "直接复用本机 Unity 6000.3.25f1 + SpatialAdapter 6.1 + Yunqi 基线",
+                "合规 VRM 1.0（15k-25k Tris / ≤4 DC）+ MToon10 暗光暖色融合",
+                "离线 RMS 振幅口型 + 80 行 Node.js WebSocket 低频中继 + 单机双人回放",
+                "纯 ASCII 英文路径副本构建 Android APK"
+              ],
+              doc: "详细实施方案/02-Unity完整研发与落地实施方案.md"
+            }
+          ]
+        },
+        {
+          id: "del",
+          group: "delivery",
+          title: "6. 17 天冲刺与参赛交付",
+          colorKey: "--b6",
+          tag: "排期与竞赛",
+          doc: "详细实施方案/04-参赛申报与3分钟Demo执行手册.md",
+          desc: "对标 2026-12-19 截稿，执行 UE5 首包优先策略：Day 1–3 跑通首包 → 单人闭环 → 好友低频同步 → 性能压测与 3 分钟 Demo。",
+          bullets: [
+            "暗光手势丢失 / 空间追踪丢失 / 断网 / 摘机全场景零闪烁安全降级",
+            "书面透明标注桌面/模拟器验证项与真机待测物理项"
+          ],
+          children: [
+            {
+              id: "del-wbs",
+              title: "12/4–12/19 硬核冲刺门槛",
+              desc: "12/4-5 Vulkan 首包与透明合成校验 → 12/6-9 床沿遮挡与阴影（★9日锁定P0路径）→ 12/10-13 墙/柜微光、MetaSounds 与 15 分钟热稳帧 → 12/14-16 P1 窗 Portal、桌面复盘与好友验收 → 12/17-18 冻结录镜 → 12/19 提交。",
+              bullets: ["Tier 2 合成卧室 + 5 类故障回归夹具保障无真机研发", "明确砍掉实时投灯/SceneCapture/逐帧全屋重建等 4 大深坑"],
+              doc: "03-UE5完整研发与落地实施方案.md §5.2"
+            },
+            {
+              id: "del-demo",
+              title: "3 分钟两大必杀镜头与答辩",
+              desc: "精确到 10 秒分镜：侧头看真实床沿遮挡星汐+接触阴影、平移看微光过墙角到柜边裁齐、镜像渐睡摘镜、同频岛中性断线与追踪丢失降级。",
+              bullets: ["覆盖六大评审维度（创新25/功能25/视觉15/交互15/工程10/AI10）", "附带 6 大评委尖锐问题（含真MR防抖与UE5选型）应答库"],
+              doc: "04-参赛申报与3分钟Demo执行手册.md §3-§4"
+            }
+          ]
+        }
+      ]
+    };
+
+    const collapsed = new Set();
+    let activeFilter = "all";
+    let searchTerm = "";
+    let selectedId = "root";
+    let scale = 1;
+    let panX = 48;
+    let panY = 48;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let lastBounds = { width: 1200, height: 800 };
+
+    const svg = document.getElementById("mindmap");
+    const canvasWrap = document.getElementById("canvas-wrap");
+    const zoomLabel = document.getElementById("zoomLabel");
+
+    function getCssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#6366f1";
+    }
+
+    function cloneFiltered(node, branchColorKey) {
+      const myColor = node.colorKey || branchColorKey || "--accent";
+      let children = (node.children || []);
+      if (node.id === "root" && activeFilter !== "all") {
+        children = children.filter(c => c.group === activeFilter);
+      }
+      const mappedChildren = children.map(c => cloneFiltered(c, myColor));
+      return { ...node, resolvedColorKey: myColor, children: mappedChildren };
+    }
+
+    function countDescendants(node) {
+      if (!node.children || node.children.length === 0) return 0;
+      return node.children.reduce((acc, c) => acc + 1 + countDescendants(c), 0);
+    }
+
+    function matchesSearch(node, term) {
+      if (!term) return false;
+      const hay = `${node.title} ${node.desc || ""} ${(node.bullets || []).join(" ")}`.toLowerCase();
+      return hay.includes(term);
+    }
+
+    function expandSearchMatches(node, term) {
+      if (!term) return false;
+      let hit = matchesSearch(node, term);
+      if (node.children) {
+        for (const c of node.children) {
+          if (expandSearchMatches(c, term)) {
+            collapsed.delete(node.id);
+            hit = true;
+          }
+        }
+      }
+      return hit;
+    }
+
+    function estimateWidth(text, depth) {
+      let units = 0;
+      for (const ch of text) {
+        units += ch.charCodeAt(0) > 255 ? 13.5 : 7.8;
+      }
+      const pad = depth === 0 ? 44 : depth === 1 ? 36 : 30;
+      return Math.max(depth === 0 ? 220 : 140, Math.min(340, Math.ceil(units + pad)));
+    }
+
+    function layoutTree(root) {
+      const gapX = 54;
+      const gapY = 18;
+      const nodeH = depth => (depth === 0 ? 52 : depth === 1 ? 38 : 34);
+      let cursorY = 40;
+
+      function assign(node, depth, x) {
+        node.depth = depth;
+        node.w = estimateWidth(node.title, depth);
+        node.h = nodeH(depth);
+        node.x = x;
+
+        const isCollapsed = collapsed.has(node.id);
+        const visibleChildren = isCollapsed ? [] : (node.children || []);
+        node.visibleChildren = visibleChildren;
+
+        if (visibleChildren.length === 0) {
+          node.y = cursorY;
+          cursorY += node.h + gapY;
+        } else {
+          const childX = x + node.w + gapX;
+          for (const child of visibleChildren) {
+            assign(child, depth + 1, childX);
+          }
+          const first = visibleChildren[0];
+          const last = visibleChildren[visibleChildren.length - 1];
+          node.y = (first.y + last.y + last.h - node.h) / 2;
+        }
+      }
+
+      assign(root, 0, 40);
+
+      let maxX = 0, maxY = 0;
+      function measure(n) {
+        maxX = Math.max(maxX, n.x + n.w + 80);
+        maxY = Math.max(maxY, n.y + n.h + 60);
+        for (const c of n.visibleChildren) measure(c);
+      }
+      measure(root);
+      return { root, width: maxX, height: maxY };
+    }
+
+    function render() {
+      const filtered = cloneFiltered(TREE_DATA, "--accent");
+      if (searchTerm) expandSearchMatches(filtered, searchTerm);
+      const { root, width, height } = layoutTree(filtered);
+      lastBounds = { width, height };
+
+      const surface = getCssVar("--surface");
+      const textCol = getCssVar("--text");
+      const mutedCol = getCssVar("--muted");
+      const borderCol = getCssVar("--border");
+      const highlightCol = getCssVar("--highlight");
+
+      svg.innerHTML = "";
+      const viewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      viewport.setAttribute("id", "viewport");
+      viewport.setAttribute("transform", `translate(${panX}, ${panY}) scale(${scale})`);
+      svg.appendChild(viewport);
+
+      const linksLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      const nodesLayer = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      viewport.appendChild(linksLayer);
+      viewport.appendChild(nodesLayer);
+
+      function drawEdges(node) {
+        for (const child of node.visibleChildren) {
+          const x1 = node.x + node.w;
+          const y1 = node.y + node.h / 2;
+          const x2 = child.x;
+          const y2 = child.y + child.h / 2;
+          const cx = (x1 + x2) / 2;
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`);
+          path.setAttribute("fill", "none");
+          path.setAttribute("stroke", getCssVar(child.resolvedColorKey));
+          path.setAttribute("stroke-opacity", child.depth === 1 ? "0.75" : "0.45");
+          path.setAttribute("stroke-width", child.depth === 1 ? "2.4" : "1.7");
+          linksLayer.appendChild(path);
+          drawEdges(child);
+        }
+      }
+
+      function drawNodes(node) {
+        const branchColor = getCssVar(node.resolvedColorKey);
+        const isHit = matchesSearch(node, searchTerm);
+        const isSelected = node.id === selectedId;
+
+        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        g.setAttribute("class", "node-group");
+        g.setAttribute("transform", `translate(${node.x}, ${node.y})`);
+
+        const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        rect.setAttribute("class", "node-rect");
+        rect.setAttribute("width", node.w);
+        rect.setAttribute("height", node.h);
+        rect.setAttribute("rx", node.depth === 0 ? 14 : 9);
+
+        if (node.depth === 0) {
+          rect.setAttribute("fill", branchColor);
+          rect.setAttribute("stroke", isSelected ? textCol : branchColor);
+          rect.setAttribute("stroke-width", isSelected ? "2.5" : "1.5");
+        } else {
+          rect.setAttribute("fill", isHit ? highlightCol : surface);
+          rect.setAttribute("stroke", isSelected ? branchColor : (node.depth === 1 ? branchColor : borderCol));
+          rect.setAttribute("stroke-width", isSelected ? "2.6" : (node.depth === 1 ? "1.8" : "1.2"));
+        }
+        g.appendChild(rect);
+
+        if (node.depth >= 1) {
+          const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          bar.setAttribute("x", 0);
+          bar.setAttribute("y", 4);
+          bar.setAttribute("width", 4);
+          bar.setAttribute("height", node.h - 8);
+          bar.setAttribute("rx", 2);
+          bar.setAttribute("fill", branchColor);
+          g.appendChild(bar);
+        }
+
+        const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        label.setAttribute("x", node.depth === 0 ? 16 : 14);
+        label.setAttribute("y", node.depth === 0 ? 24 : node.h / 2 + 4.5);
+        label.setAttribute("font-size", node.depth === 0 ? "14" : node.depth === 1 ? "13" : "12");
+        label.setAttribute("font-weight", node.depth <= 1 ? "700" : "500");
+        label.setAttribute("fill", node.depth === 0 ? "#ffffff" : textCol);
+        label.textContent = node.title;
+        g.appendChild(label);
+
+        if (node.depth === 0 && node.subtitle) {
+          const sub = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          sub.setAttribute("x", 16);
+          sub.setAttribute("y", 41);
+          sub.setAttribute("font-size", "11");
+          sub.setAttribute("fill", "rgba(255,255,255,0.85)");
+          sub.textContent = node.subtitle;
+          g.appendChild(sub);
+        }
+
+        g.addEventListener("click", (e) => {
+          e.stopPropagation();
+          selectedId = node.id;
+          showDetail(node, branchColor);
+          render();
+        });
+
+        // Collapse / expand badge
+        if (node.children && node.children.length > 0 && node.depth > 0) {
+          const isCol = collapsed.has(node.id);
+          const toggleG = document.createElementNS("http://www.w3.org/2000/svg", "g");
+          toggleG.setAttribute("transform", `translate(${node.w}, ${node.h / 2})`);
+          toggleG.style.cursor = "pointer";
+
+          const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+          circle.setAttribute("r", 9);
+          circle.setAttribute("fill", isCol ? branchColor : surface);
+          circle.setAttribute("stroke", branchColor);
+          circle.setAttribute("stroke-width", "1.5");
+          toggleG.appendChild(circle);
+
+          const sym = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          sym.setAttribute("text-anchor", "middle");
+          sym.setAttribute("y", 3.8);
+          sym.setAttribute("font-size", "11");
+          sym.setAttribute("font-weight", "700");
+          sym.setAttribute("fill", isCol ? "#ffffff" : branchColor);
+          sym.textContent = isCol ? `+${countDescendants(node)}` : "−";
+          if (isCol) circle.setAttribute("r", 11);
+          toggleG.appendChild(sym);
+
+          toggleG.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (collapsed.has(node.id)) collapsed.delete(node.id);
+            else collapsed.add(node.id);
+            render();
+          });
+          g.appendChild(toggleG);
+        }
+
+        nodesLayer.appendChild(g);
+        for (const c of node.visibleChildren) drawNodes(c);
+      }
+
+      drawEdges(root);
+      drawNodes(root);
+      zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    function showDetail(node, color) {
+      const panel = document.getElementById("detailPanel");
+      panel.classList.remove("hidden");
+      const badge = document.getElementById("detailBadge");
+      badge.textContent = node.tag || (node.depth === 1 ? "一级分支" : "细化节点");
+      badge.style.background = color;
+      document.getElementById("detailTitle").textContent = node.title;
+      document.getElementById("detailDesc").textContent = node.desc || "";
+      const ul = document.getElementById("detailBullets");
+      ul.innerHTML = "";
+      (node.bullets || []).forEach(b => {
+        const li = document.createElement("li");
+        li.textContent = b;
+        ul.appendChild(li);
+      });
+      document.getElementById("detailDoc").textContent = `对应文档：${node.doc || "方案/详细实施方案/"}`;
+    }
+
+    function fitToScreen() {
+      const rect = canvasWrap.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const sx = (rect.width - 60) / lastBounds.width;
+      const sy = (rect.height - 60) / lastBounds.height;
+      scale = Math.max(0.35, Math.min(1.15, Math.min(sx, sy)));
+      panX = Math.max(20, (rect.width - lastBounds.width * scale) / 2);
+      panY = Math.max(20, (rect.height - lastBounds.height * scale) / 2);
+      render();
+    }
+
+    // Pan & Zoom interactions
+    canvasWrap.addEventListener("mousedown", (e) => {
+      if (e.target.closest(".floating-controls")) return;
+      isDragging = true;
+      canvasWrap.classList.add("dragging");
+      dragStartX = e.clientX - panX;
+      dragStartY = e.clientY - panY;
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!isDragging) return;
+      panX = e.clientX - dragStartX;
+      panY = e.clientY - dragStartY;
+      const vp = document.getElementById("viewport");
+      if (vp) vp.setAttribute("transform", `translate(${panX}, ${panY}) scale(${scale})`);
+    });
+    window.addEventListener("mouseup", () => {
+      isDragging = false;
+      canvasWrap.classList.remove("dragging");
+    });
+
+    canvasWrap.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = canvasWrap.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.1 : 0.91;
+      const nextScale = Math.max(0.3, Math.min(2.2, scale * factor));
+      panX = mx - (mx - panX) * (nextScale / scale);
+      panY = my - (my - panY) * (nextScale / scale);
+      scale = nextScale;
+      render();
+    }, { passive: false });
+
+    document.getElementById("btnZoomIn").onclick = () => { scale = Math.min(2.2, scale * 1.15); render(); };
+    document.getElementById("btnZoomOut").onclick = () => { scale = Math.max(0.3, scale * 0.87); render(); };
+    document.getElementById("btnFit").onclick = fitToScreen;
+    document.getElementById("btnCloseDetail").onclick = () => document.getElementById("detailPanel").classList.add("hidden");
+
+    document.getElementById("btnExpandAll").onclick = () => {
+      collapsed.clear();
+      render();
+      fitToScreen();
+    };
+    document.getElementById("btnCollapseL2").onclick = () => {
+      collapsed.clear();
+      for (const b of TREE_DATA.children) {
+        collapsed.add(b.id);
+      }
+      render();
+      fitToScreen();
+    };
+
+    document.getElementById("viewTabs").addEventListener("click", (e) => {
+      const btn = e.target.closest(".tab-btn");
+      if (!btn) return;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeFilter = btn.dataset.filter;
+      collapsed.clear();
+      render();
+      fitToScreen();
+    });
+
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      searchTerm = e.target.value.trim().toLowerCase();
+      render();
+    });
+
+    document.getElementById("btnExportSvg").onclick = () => {
+      const clone = svg.cloneNode(true);
+      const vp = clone.querySelector("#viewport");
+      if (vp) vp.setAttribute("transform", "translate(20, 20) scale(1)");
+      clone.setAttribute("width", lastBounds.width + 40);
+      clone.setAttribute("height", lastBounds.height + 40);
+      clone.setAttribute("viewBox", `0 0 ${lastBounds.width + 40} ${lastBounds.height + 40}`);
+      const bgRect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      bgRect.setAttribute("width", "100%");
+      bgRect.setAttribute("height", "100%");
+      bgRect.setAttribute("fill", getCssVar("--bg"));
+      clone.insertBefore(bgRect, clone.firstChild);
+
+      const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "星栖同频岛-MR睡眠应用思维导图.svg";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    };
+
+    // Listen to OS dark/light theme changes cleanly
+    const mediaDark = window.matchMedia("(prefers-color-scheme: dark)");
+    mediaDark.addEventListener("change", render);
+    window.addEventListener("resize", fitToScreen);
+
+    showDetail(TREE_DATA, getCssVar("--accent"));
+    render();
+    requestAnimationFrame(fitToScreen);
+  </script>
+</body>
+</html>

@@ -1,0 +1,176 @@
+#include "PillowStarsCompanion.h"
+
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
+
+namespace
+{
+const FName Tint(TEXT("Tint"));
+const FLinearColor CloudColor(0.115f, 0.087f, 0.069f);
+const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
+const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
+const FLinearColor BedColor(0.036f, 0.039f, 0.052f);
+
+constexpr double ViewerClearance = 95.0;
+constexpr double FigureRadius = 43.0;
+const FVector FigureCenter(0.0, 0.0, 26.0);
+
+USceneComponent* AddPivot(AActor* Owner, USceneComponent* Parent, const FVector& Location)
+{
+    USceneComponent* Pivot = NewObject<USceneComponent>(Owner);
+    Pivot->SetupAttachment(Parent);
+    Pivot->SetRelativeLocation(Location);
+    Pivot->SetVisibility(false);
+    Pivot->RegisterComponent();
+    return Pivot;
+}
+
+UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMesh* Mesh,
+    UMaterialInterface* Material, const FVector& Location, const FVector& Scale)
+{
+    UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Owner);
+    Part->SetupAttachment(Parent);
+    Part->SetStaticMesh(Mesh);
+    Part->SetMaterial(0, Material);
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->SetCastShadow(false);
+    Part->SetRelativeLocation(Location);
+    Part->SetRelativeScale3D(Scale);
+    Part->SetVisibility(false);
+    Part->RegisterComponent();
+    return Part;
+}
+}
+
+void UPillowStarsCompanion::Build()
+{
+    if (Figure)
+    {
+        return;
+    }
+
+    UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Tint.M_Tint"));
+    if (!Sphere || !Base)
+    {
+        return;
+    }
+
+    SetAbsolute(true, true, true);
+    AActor* Owner = GetOwner();
+    CloudMaterial = UMaterialInstanceDynamic::Create(Base, this);
+    FaceMaterial = UMaterialInstanceDynamic::Create(Base, this);
+    EyeMaterial = UMaterialInstanceDynamic::Create(Base, this);
+    CloudMaterial->SetVectorParameterValue(Tint, CloudColor);
+    FaceMaterial->SetVectorParameterValue(Tint, FaceColor);
+    EyeMaterial->SetVectorParameterValue(Tint, EyeColor);
+
+    Figure = AddPivot(Owner, this, FVector::ZeroVector);
+    Body = AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(-6, 0, 16), FVector(0.39, 0.49, 0.32));
+    AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(11, -15, 4), FVector(0.24, 0.13, 0.15));
+    AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(11, 15, 4), FVector(0.24, 0.13, 0.15));
+
+    HeadPivot = AddPivot(Owner, Figure, FVector(2, 0, 35));
+    AddPart(Owner, HeadPivot, Sphere, FaceMaterial, FVector::ZeroVector, FVector(0.34, 0.39, 0.33));
+    LeftEye = AddPart(Owner, HeadPivot, Sphere, EyeMaterial, FVector(15.3, -7.6, 2.0), FVector(0.036, 0.045, 0.035));
+    RightEye = AddPart(Owner, HeadPivot, Sphere, EyeMaterial, FVector(15.3, 7.6, 2.0), FVector(0.036, 0.045, 0.035));
+
+    if (UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
+    {
+        UMaterialInstanceDynamic* BedMaterial = UMaterialInstanceDynamic::Create(Base, this);
+        BedMaterial->SetVectorParameterValue(Tint, BedColor);
+        PreviewBed = AddPart(Owner, this, Cube, BedMaterial, FVector(-67, 0, -15), FVector(1.48, 1.22, 0.30));
+    }
+}
+
+void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview)
+{
+    if (!Figure || SeatLocation.ContainsNaN() || FacingDirection.ContainsNaN())
+    {
+        return;
+    }
+
+    const FVector Facing = FacingDirection.GetSafeNormal2D();
+    const FRotator Rotation(0.0, Facing.IsNearlyZero() ? 0.0 : Facing.Rotation().Yaw, 0.0);
+    SetWorldLocationAndRotation(SeatLocation, Rotation);
+    bPlaced = true;
+    bViewerClear = false;
+    bShowPreview = bShowBedPreview;
+    ElapsedSeconds = 0.0f;
+    SetSessionFade(1.0f);
+    UpdateVisibility();
+}
+
+void UPillowStarsCompanion::Clear()
+{
+    bPlaced = false;
+    bViewerClear = false;
+    UpdateVisibility();
+}
+
+void UPillowStarsCompanion::SetSessionFade(float Visibility)
+{
+    const float NewVisibility = FMath::Clamp(Visibility, 0.0f, 1.0f);
+    if (!Figure || FMath::IsNearlyEqual(SessionVisibility, NewVisibility))
+    {
+        return;
+    }
+
+    SessionVisibility = NewVisibility;
+    const float Glow = FMath::Lerp(0.34f, 1.0f, NewVisibility);
+    CloudMaterial->SetVectorParameterValue(Tint, CloudColor * Glow);
+    FaceMaterial->SetVectorParameterValue(Tint, FaceColor * Glow);
+    EyeMaterial->SetVectorParameterValue(Tint, EyeColor * Glow);
+    Figure->SetRelativeScale3D(FVector(FMath::SmoothStep(0.0f, 0.40f, NewVisibility)));
+    UpdateVisibility();
+}
+
+void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid)
+{
+    if (!bPlaced)
+    {
+        return;
+    }
+
+    const FVector Center = GetComponentLocation() + FigureCenter;
+    const double Clearance = ViewerClearance + FigureRadius + (bViewerClear ? 0.0 : 8.0);
+    bViewerClear = bViewValid && !ViewOrigin.ContainsNaN()
+        && FVector::DistSquared(ViewOrigin, Center) >= FMath::Square(Clearance);
+    UpdateVisibility();
+    if (!Figure->IsVisible())
+    {
+        return;
+    }
+
+    ElapsedSeconds += DeltaSeconds;
+    const float BlinkTime = FMath::Fmod(ElapsedSeconds, 7.3f);
+    const float Blink = 1.0f - FMath::SmoothStep(0.0f, 0.14f, FMath::Abs(BlinkTime - 6.85f));
+    const float Rest = 1.0f - FMath::SmoothStep(0.23f, 0.92f, SessionVisibility);
+    const float Breath = FMath::Sin(ElapsedSeconds * (2.0f * PI / 10.0f));
+    Body->SetRelativeScale3D(FVector(0.39, 0.49, 0.32 + 0.008 * Breath));
+    HeadPivot->SetRelativeLocation(FVector(2 + 3.5 * Rest, 0, 35 + 0.7 * Breath - 4 * Rest));
+    HeadPivot->SetRelativeRotation(FRotator(-12.0 * Rest, 0, 0));
+
+    const double EyeHeight = FMath::Lerp(0.035, 0.010, FMath::Max(Blink, Rest));
+    LeftEye->SetRelativeScale3D(FVector(0.036, 0.045, EyeHeight));
+    RightEye->SetRelativeScale3D(FVector(0.036, 0.045, EyeHeight));
+}
+
+void UPillowStarsCompanion::UpdateVisibility()
+{
+    const bool bShowFigure = bPlaced && bViewerClear && SessionVisibility > UE_KINDA_SMALL_NUMBER;
+    if (Figure && Figure->IsVisible() != bShowFigure)
+    {
+        Figure->SetVisibility(bShowFigure, true);
+    }
+    if (PreviewBed)
+    {
+        const bool bShowBed = bPlaced && bViewerClear && bShowPreview;
+        if (PreviewBed->IsVisible() != bShowBed)
+        {
+            PreviewBed->SetVisibility(bShowBed);
+        }
+    }
+}

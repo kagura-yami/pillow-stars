@@ -1,0 +1,208 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/Pawn.h"
+#include "PillowStarsPanelLayout.h"
+#include "PillowStarsGameMode.generated.h"
+
+class UAudioComponent;
+class UCameraComponent;
+class UInputAction;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UMotionControllerComponent;
+class UPillowStarsPassthrough;
+class UPillowStarsSky;
+class UPillowStarsAtmosphere;
+class UPillowStarsCompanion;
+class USceneComponent;
+class USoundWave;
+class UStaticMesh;
+class UStaticMeshComponent;
+class UWidgetComponent;
+
+enum class EPillowScene : uint8
+{
+    Night,
+    Stars,
+    Rain,
+    Moon,
+};
+
+UCLASS()
+class APillowStarsGameMode : public AGameModeBase
+{
+    GENERATED_BODY()
+public:
+    APillowStarsGameMode();
+};
+
+UCLASS()
+class APillowStarsPawn : public APawn
+{
+    GENERATED_BODY()
+public:
+    APillowStarsPawn();
+    void UseNightMode();
+    void ToggleStars();
+    void ToggleConstellations();
+    void PlayMeteorShower();
+    void ToggleNoise();
+    void ToggleRain();
+    void ToggleCompanion();
+    void CycleTimer();
+    void Recenter();
+    void TogglePanel();
+    void EndSession();
+    void IncreaseVolume();
+    void DecreaseVolume();
+
+    bool IsStarMode() const { return Scene == EPillowScene::Stars; }
+    bool AreConstellationsVisible() const { return IsStarMode() && bConstellations; }
+    bool IsNoiseOn() const { return bNoise; }
+    bool IsRainOn() const { return bRain; }
+    bool IsCompanionOn() const { return bCompanion; }
+    FText GetTimerLabel() const;
+    FText GetVolumeLabel() const;
+    FText GetBrightnessLabel() const;
+    float GetSliderValue(EPillowControl Control) const { return Control == EPillowControl::BrightnessSlider ? Brightness : Volume; }
+    bool IsEnding() const { return bEnding; }
+    bool IsControlSelected(EPillowControl Control) const;
+    bool IsControlHovered(EPillowControl Control) const { return HoveredControl == Control; }
+    bool IsControlPressed(EPillowControl Control) const { return bDragging ? Control == EPillowControl::Move : PressedControl == Control; }
+
+protected:
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaSeconds) override;
+    virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
+
+private:
+    friend struct FPillowStarsPanelTestAccess;
+
+    struct FPanelHit
+    {
+        FVector Point = FVector::ZeroVector;
+        FVector2D Pixel = FVector2D::ZeroVector;
+        double Distance = 0.0;
+        EPillowControl Control = EPillowControl::None;
+        bool bOnPlane = false;
+        bool bOnPanel = false;
+    };
+
+    FPanelHit TracePanel(const FVector& Origin, const FVector& Direction) const;
+    void UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
+        bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose = nullptr,
+        bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
+    void UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds);
+    void CancelPanelPointer();
+    void RebasePanelGrab(const FTransform& TrackingPose);
+    void ActivateControl(EPillowControl Control);
+    void BuildSky();
+    void LeaveGoodnight();
+    void SelectScene(EPillowScene NewScene);
+    void SynchronizeMode();
+    void ApplyEnvironmentBrightness();
+    void SetSliderValue(EPillowControl Control, float Value);
+    void DarkenRoom();
+    void BrightenRoom();
+    void UseRainMode();
+    void UseMoonMode();
+    void StartTrack(UAudioComponent* Track, bool bEnabled);
+    void ToggleRecording(EPillowControl Control);
+    void SetVolume(float Value);
+    void BeginPanelShortcut();
+    void ReleasePanelShortcut();
+    void CancelPanelShortcut();
+    void SelectPressed();
+    void SelectReleased();
+    void PositionControls();
+    void UpdateXRInteraction(float DeltaSeconds, double Now);
+    UStaticMeshComponent* AddPart(USceneComponent* Parent, UStaticMesh* Mesh,
+        const FVector& Position, const FVector& Size, const FRotator& Rotation,
+        UMaterialInterface* Material);
+    UMaterialInstanceDynamic* MakeTint(const FLinearColor& Color);
+
+    UPROPERTY() TObjectPtr<UCameraComponent> View;
+    UPROPERTY() TObjectPtr<UMotionControllerComponent> LeftAim;
+    UPROPERTY() TObjectPtr<UMotionControllerComponent> RightAim;
+    UPROPERTY() TObjectPtr<UMotionControllerComponent> LeftGrip;
+    UPROPERTY() TObjectPtr<UMotionControllerComponent> RightGrip;
+    UPROPERTY() TObjectPtr<UInputAction> LeftSelect;
+    UPROPERTY() TObjectPtr<UInputAction> RightSelect;
+    UPROPERTY() TObjectPtr<UInputAction> LeftSqueeze;
+    UPROPERTY() TObjectPtr<UInputAction> RightSqueeze;
+    UPROPERTY() TObjectPtr<UInputAction> LeftPanelStick;
+    UPROPERTY() TObjectPtr<UInputAction> RightPanelStick;
+    UPROPERTY() TObjectPtr<USceneComponent> Controls;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> RoomShade;
+    UPROPERTY() TObjectPtr<UPillowStarsSky> Sky;
+    UPROPERTY() TObjectPtr<UPillowStarsAtmosphere> Atmosphere;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanion> Companion;
+    UPROPERTY() TObjectPtr<UPillowStarsPassthrough> PassthroughLayer;
+    UPROPERTY() TObjectPtr<UWidgetComponent> Panel;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> PointerDot;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> PointerBeam;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PointerMaterial;
+    UPROPERTY() TObjectPtr<UAudioComponent> Noise;
+    UPROPERTY() TObjectPtr<UAudioComponent> Rain;
+    UPROPERTY() TObjectPtr<UAudioComponent> Purr;
+    UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Recordings;
+    UPROPERTY() TObjectPtr<UMaterialInterface> TintMaterial;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PreviewShade;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TranslucentShade;
+    UPROPERTY() TObjectPtr<UStaticMesh> Sphere;
+
+    struct FAnalogPanelButton
+    {
+        bool bArmed = false;
+        bool bDown = false;
+        double ReleaseAt = 0.0;
+
+        bool Update(float Value, bool bTracked, double Now);
+    };
+    struct FHandInput
+    {
+        FAnalogPanelButton Trigger;
+        FAnalogPanelButton Grip;
+        bool bPinchArmed = false;
+        bool bPinchDown = false;
+        double RevealAt = 0.0;
+    };
+    enum class EPanelPress : uint8 { None, Trigger, Grip, Pinch };
+    FHandInput HandInputs[2];
+    FVector SmoothedRayOrigin = FVector::ZeroVector;
+    FVector SmoothedRayDirection = FVector::ForwardVector;
+    int32 ActiveHand = INDEX_NONE;
+    int32 CapturedHand = INDEX_NONE;
+    EPanelPress CapturedPress = EPanelPress::None;
+    bool bCapturedAimRay = false;
+    EPillowControl HoveredControl = EPillowControl::None;
+    EPillowControl PressedControl = EPillowControl::None;
+    bool bPanelPressActive = false;
+    bool bDragging = false;
+    bool bGrabHasPose = false;
+    float HeldSeconds = 0.0f;
+    FVector GrabStartPosition = FVector::ZeroVector;
+    FVector GrabOffset = FVector::ZeroVector;
+    double GrabDistance = 0.0;
+    double GrabDepthOffset = 0.0;
+    bool bPanelMoved = false;
+    bool bMouseDown = false;
+    bool bDeviceXR = false;
+    bool bCanPassthrough = false;
+    bool bOS6Preview = false;
+    EPillowScene Scene = EPillowScene::Stars;
+    EPillowControl ActiveRecording = EPillowControl::None;
+    bool bConstellations = false;
+    bool bNoise = false;
+    bool bRain = true;
+    bool bCompanion = false;
+    bool bEnding = false;
+    int32 TimerMinutes = 0;
+    float Volume = 0.45f;
+    float Brightness = 1.0f;
+    double TimerDeadline = 0.0;
+    double FadeDeadline = 0.0;
+    double PanelShortcutDeadline = 0.0;
+};
