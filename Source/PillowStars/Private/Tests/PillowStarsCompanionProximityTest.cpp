@@ -134,6 +134,39 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         }
         TestTrue(TEXT("The clips reverse to restore the original seat"), !Companion->IsTransitioningPose()
             && Companion->GetComponentLocation().Equals(Seat) && !Companion->IsLyingDown());
+
+        const FVector FixtureSeat(290.0, 70.5, -82.4);
+        const FVector FixtureBack(296.5, 12.0, -82.4);
+        const FVector FixtureView(220.0, 192.0, -8.0);
+        Companion->SetSessionFade(1.0f);
+        Companion->Place(FixtureSeat, FVector::RightVector);
+        Companion->Advance(0.0f, FixtureView);
+        Companion->TransitionTo(FTransform(FRotator(0, 180, 0), FixtureBack), EPillowCompanionPose::Supine, {});
+        FVector LeftPlant = FVector::ZeroVector;
+        FVector RightPlant = FVector::ZeroVector;
+        double LeftSlide = 0.0;
+        double RightSlide = 0.0;
+        for (int32 Frame = 2; Frame <= 72; ++Frame)
+        {
+            Companion->Advance(1.0f / 30.0f, FixtureView);
+            MotionRig->RefreshBoneTransforms();
+            const FVector LeftWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_L_Hand"));
+            const FVector RightWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_R_Hand"));
+            if (Frame == 26) { LeftPlant = LeftWrist; }
+            if (Frame == 52) { RightPlant = RightWrist; }
+            if (Frame >= 26 && Frame <= 54)
+            {
+                LeftSlide = FMath::Max(LeftSlide, FVector::Dist2D(LeftPlant, LeftWrist));
+            }
+            if (Frame >= 52)
+            {
+                RightSlide = FMath::Max(RightSlide, FVector::Dist2D(RightPlant, RightWrist));
+            }
+        }
+        TestTrue(FString::Printf(TEXT("Both wrists stay planted on the test mattress, left slide %.2f cm, right %.2f cm"),
+            LeftSlide, RightSlide), LeftSlide < 2.0 && RightSlide < 1.0
+            && FMath::IsNearlyEqual(LeftPlant.Z, FixtureBack.Z + 2.8, 3.0)
+            && FMath::IsNearlyEqual(RightPlant.Z, FixtureBack.Z + 3.0, 1.0));
     }
     else if (TestTrue(TEXT("Both lying poses load on the normal companion component"),
         Companion->CanLieDown() && LyingAwake && LyingResting))

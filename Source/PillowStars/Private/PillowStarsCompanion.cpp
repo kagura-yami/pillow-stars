@@ -208,7 +208,7 @@ void UPillowStarsCompanion::BuildMotionRig()
     MotionRig->SetComponentTickEnabled(false);
     // Bed fit uses the measured endpoint envelope and the body support plane.
     SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
-    LyingBounds = FBox(FVector(-88.0, -36.0, 0.75), FVector(90.0, 36.0, 55.0));
+    LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Loaded the companion motion rig and all three pose transitions."));
 }
 
@@ -324,11 +324,13 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
     const float ClipAlpha = bForward ? Alpha : 1.0f - Alpha;
     SetMotionFrame(ActiveClip, Duration * ClipAlpha);
 
-    // The feet lift before the seating point moves across the edge. Reverse follows the same path.
-    const float Shift = FMath::SmoothStep(0.12f, 0.86f, ClipAlpha);
-    const float WorldAlpha = bForward ? Shift : 1.0f - Shift;
-    SetWorldLocationAndRotation(FMath::Lerp(SegmentStart.GetLocation(), SegmentEnd.GetLocation(), WorldAlpha),
-        FQuat::Slerp(SegmentStart.GetRotation(), SegmentEnd.GetRotation(), WorldAlpha));
+    // Match the palm contacts baked by BakeCompanionMotion.py. The torso starts turning
+    // before the planted hand takes weight and the pelvis moves across the edge.
+    const float Shift = FMath::SmoothStep(0.22f, 0.79f, ClipAlpha);
+    const float Turn = FMath::SmoothStep(0.15f, 0.76f, ClipAlpha);
+    SetWorldLocationAndRotation(
+        FMath::Lerp(SegmentStart.GetLocation(), SegmentEnd.GetLocation(), bForward ? Shift : 1.0f - Shift),
+        FQuat::Slerp(SegmentStart.GetRotation(), SegmentEnd.GetRotation(), bForward ? Turn : 1.0f - Turn));
 
     if (SegmentElapsed >= Duration)
     {
