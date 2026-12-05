@@ -1,6 +1,6 @@
 #pragma once
 
-#include "HAL/Platform.h"
+#include "CoreMinimal.h"
 
 class IOpenXRHMD;
 
@@ -10,5 +10,7 @@ bool IsEnabled();
 
 #if PLATFORM_ANDROID
 void LogRuntimeCapabilities(IOpenXRHMD& Hmd);
+bool TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
+    FVector& OutSeat, FVector& OutFacing);
 #endif
 }

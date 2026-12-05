@@ -20,9 +20,10 @@ bool FPillowStarsBedsidePlacementTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("The direction is normalized before measuring the distance"), Seat.Equals(ExpectedSeat));
     TestFalse(TEXT("A ray parallel to the plane is rejected"), TryResolveSeat(Hand, FVector::ForwardVector, PlaneZ, Eye, Seat));
     TestFalse(TEXT("An intersection behind the pointer is rejected"), TryResolveSeat(Hand, Hand - ExpectedSeat, PlaneZ, Eye, Seat));
-    TestFalse(TEXT("A seat too close to the user is rejected"), TryResolveSeat(Hand, FVector(85.0, 0.0, -60.0), PlaneZ, Eye, Seat));
+    TestFalse(TEXT("A seat too close to the user is rejected"), TryResolveSeat(Hand, FVector(45.0, 0.0, -60.0), PlaneZ, Eye, Seat));
     TestFalse(TEXT("A seat beyond the allowed viewer distance is rejected"), TryResolveSeat(Hand, FVector(390.0, 0.0, -60.0), PlaneZ, Eye, Seat));
     TestTrue(TEXT("Rejected rays leave the last output alone"), Seat.Equals(ExpectedSeat));
+    TestTrue(TEXT("The pointer can mark a nearby mattress edge"), TryResolveSeat(Hand, FVector(85.0, 0.0, -60.0), PlaneZ, Eye, Seat));
 
     const FTransform Baseline = FTransform::Identity;
     const FTransform Jitter(FQuat(FVector::UpVector, FMath::DegreesToRadians(2.0)), FVector(2.0, 0.0, 0.0));

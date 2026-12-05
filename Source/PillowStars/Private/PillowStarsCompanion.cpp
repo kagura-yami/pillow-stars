@@ -169,14 +169,14 @@ void UPillowStarsCompanion::Clear()
     UpdateVisibility();
 }
 
-bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVector& ViewOrigin) const
+bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin) const
 {
     if (!UsesAuthoredModel())
     {
         return true;
     }
     const FVector FromSeat = ViewOrigin - Seat;
-    const FVector ViewerInPose = FaceViewer(FromSeat).UnrotateVector(FromSeat);
+    const FVector ViewerInPose = FaceViewer(FacingDirection).UnrotateVector(FromSeat);
     return AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(AuthoredFadeDistance);
 }
 
@@ -250,8 +250,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     if (UsesAuthoredModel())
     {
         bAuthoredEyesClosed = bResting || Blink > 0.6f;
-        AuthoredPivot->SetRelativeLocationAndRotation(FVector(0.0, 0.0, 0.45f * Breath - 1.3f * Rest),
-            FRotator(-3.5f * Rest, 0.0, 0.0));
+        AuthoredPivot->SetRelativeRotation(FRotator(-3.5f * Rest, 0.0, 0.0));
         AuthoredPivot->SetRelativeScale3D(FVector(1.0, 1.0, 1.0 + 0.006f * Breath));
         UpdateVisibility();
         return;

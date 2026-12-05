@@ -6,13 +6,15 @@
 
 namespace PillowStarsBedsidePlacement
 {
+    constexpr double SeatInset = 10.0;
+
     inline bool TryResolveSeat(const FVector& RayOrigin, const FVector& RayDirection, double PlaneZ,
         const FVector& ViewerPosition, FVector& OutSeat)
     {
         constexpr double MinimumVerticalDirection = 0.04;
         constexpr double MinimumPointerDistance = 10.0;
         constexpr double MaximumPointerDistance = 450.0;
-        constexpr double MinimumViewerHorizontalDistance = 150.0;
+        constexpr double MinimumViewerHorizontalDistance = 75.0;
         constexpr double MaximumViewerDistance = 400.0;
 
         if (RayOrigin.ContainsNaN() || RayDirection.ContainsNaN() || ViewerPosition.ContainsNaN() || !FMath::IsFinite(PlaneZ))

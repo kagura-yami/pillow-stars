@@ -18,6 +18,54 @@ bool PillowStarsOS6Reality::IsEnabled()
 }
 
 #if PLATFORM_ANDROID
+bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
+    FVector& OutSeat, FVector& OutFacing)
+{
+    if (!IsEnabled() || FAndroidMisc::GetDeviceModel() != TEXT("swan_x86_64") || !Hmd.IsRunning())
+    {
+        return false;
+    }
+
+    const XrTime Time = Hmd.GetDisplayTime();
+    const XrSession Session = Hmd.GetSession();
+    const XrSpace Tracking = Hmd.GetTrackingSpace();
+    FVector SeatMeters;
+    FVector Facing;
+    const TCHAR* Section = TEXT("PillowStars.OS6SimulatorBedroom");
+    if (Time <= 0 || Session == XR_NULL_HANDLE || Tracking == XR_NULL_HANDLE
+        || !GConfig->GetVector(Section, TEXT("SeatInLocalMeters"), SeatMeters, GEngineIni)
+        || !GConfig->GetVector(Section, TEXT("FacingInLocal"), Facing, GEngineIni)
+        || SeatMeters.ContainsNaN() || Facing.ContainsNaN() || Facing.IsNearlyZero())
+    {
+        return false;
+    }
+
+    // The fixture is measured in the emulator's OpenXR LOCAL coordinates. UE can track in a different space.
+    XrReferenceSpaceCreateInfo LocalInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    LocalInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    LocalInfo.poseInReferenceSpace.orientation.w = 1.0f;
+    XrSpace Local = XR_NULL_HANDLE;
+    if (XR_FAILED(OpenXRDynamicAPI::xrCreateReferenceSpace(Session, &LocalInfo, &Local)))
+    {
+        return false;
+    }
+    XrSpaceLocation Location{XR_TYPE_SPACE_LOCATION};
+    const XrResult Result = OpenXRDynamicAPI::xrLocateSpace(Local, Tracking, Time, &Location);
+    OpenXRDynamicAPI::xrDestroySpace(Local);
+    constexpr XrSpaceLocationFlags ValidPose = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(Result) || (Location.locationFlags & ValidPose) != ValidPose)
+    {
+        return false;
+    }
+
+    const FTransform LocalToTracking(ToFQuat(Location.pose.orientation), ToFVector(Location.pose.position, WorldToMeters));
+    const FVector SeatInUE(-SeatMeters.Z, SeatMeters.X, SeatMeters.Y);
+    const FVector FacingInUE(-Facing.Z, Facing.X, Facing.Y);
+    OutSeat = TrackingToWorld.TransformPosition(LocalToTracking.TransformPosition(SeatInUE * WorldToMeters));
+    OutFacing = TrackingToWorld.TransformVectorNoScale(LocalToTracking.TransformVectorNoScale(FacingInUE));
+    return !OutSeat.ContainsNaN() && !OutFacing.ContainsNaN();
+}
+
 void PillowStarsOS6Reality::LogRuntimeCapabilities(IOpenXRHMD& Hmd)
 {
     static XrInstance LastLogged = XR_NULL_HANDLE;

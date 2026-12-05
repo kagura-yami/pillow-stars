@@ -2,6 +2,7 @@
 
 #include "PillowStarsGameMode.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsGoodnight.h"
 #include "PillowStarsPassthrough.h"
 #include "Algo/AllOf.h"
@@ -174,17 +175,20 @@ struct FPillowStarsPanelTestAccess
 
         const double StartingHeight = Pawn.BedsidePlaneZ.GetValue();
         Click(Pawn, Eye, EPillowControl::BedsideHigher);
-        Test.TestEqual(TEXT("Raise adjusts the candidate plane"), Pawn.BedsidePlaneZ.Get(0.0), StartingHeight + 10.0);
+        Test.TestEqual(TEXT("Raise adjusts the candidate plane"), Pawn.BedsidePlaneZ.Get(0.0), StartingHeight + 5.0);
         Click(Pawn, Eye, EPillowControl::BedsidePlacement);
         Test.TestFalse(TEXT("Cancel leaves the current companion placement alone"), Pawn.IsPlacingCompanion() || Pawn.IsCompanionOn());
 
         Click(Pawn, Eye, EPillowControl::BedsidePlacement);
-        FVector Seat = Eye + FVector(170.0, 185.0, 0.0);
-        Seat.Z = Pawn.BedsidePlaneZ.Get(StartingHeight);
-        Point(Pawn, Eye, Seat, true);
+        FVector Edge = Eye + FVector(170.0, 185.0, 0.0);
+        Edge.Z = Pawn.BedsidePlaneZ.Get(StartingHeight);
+        const FVector Outward = (Eye - Edge).GetSafeNormal2D();
+        const FVector Seat = Edge - Outward * PillowStarsBedsidePlacement::SeatInset;
+        Point(Pawn, Eye, Edge, true);
         Test.TestFalse(TEXT("A valid room selection completes placement"), Pawn.IsPlacingCompanion());
         Test.TestTrue(TEXT("The companion is placed at the selected world location"),
-            Pawn.Companion->IsPlaced() && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1));
+            Pawn.Companion->IsPlaced() && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1)
+            && Pawn.Companion->GetForwardVector().Equals(Outward, 0.001));
         Pawn.Recenter();
         Test.TestTrue(TEXT("Repositioning panel does not move the companion"), Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1));
         Pawn.InvalidateBedsidePlacement();

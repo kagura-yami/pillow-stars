@@ -612,17 +612,26 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const FVector2D& PanelStick)
 {
     FPanelHit Hit = TracePanel(Origin, Direction);
-    FVector CandidateSeat;
-    const bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !Hit.bOnPanel && !bPanelPressActive
+    FVector CandidateEdge = FVector::ZeroVector;
+    FVector CandidateSeat = FVector::ZeroVector;
+    FVector CandidateFacing = FVector::ForwardVector;
+    const FVector Eye = View->GetComponentLocation();
+    bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !Hit.bOnPanel && !bPanelPressActive
         && PillowStarsBedsidePlacement::TryResolveSeat(Origin, Direction, BedsidePlaneZ.GetValue(),
-            View->GetComponentLocation(), CandidateSeat)
-        && Companion->HasPlacementClearance(CandidateSeat, View->GetComponentLocation());
+            Eye, CandidateEdge);
+    if (bSeatTargeted)
+    {
+        CandidateFacing = (Eye - CandidateEdge).GetSafeNormal2D();
+        CandidateSeat = CandidateEdge - CandidateFacing * PillowStarsBedsidePlacement::SeatInset;
+        bSeatTargeted = Companion->HasPlacementClearance(CandidateSeat, CandidateFacing, Eye);
+    }
     HoveredControl = Hit.Control;
     if (bSeatTargeted && bPressed && !bImmediateGrab)
     {
         ConfirmedBedsideSeat = CandidateSeat;
+        ConfirmedBedsideFacing = CandidateFacing;
         BedsidePlaneZ.Reset();
-        PlaceCompanion(CandidateSeat);
+        PlaceCompanion(CandidateSeat, CandidateFacing);
         StartTrack(Purr, true);
         Panel->RequestRenderUpdate();
         UE_LOG(LogPillowPanel, Display, TEXT("Manual bedside position confirmed."));
@@ -737,7 +746,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
 
     const FVector RayEnd = Origin + Direction * (bDragging ? GrabDistance : 165.0);
     const FVector PanelEnd = Hit.bOnPanel || (bSliding && Hit.bOnPlane) ? Hit.Point : RayEnd;
-    const FVector End = bSeatTargeted ? CandidateSeat : PanelEnd;
+    const FVector End = bSeatTargeted ? CandidateEdge : PanelEnd;
     const FVector TowardView = (View->GetComponentLocation() - End).GetSafeNormal();
     const bool bTargeted = bSeatTargeted || Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
     PointerDot->SetWorldLocation(End + TowardView * 0.9);
@@ -807,8 +816,8 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::Noise: ToggleNoise(); break;
     case EPillowControl::Companion: ToggleCompanion(); break;
     case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
-    case EPillowControl::BedsideLower: AdjustBedsideHeight(-10.0); break;
-    case EPillowControl::BedsideHigher: AdjustBedsideHeight(10.0); break;
+    case EPillowControl::BedsideLower: AdjustBedsideHeight(-5.0); break;
+    case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
     case EPillowControl::Timer: CycleTimer(); break;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -1108,20 +1117,47 @@ void APillowStarsPawn::ToggleRain()
 void APillowStarsPawn::ToggleCompanion()
 {
     LeaveGoodnight();
-    BedsidePlaneZ.Reset();
-    bCompanion = !bCompanion;
     if (bCompanion)
     {
-        const FVector Eye = View->GetComponentLocation();
-        const FRotator Heading(0.0, View->GetComponentRotation().Yaw, 0.0);
-        const FVector Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
-        PlaceCompanion(ConfirmedBedsideSeat.Get(Seat));
+        BedsidePlaneZ.Reset();
+        bCompanion = false;
+        Companion->Clear();
+        StartTrack(Purr, false);
+        return;
+    }
+
+    FVector Seat;
+    FVector Facing;
+    if (ConfirmedBedsideSeat.IsSet())
+    {
+        Seat = ConfirmedBedsideSeat.GetValue();
+        Facing = ConfirmedBedsideFacing;
+    }
+    else if (bDeviceXR)
+    {
+        if (!TryGetSimulatorBedSeat(Seat, Facing))
+        {
+            if (!Panel->IsVisible())
+            {
+                TogglePanel();
+            }
+            if (!IsPlacingCompanion())
+            {
+                ToggleBedsidePlacement();
+            }
+            return;
+        }
     }
     else
     {
-        Companion->Clear();
+        const FVector Eye = View->GetComponentLocation();
+        const FRotator Heading(0.0, View->GetComponentRotation().Yaw, 0.0);
+        Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
+        Facing = Eye - Seat;
     }
-    StartTrack(Purr, bCompanion);
+    BedsidePlaneZ.Reset();
+    PlaceCompanion(Seat, Facing);
+    StartTrack(Purr, true);
 }
 
 void APillowStarsPawn::ToggleBedsidePlacement()
@@ -1134,7 +1170,10 @@ void APillowStarsPawn::ToggleBedsidePlacement()
     {
         LeaveGoodnight();
         BedsideStartEyeZ = View->GetComponentLocation().Z;
-        BedsidePlaneZ = ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat.GetValue().Z : BedsideStartEyeZ - 68.0;
+        FVector SimulatorSeat;
+        FVector SimulatorFacing;
+        const double InitialHeight = TryGetSimulatorBedSeat(SimulatorSeat, SimulatorFacing) ? SimulatorSeat.Z : BedsideStartEyeZ - 68.0;
+        BedsidePlaneZ = ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat.GetValue().Z : InitialHeight;
 #if PLATFORM_ANDROID
         BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
 #endif
@@ -1150,10 +1189,25 @@ void APillowStarsPawn::AdjustBedsideHeight(double Delta)
     }
 }
 
-void APillowStarsPawn::PlaceCompanion(const FVector& Seat)
+bool APillowStarsPawn::TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing) const
+{
+#if PLATFORM_ANDROID
+    if (bOS6Preview && bDeviceXR && GEngine->XRSystem.IsValid())
+    {
+        if (IOpenXRHMD* Hmd = GEngine->XRSystem->GetIOpenXRHMD())
+        {
+            return PillowStarsOS6Reality::TryGetSimulatorBedSeat(*Hmd, GEngine->XRSystem->GetTrackingToWorldTransform(),
+                GetWorldSettings()->WorldToMeters, OutSeat, OutFacing);
+        }
+    }
+#endif
+    return false;
+}
+
+void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing)
 {
     bCompanion = true;
-    Companion->Place(Seat, View->GetComponentLocation() - Seat);
+    Companion->Place(Seat, Facing);
     Purr->SetWorldLocation(Seat);
 }
 

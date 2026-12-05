@@ -105,7 +105,8 @@ private:
     void SelectScene(EPillowScene NewScene);
     void ToggleBedsidePlacement();
     void AdjustBedsideHeight(double Delta);
-    void PlaceCompanion(const FVector& Seat);
+    bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing) const;
+    void PlaceCompanion(const FVector& Seat, const FVector& Facing);
     void InvalidateBedsidePlacement();
     void SynchronizeMode();
     void ApplyEnvironmentBrightness();
@@ -209,6 +210,7 @@ private:
     TOptional<double> BedsidePlaneZ;
     double BedsideStartEyeZ = 0.0;
     TOptional<FVector> ConfirmedBedsideSeat;
+    FVector ConfirmedBedsideFacing = FVector::ForwardVector;
     FTransform BedsideTrackingToWorld = FTransform::Identity;
     bool bEnding = false;
     int32 TimerMinutes = 0;

@@ -44,7 +44,7 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     switch (Control)
     {
     case EPillowControl::Move: return Session.IsValid() && Session->IsPlacingCompanion()
-        ? LOCTEXT("AimBedside", "指向床侧并确认") : LOCTEXT("Move", "按住移动");
+        ? LOCTEXT("AimBedside", "从床外指向床沿") : LOCTEXT("Move", "按住移动");
     case EPillowControl::NightScene: return LOCTEXT("NightScene", "夜间");
     case EPillowControl::Stars: return LOCTEXT("Stars", "星空");
     case EPillowControl::RainScene: return LOCTEXT("RainScene", "雨夜");

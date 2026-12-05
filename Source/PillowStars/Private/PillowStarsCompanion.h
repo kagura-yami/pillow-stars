@@ -20,7 +20,7 @@ public:
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
     bool IsResting() const { return bPlaced && bResting; }
-    bool HasPlacementClearance(const FVector& Seat, const FVector& ViewOrigin) const;
+    bool HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin) const;
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
 
