@@ -17,12 +17,14 @@ class UPillowStarsSky;
 class UPillowStarsAtmosphere;
 class UPillowStarsCompanion;
 class UPillowStarsGoodnight;
+class UPillowStarsSceneScan;
 class USceneComponent;
 class USoundWave;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UWidgetComponent;
 struct FPillowStarsBedOccluder;
+enum class EPillowStarsSceneScanStatus : uint8;
 
 enum class EPillowScene : uint8
 {
@@ -66,6 +68,8 @@ public:
     bool IsRainOn() const { return bRain; }
     bool IsCompanionOn() const { return bCompanion; }
     bool IsPlacingCompanion() const { return BedsidePlaneZ.IsSet(); }
+    bool IsControlVisible(EPillowControl Control) const;
+    FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
     FText GetVolumeLabel() const;
     FText GetBrightnessLabel() const;
@@ -106,8 +110,14 @@ private:
     void SelectScene(EPillowScene NewScene);
     void ToggleBedsidePlacement();
     void AdjustBedsideHeight(double Delta);
+    void RequestSceneScan();
+    void UpdateSceneScan();
+    bool TryPlaceScannedCompanion();
+    void PlaceCompanionOrOpenBedside();
     bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed = nullptr) const;
-    void PlaceCompanion(const FVector& Seat, const FVector& Facing);
+    void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr);
+    void ClearCompanion();
+    void InvalidateBedsideReferenceSpace();
     void InvalidateBedsidePlacement();
     void SynchronizeMode();
     void ApplyEnvironmentBrightness();
@@ -147,6 +157,7 @@ private:
     UPROPERTY() TObjectPtr<UPillowStarsSky> Sky;
     UPROPERTY() TObjectPtr<UPillowStarsAtmosphere> Atmosphere;
     UPROPERTY() TObjectPtr<UPillowStarsCompanion> Companion;
+    UPROPERTY() TObjectPtr<UPillowStarsSceneScan> SceneScan;
     UPROPERTY() TObjectPtr<UPillowStarsGoodnight> Goodnight;
     UPROPERTY() TObjectPtr<UPillowStarsPassthrough> PassthroughLayer;
     UPROPERTY() TObjectPtr<UWidgetComponent> Panel;
@@ -213,7 +224,10 @@ private:
     TOptional<FVector> ConfirmedBedsideSeat;
     FVector ConfirmedBedsideFacing = FVector::ForwardVector;
     FTransform BedsideTrackingToWorld = FTransform::Identity;
-    bool bUsingSimulatorBedSeat = false;
+    bool bUsingXRBedSeat = false;
+    bool bAwaitingScannedBed = false;
+    TOptional<uint32> ActiveBedScanGeneration;
+    TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;
     int32 TimerMinutes = 0;
     float Volume = 0.45f;

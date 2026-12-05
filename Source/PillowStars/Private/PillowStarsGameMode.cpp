@@ -7,6 +7,8 @@
 #include "PillowStarsOS6Reality.h"
 #include "PillowStarsPanel.h"
 #include "PillowStarsPassthrough.h"
+#include "PillowStarsScannedBedPlacement.h"
+#include "PillowStarsSceneScan.h"
 #include "PillowStarsSky.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
@@ -18,6 +20,7 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedPlayerInput.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -28,7 +31,6 @@
 #if PLATFORM_ANDROID
 #include "Engine/Engine.h"
 #include "Engine/World.h"
-#include "GameFramework/WorldSettings.h"
 #include "HeadMountedDisplayFunctionLibrary.h"
 #include "IOpenXRHMD.h"
 #include "IXRTrackingSystem.h"
@@ -121,6 +123,7 @@ APillowStarsPawn::APillowStarsPawn()
     Atmosphere->SetupAttachment(GetRootComponent());
     Companion = CreateDefaultSubobject<UPillowStarsCompanion>(TEXT("Companion"));
     Companion->SetupAttachment(GetRootComponent());
+    SceneScan = CreateDefaultSubobject<UPillowStarsSceneScan>(TEXT("SceneScan"));
     Goodnight = CreateDefaultSubobject<UPillowStarsGoodnight>(TEXT("GoodnightHint"));
     Goodnight->SetupAttachment(GetRootComponent());
 
@@ -213,7 +216,7 @@ void APillowStarsPawn::BeginPlay()
         Player->SetInputMode(InputMode);
     }
 #else
-    FCoreDelegates::VRHeadsetRecenter.AddUObject(this, &APillowStarsPawn::InvalidateBedsidePlacement);
+    FCoreDelegates::VRHeadsetRecenter.AddUObject(this, &APillowStarsPawn::InvalidateBedsideReferenceSpace);
 #endif
 
     PositionControls();
@@ -233,8 +236,11 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     const bool bXRHasFocus = bHasXR && (!FApp::UseVRFocus() || FApp::HasVRFocus());
     bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition();
     bBedsideViewValid = bViewValid;
-    if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingSimulatorBedSeat) && (!bViewValid
-        || !PillowStarsBedsidePlacement::IsSameTrackingSpace(BedsideTrackingToWorld, GEngine->XRSystem->GetTrackingToWorldTransform())))
+    const bool bHandingOffManualSeat = ConfirmedBedsideSeat.IsSet() && bHasXR && !bXRHasFocus
+        && bAwaitingScannedBed && SceneScan->IsBusy();
+    if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
+        && ((!bViewValid && !bHandingOffManualSeat) || !bHasXR
+            || !PillowStarsBedsidePlacement::IsSameTrackingSpace(BedsideTrackingToWorld, GEngine->XRSystem->GetTrackingToWorldTransform())))
     {
         InvalidateBedsidePlacement();
     }
@@ -269,6 +275,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         SynchronizeMode();
     }
     UpdateXRInteraction(DeltaSeconds, Now);
+    UpdateSceneScan();
 #else
     UpdateMousePanel(false, false, DeltaSeconds);
 #endif
@@ -292,9 +299,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         if (Remaining == 0.0f)
         {
             FadeDeadline = 0.0;
-            bCompanion = false;
-            bUsingSimulatorBedSeat = false;
-            Companion->Clear();
+            ClearCompanion();
             Scene = EPillowScene::Night;
             SynchronizeMode();
         }
@@ -600,7 +605,7 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     Hit.bOnPanel = Hit.Pixel.X >= 0.0 && Hit.Pixel.Y >= 0.0
         && Hit.Pixel.X < PillowPanelLayout::Size.X && Hit.Pixel.Y < PillowPanelLayout::Size.Y;
     Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel);
-    if (!IsPlacingCompanion() && PillowPanelLayout::IsBedsideHeightControl(Hit.Control))
+    if (!IsControlVisible(Hit.Control))
     {
         Hit.Control = EPillowControl::None;
         Hit.bOnPanel = false;
@@ -631,10 +636,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     {
         ConfirmedBedsideSeat = CandidateSeat;
         ConfirmedBedsideFacing = CandidateFacing;
-        bUsingSimulatorBedSeat = false;
-        BedsidePlaneZ.Reset();
         PlaceCompanion(CandidateSeat, CandidateFacing);
-        StartTrack(Purr, true);
         Panel->RequestRenderUpdate();
         UE_LOG(LogPillowPanel, Display, TEXT("Manual bedside position confirmed."));
     }
@@ -820,6 +822,7 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
     case EPillowControl::BedsideLower: AdjustBedsideHeight(-5.0); break;
     case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
+    case EPillowControl::SceneScan: RequestSceneScan(); break;
     case EPillowControl::Timer: CycleTimer(); break;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -843,11 +846,36 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Noise: return IsNoiseOn();
     case EPillowControl::Companion: return IsCompanionOn();
     case EPillowControl::BedsidePlacement: return IsPlacingCompanion();
+    case EPillowControl::SceneScan: return SceneScan->IsBusy();
     case EPillowControl::Timer: return TimerMinutes > 0;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
     case EPillowControl::Crickets: return ActiveRecording == Control;
     default: return false;
+    }
+}
+
+bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
+{
+    if (Control == EPillowControl::SceneScan)
+    {
+        return bOS6Preview;
+    }
+    return !PillowPanelLayout::IsBedsideHeightControl(Control) || IsPlacingCompanion();
+}
+
+FText APillowStarsPawn::GetSceneScanLabel() const
+{
+    switch (SceneScan->GetStatus())
+    {
+    case EPillowStarsSceneScanStatus::Unavailable: return LOCTEXT("ScanUnavailable", "扫描不可用");
+    case EPillowStarsSceneScanStatus::Querying: return LOCTEXT("ReadingRoom", "读取房间");
+    case EPillowStarsSceneScanStatus::Capturing: return LOCTEXT("ScanningRoom", "扫描中");
+    case EPillowStarsSceneScanStatus::NoBed: return LOCTEXT("NoBedFound", "未找到床");
+    case EPillowStarsSceneScanStatus::BedsReady: return LOCTEXT("RescanRoom", "重新扫描");
+    case EPillowStarsSceneScanStatus::PermissionDenied: return LOCTEXT("GrantSceneAccess", "授权扫描");
+    case EPillowStarsSceneScanStatus::Failed: return LOCTEXT("RetryRoomScan", "重试扫描");
+    default: return LOCTEXT("ScanRoom", "空间扫描");
     }
 }
 
@@ -877,6 +905,7 @@ void APillowStarsPawn::SetupPlayerInputComponent(UInputComponent* Input)
         Input->BindKey(EKeys::RightBracket, IE_Pressed, this, &APillowStarsPawn::BrightenRoom);
         Input->BindKey(EKeys::Seven, IE_Pressed, this, &APillowStarsPawn::UseRainMode);
         Input->BindKey(EKeys::Eight, IE_Pressed, this, &APillowStarsPawn::UseMoonMode);
+        Input->BindKey(EKeys::Nine, IE_Pressed, this, &APillowStarsPawn::RequestSceneScan);
     }
 #endif
 
@@ -1061,9 +1090,7 @@ void APillowStarsPawn::LeaveGoodnight()
     bEnding = false;
     FadeDeadline = 0.0;
     Goodnight->SetHintVisible(false);
-    bCompanion = false;
-    bUsingSimulatorBedSeat = false;
-    Companion->Clear();
+    ClearCompanion();
     Sky->SetSessionFade(1.0f);
     Atmosphere->SetSessionFade(1.0f);
     Companion->SetSessionFade(1.0f);
@@ -1120,58 +1147,157 @@ void APillowStarsPawn::ToggleRain()
 void APillowStarsPawn::ToggleCompanion()
 {
     LeaveGoodnight();
-    if (bCompanion)
+    if (bCompanion || bAwaitingScannedBed)
     {
         BedsidePlaneZ.Reset();
-        bCompanion = false;
-        bUsingSimulatorBedSeat = false;
-        Companion->Clear();
+        bAwaitingScannedBed = false;
+        ClearCompanion();
         StartTrack(Purr, false);
         return;
     }
 
+    if (bOS6Preview && bDeviceXR && bBedsideViewValid && !ConfirmedBedsideSeat.IsSet() && !IsPlacingCompanion())
+    {
+        if (TryPlaceScannedCompanion())
+        {
+            return;
+        }
+        SceneScan->RequestBeds();
+        bAwaitingScannedBed = SceneScan->IsBusy();
+        if (bAwaitingScannedBed)
+        {
+            return;
+        }
+    }
+
+    PlaceCompanionOrOpenBedside();
+}
+
+void APillowStarsPawn::RequestSceneScan()
+{
+    if (!bOS6Preview || !bDeviceXR || !bBedsideViewValid || SceneScan->IsBusy())
+    {
+        return;
+    }
+    LeaveGoodnight();
+    SceneScan->RequestCapture();
+    bAwaitingScannedBed = true;
+    if (SceneScan->IsBusy())
+    {
+        BedsidePlaneZ.Reset();
+    }
+    UpdateSceneScan();
+}
+
+void APillowStarsPawn::UpdateSceneScan()
+{
+    if (!bOS6Preview)
+    {
+        return;
+    }
+    const EPillowStarsSceneScanStatus Status = SceneScan->GetStatus();
+    if (!PresentedSceneScanStatus.IsSet() || PresentedSceneScanStatus.GetValue() != Status)
+    {
+        PresentedSceneScanStatus = Status;
+        Panel->RequestRenderUpdate();
+    }
+    if (ActiveBedScanGeneration.IsSet() && ActiveBedScanGeneration.GetValue() != SceneScan->GetGeneration())
+    {
+        InvalidateBedsidePlacement();
+    }
+    if (bAwaitingScannedBed && bBedsideViewValid && !SceneScan->IsBusy())
+    {
+        bAwaitingScannedBed = false;
+        if (!TryPlaceScannedCompanion() && !bCompanion && !bEnding)
+        {
+            PlaceCompanionOrOpenBedside();
+        }
+    }
+}
+
+bool APillowStarsPawn::TryPlaceScannedCompanion()
+{
+    if (!bBedsideViewValid || bEnding)
+    {
+        return false;
+    }
+
+    const FVector Eye = View->GetComponentLocation();
+    const double WorldToMeters = GetWorldSettings()->WorldToMeters;
+    const auto HasClearance = [this, &Eye](const FVector& Seat, const FVector& Facing)
+    {
+        return Companion->HasPlacementClearance(Seat, Facing, Eye);
+    };
+    FVector Seat;
+    FVector Facing;
+    const FPillowStarsBedOccluder* Selected = nullptr;
+    double BestDistanceSquared = TNumericLimits<double>::Max();
+    for (const FPillowStarsBedOccluder& Bed : SceneScan->GetBeds())
+    {
+        FVector CandidateSeat;
+        FVector CandidateFacing;
+        if (PillowStarsScannedBedPlacement::TryResolveSeat(Bed, Eye, WorldToMeters, CandidateSeat, CandidateFacing, HasClearance))
+        {
+            const double DistanceSquared = FVector::DistSquared(Eye, CandidateSeat);
+            if (DistanceSquared < BestDistanceSquared)
+            {
+                Selected = &Bed;
+                BestDistanceSquared = DistanceSquared;
+                Seat = CandidateSeat;
+                Facing = CandidateFacing;
+            }
+        }
+    }
+    if (!Selected)
+    {
+        return false;
+    }
+
+    ConfirmedBedsideSeat.Reset();
+    PlaceCompanion(Seat, Facing, Selected);
+    ActiveBedScanGeneration = SceneScan->GetGeneration();
+    UE_LOG(LogPillowPanel, Display, TEXT("Companion placed at a semantic BED from OS 6 room capture."));
+    return true;
+}
+
+void APillowStarsPawn::PlaceCompanionOrOpenBedside()
+{
     FVector Seat;
     FVector Facing;
     FPillowStarsBedOccluder Bed;
     if (ConfirmedBedsideSeat.IsSet())
     {
-        Seat = ConfirmedBedsideSeat.GetValue();
-        Facing = ConfirmedBedsideFacing;
+        PlaceCompanion(ConfirmedBedsideSeat.GetValue(), ConfirmedBedsideFacing);
     }
     else if (bDeviceXR)
     {
-        if (!TryGetSimulatorBedSeat(Seat, Facing, &Bed))
+        if (TryGetSimulatorBedSeat(Seat, Facing, &Bed))
         {
-            if (!Panel->IsVisible())
-            {
-                TogglePanel();
-            }
-            if (!IsPlacingCompanion())
-            {
-                ToggleBedsidePlacement();
-            }
+            PlaceCompanion(Seat, Facing, &Bed);
+            UE_LOG(LogPillowPanel, Display, TEXT("Companion placed at the calibrated simulator bedroom fixture."));
             return;
         }
-#if PLATFORM_ANDROID
-        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
-#endif
-        bUsingSimulatorBedSeat = true;
+        if (!Panel->IsVisible())
+        {
+            TogglePanel();
+        }
+        if (!IsPlacingCompanion())
+        {
+            ToggleBedsidePlacement();
+        }
     }
     else
     {
         const FVector Eye = View->GetComponentLocation();
         const FRotator Heading(0.0, View->GetComponentRotation().Yaw, 0.0);
         Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
-        Facing = Eye - Seat;
+        PlaceCompanion(Seat, Eye - Seat);
     }
-    BedsidePlaneZ.Reset();
-    PlaceCompanion(Seat, Facing);
-    Companion->SetBedOccluder(Bed);
-    StartTrack(Purr, true);
 }
 
 void APillowStarsPawn::ToggleBedsidePlacement()
 {
+    bAwaitingScannedBed = false;
     if (IsPlacingCompanion())
     {
         BedsidePlaneZ.Reset();
@@ -1214,27 +1340,55 @@ bool APillowStarsPawn::TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFaci
     return false;
 }
 
-void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing)
+void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed)
 {
+    BedsidePlaneZ.Reset();
+    ActiveBedScanGeneration.Reset();
+    bUsingXRBedSeat = Bed != nullptr;
+#if PLATFORM_ANDROID
+    if (bUsingXRBedSeat)
+    {
+        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+    }
+#endif
     bCompanion = true;
     Companion->Place(Seat, Facing);
+    if (Bed)
+    {
+        Companion->SetBedOccluder(*Bed);
+    }
     Purr->SetWorldLocation(Seat);
+    StartTrack(Purr, true);
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::ClearCompanion()
+{
+    bCompanion = false;
+    bUsingXRBedSeat = false;
+    ActiveBedScanGeneration.Reset();
+    Companion->Clear();
+}
+
+void APillowStarsPawn::InvalidateBedsideReferenceSpace()
+{
+    bAwaitingScannedBed = false;
+    SceneScan->ResetScan();
+    InvalidateBedsidePlacement();
 }
 
 void APillowStarsPawn::InvalidateBedsidePlacement()
 {
-    if (!IsPlacingCompanion() && !ConfirmedBedsideSeat.IsSet() && !bUsingSimulatorBedSeat)
+    if (!IsPlacingCompanion() && !ConfirmedBedsideSeat.IsSet() && !bUsingXRBedSeat)
     {
         return;
     }
     CancelPanelPointer();
     BedsidePlaneZ.Reset();
-    if (ConfirmedBedsideSeat.IsSet() || bUsingSimulatorBedSeat)
+    if (ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
     {
         ConfirmedBedsideSeat.Reset();
-        bUsingSimulatorBedSeat = false;
-        bCompanion = false;
-        Companion->Clear();
+        ClearCompanion();
         StartTrack(Purr, false);
     }
     Panel->RequestRenderUpdate();
@@ -1326,6 +1480,7 @@ void APillowStarsPawn::EndSession()
     }
 
     bEnding = true;
+    bAwaitingScannedBed = false;
     BedsidePlaneZ.Reset();
     ConfirmedBedsideSeat.Reset();
     if (Panel->IsVisible())

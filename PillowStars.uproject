@@ -5,7 +5,7 @@
   "Description": "A quiet, seated bedtime experience for PICO.",
   "DisableEnginePluginsByDefault": true,
   "Modules": [
-    { "Name": "PillowStars", "Type": "Runtime", "LoadingPhase": "Default" }
+    { "Name": "PillowStars", "Type": "Runtime", "LoadingPhase": "PostConfigInit" }
   ],
   "Plugins": [
     { "Name": "PICOOpenXR", "Enabled": true },

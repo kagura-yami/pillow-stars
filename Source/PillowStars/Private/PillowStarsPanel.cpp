@@ -58,6 +58,7 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
         ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "床侧");
     case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");
     case EPillowControl::BedsideHigher: return LOCTEXT("RaiseBedside", "升高");
+    case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
     case EPillowControl::Ocean: return LOCTEXT("Ocean", "海浪");
     case EPillowControl::Brook: return LOCTEXT("Brook", "溪水");
     case EPillowControl::Crickets: return LOCTEXT("Crickets", "夜虫");
@@ -220,8 +221,7 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
             SNew(SBox).Visibility_Lambda([WeakSession = Session, Control]
             {
                 const APillowStarsPawn* Pawn = WeakSession.Get();
-                return PillowPanelLayout::IsBedsideHeightControl(Control) && (!Pawn || !Pawn->IsPlacingCompanion())
-                    ? EVisibility::Collapsed : EVisibility::Visible;
+                return Pawn && Pawn->IsControlVisible(Control) ? EVisibility::Visible : EVisibility::Collapsed;
             })
             [ PillowPanelLayout::IsSlider(Control) ? MakeSlider(Bounds) : MakeControl(Control) ]
         ];
