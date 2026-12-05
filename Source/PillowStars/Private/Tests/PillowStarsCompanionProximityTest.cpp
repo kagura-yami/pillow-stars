@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 
@@ -103,6 +104,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
 
     if (TestTrue(TEXT("The shipped companion includes the motion rig"), MotionRig != nullptr))
     {
+        TestTrue(TEXT("The companion material renders morph targets"),
+            Material->GetMaterial()->GetUsageByFlag(MATUSAGE_MorphTargets));
         Companion->Place(Seat, FVector::RightVector);
         const FTransform Mattress(FRotator::ZeroRotator, FVector(60.0, 25.0, 60.0));
         const FVector Viewer(120.0, -190.0, 180.0);

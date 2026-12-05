@@ -942,7 +942,7 @@ void APillowStarsPawn::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAction(TEXT("Quiet"), IE_Pressed, this, &APillowStarsPawn::EndSession);
     Input->BindAction(TEXT("VolumeUp"), IE_Pressed, this, &APillowStarsPawn::IncreaseVolume);
     Input->BindAction(TEXT("VolumeDown"), IE_Pressed, this, &APillowStarsPawn::DecreaseVolume);
-    Input->BindKey(EKeys::Zero, IE_Pressed, this, &APillowStarsPawn::ToggleCompanionPose);
+    Input->BindKey(EKeys::Zero, IE_Released, this, &APillowStarsPawn::ToggleCompanionPose);
     Input->BindKey(EKeys::H, IE_Pressed, this, &APillowStarsPawn::UseSupineCompanionPose);
     Input->BindKey(EKeys::J, IE_Pressed, this, &APillowStarsPawn::UseSideCompanionPose);
     Input->BindKey(EKeys::K, IE_Pressed, this, &APillowStarsPawn::UseProneCompanionPose);
