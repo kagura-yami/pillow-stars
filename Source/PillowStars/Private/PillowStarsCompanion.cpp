@@ -3,6 +3,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPillowStarsCompanion, Log, All);
@@ -11,6 +12,14 @@ namespace
 {
 const FName Tint(TEXT("Tint"));
 const FName CompanionFade(TEXT("CompanionFade"));
+const FName BedCenter(TEXT("CompanionBedCenter"));
+const FName BedOutward(TEXT("CompanionBedOutward"));
+const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
+const FName BedEnabled(TEXT("CompanionBedEnabled"));
+#if !UE_BUILD_SHIPPING
+TAutoConsoleVariable<int32> CVarBedOcclusion(TEXT("pillowstars.BedOcclusion"), 1,
+    TEXT("Enable the calibrated companion mattress mask. Set to 0 for a comparison capture."));
+#endif
 constexpr TCHAR AwakePosePath[] = TEXT("/Game/PillowStars/Companion/SeatedOpen.SeatedOpen");
 constexpr TCHAR RestPosePath[] = TEXT("/Game/PillowStars/Companion/SeatedClosed.SeatedClosed");
 const FLinearColor CloudColor(0.115f, 0.087f, 0.069f);
@@ -149,6 +158,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     }
 
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
+    SetBedOccluder({});
     bPlaced = true;
     bViewerClear = false;
     bShowPreview = bShowBedPreview;
@@ -162,11 +172,46 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
 
 void UPillowStarsCompanion::Clear()
 {
+    SetBedOccluder({});
     bPlaced = false;
     bViewerClear = false;
     bResting = false;
     bAuthoredEyesClosed = false;
     UpdateVisibility();
+}
+
+void UPillowStarsCompanion::SetBedOccluder(const FPillowStarsBedOccluder& Bed)
+{
+    BedOccluder = Bed;
+    BedOccluder.Outward = Bed.Outward.GetSafeNormal2D();
+    if (BedOccluder.IsValid())
+    {
+        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+        {
+            Material->SetVectorParameterValue(BedCenter, FLinearColor(BedOccluder.Center));
+            Material->SetVectorParameterValue(BedOutward, FLinearColor(BedOccluder.Outward));
+            Material->SetVectorParameterValue(BedHalfExtents, FLinearColor(BedOccluder.HalfExtents));
+        }
+        UE_LOG(LogPillowStarsCompanion, Display, TEXT("Calibrated mattress mask: center %s, outward %s, half extents %s."),
+            *BedOccluder.Center.ToString(), *BedOccluder.Outward.ToString(), *BedOccluder.HalfExtents.ToString());
+    }
+    UpdateBedOcclusion();
+}
+
+void UPillowStarsCompanion::UpdateBedOcclusion()
+{
+    bool bEnable = BedOccluder.IsValid();
+#if !UE_BUILD_SHIPPING
+    bEnable = bEnable && CVarBedOcclusion.GetValueOnGameThread() != 0;
+#endif
+    if (bEnable != bAppliedBedOcclusion)
+    {
+        bAppliedBedOcclusion = bEnable;
+        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+        {
+            Material->SetScalarParameterValue(BedEnabled, bEnable ? 1.0f : 0.0f);
+        }
+    }
 }
 
 bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin) const
@@ -221,6 +266,9 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     const bool bValidViewer = bViewValid && !ViewOrigin.ContainsNaN();
     if (UsesAuthoredModel())
     {
+#if !UE_BUILD_SHIPPING
+        UpdateBedOcclusion();
+#endif
         ProximityVisibility = 0.0f;
         if (bValidViewer)
         {

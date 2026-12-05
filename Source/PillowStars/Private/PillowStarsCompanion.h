@@ -2,6 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Math/Box.h"
+#include "PillowStarsBedOcclusion.h"
 #include "PillowStarsCompanion.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -16,6 +17,7 @@ class UPillowStarsCompanion : public USceneComponent
 public:
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false);
+    void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
@@ -27,6 +29,7 @@ public:
 private:
     void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
     void UpdateVisibility();
+    void UpdateBedOcclusion();
 
     UPROPERTY() TObjectPtr<USceneComponent> Figure;
     UPROPERTY() TObjectPtr<USceneComponent> AuthoredPivot;
@@ -48,6 +51,8 @@ private:
     bool bResting = false;
     bool bAuthoredEyesClosed = false;
     FBox AuthoredBounds{ForceInit};
+    FPillowStarsBedOccluder BedOccluder;
+    bool bAppliedBedOcclusion = false;
     float SessionVisibility = 1.0f;
     float ProximityVisibility = 0.0f;
     float AppliedAuthoredOpacity = 1.0f;

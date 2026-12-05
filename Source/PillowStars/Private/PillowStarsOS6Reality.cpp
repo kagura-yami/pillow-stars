@@ -3,6 +3,7 @@
 #include "Misc/ConfigCacheIni.h"
 
 #if PLATFORM_ANDROID
+#include "PillowStarsBedOcclusion.h"
 #include "Android/AndroidPlatformMisc.h"
 #include "IOpenXRHMD.h"
 #include "OpenXRCore.h"
@@ -19,8 +20,12 @@ bool PillowStarsOS6Reality::IsEnabled()
 
 #if PLATFORM_ANDROID
 bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
-    FVector& OutSeat, FVector& OutFacing)
+    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed)
 {
+    if (OutBed)
+    {
+        *OutBed = {};
+    }
     if (!IsEnabled() || FAndroidMisc::GetDeviceModel() != TEXT("swan_x86_64") || !Hmd.IsRunning())
     {
         return false;
@@ -59,10 +64,30 @@ bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTrans
     }
 
     const FTransform LocalToTracking(ToFQuat(Location.pose.orientation), ToFVector(Location.pose.position, WorldToMeters));
-    const FVector SeatInUE(-SeatMeters.Z, SeatMeters.X, SeatMeters.Y);
-    const FVector FacingInUE(-Facing.Z, Facing.X, Facing.Y);
-    OutSeat = TrackingToWorld.TransformPosition(LocalToTracking.TransformPosition(SeatInUE * WorldToMeters));
-    OutFacing = TrackingToWorld.TransformVectorNoScale(LocalToTracking.TransformVectorNoScale(FacingInUE));
+    const auto ToWorldPosition = [&](const FVector& Meters)
+    {
+        const FVector InUE(-Meters.Z, Meters.X, Meters.Y);
+        return TrackingToWorld.TransformPosition(LocalToTracking.TransformPosition(InUE * WorldToMeters));
+    };
+    const auto ToWorldDirection = [&](const FVector& LocalDirection)
+    {
+        const FVector InUE(-LocalDirection.Z, LocalDirection.X, LocalDirection.Y);
+        return TrackingToWorld.TransformVectorNoScale(LocalToTracking.TransformVectorNoScale(InUE));
+    };
+    OutSeat = ToWorldPosition(SeatMeters);
+    OutFacing = ToWorldDirection(Facing);
+
+    FVector CenterMeters;
+    FVector Outward;
+    FVector HalfExtentsMeters;
+    if (OutBed && GConfig->GetVector(Section, TEXT("OccluderCenterInLocalMeters"), CenterMeters, GEngineIni)
+        && GConfig->GetVector(Section, TEXT("OccluderOutwardInLocal"), Outward, GEngineIni)
+        && GConfig->GetVector(Section, TEXT("OccluderHalfExtentsMeters"), HalfExtentsMeters, GEngineIni))
+    {
+        OutBed->Center = ToWorldPosition(CenterMeters);
+        OutBed->Outward = ToWorldDirection(Outward).GetSafeNormal2D();
+        OutBed->HalfExtents = HalfExtentsMeters * WorldToMeters;
+    }
     return !OutSeat.ContainsNaN() && !OutFacing.ContainsNaN();
 }
 

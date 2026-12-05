@@ -233,7 +233,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     const bool bXRHasFocus = bHasXR && (!FApp::UseVRFocus() || FApp::HasVRFocus());
     bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition();
     bBedsideViewValid = bViewValid;
-    if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet()) && (!bViewValid
+    if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingSimulatorBedSeat) && (!bViewValid
         || !PillowStarsBedsidePlacement::IsSameTrackingSpace(BedsideTrackingToWorld, GEngine->XRSystem->GetTrackingToWorldTransform())))
     {
         InvalidateBedsidePlacement();
@@ -293,6 +293,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         {
             FadeDeadline = 0.0;
             bCompanion = false;
+            bUsingSimulatorBedSeat = false;
             Companion->Clear();
             Scene = EPillowScene::Night;
             SynchronizeMode();
@@ -630,6 +631,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     {
         ConfirmedBedsideSeat = CandidateSeat;
         ConfirmedBedsideFacing = CandidateFacing;
+        bUsingSimulatorBedSeat = false;
         BedsidePlaneZ.Reset();
         PlaceCompanion(CandidateSeat, CandidateFacing);
         StartTrack(Purr, true);
@@ -1060,6 +1062,7 @@ void APillowStarsPawn::LeaveGoodnight()
     FadeDeadline = 0.0;
     Goodnight->SetHintVisible(false);
     bCompanion = false;
+    bUsingSimulatorBedSeat = false;
     Companion->Clear();
     Sky->SetSessionFade(1.0f);
     Atmosphere->SetSessionFade(1.0f);
@@ -1121,6 +1124,7 @@ void APillowStarsPawn::ToggleCompanion()
     {
         BedsidePlaneZ.Reset();
         bCompanion = false;
+        bUsingSimulatorBedSeat = false;
         Companion->Clear();
         StartTrack(Purr, false);
         return;
@@ -1128,6 +1132,7 @@ void APillowStarsPawn::ToggleCompanion()
 
     FVector Seat;
     FVector Facing;
+    FPillowStarsBedOccluder Bed;
     if (ConfirmedBedsideSeat.IsSet())
     {
         Seat = ConfirmedBedsideSeat.GetValue();
@@ -1135,7 +1140,7 @@ void APillowStarsPawn::ToggleCompanion()
     }
     else if (bDeviceXR)
     {
-        if (!TryGetSimulatorBedSeat(Seat, Facing))
+        if (!TryGetSimulatorBedSeat(Seat, Facing, &Bed))
         {
             if (!Panel->IsVisible())
             {
@@ -1147,6 +1152,10 @@ void APillowStarsPawn::ToggleCompanion()
             }
             return;
         }
+#if PLATFORM_ANDROID
+        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+#endif
+        bUsingSimulatorBedSeat = true;
     }
     else
     {
@@ -1157,6 +1166,7 @@ void APillowStarsPawn::ToggleCompanion()
     }
     BedsidePlaneZ.Reset();
     PlaceCompanion(Seat, Facing);
+    Companion->SetBedOccluder(Bed);
     StartTrack(Purr, true);
 }
 
@@ -1189,7 +1199,7 @@ void APillowStarsPawn::AdjustBedsideHeight(double Delta)
     }
 }
 
-bool APillowStarsPawn::TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing) const
+bool APillowStarsPawn::TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed) const
 {
 #if PLATFORM_ANDROID
     if (bOS6Preview && bDeviceXR && GEngine->XRSystem.IsValid())
@@ -1197,7 +1207,7 @@ bool APillowStarsPawn::TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFaci
         if (IOpenXRHMD* Hmd = GEngine->XRSystem->GetIOpenXRHMD())
         {
             return PillowStarsOS6Reality::TryGetSimulatorBedSeat(*Hmd, GEngine->XRSystem->GetTrackingToWorldTransform(),
-                GetWorldSettings()->WorldToMeters, OutSeat, OutFacing);
+                GetWorldSettings()->WorldToMeters, OutSeat, OutFacing, OutBed);
         }
     }
 #endif
@@ -1213,15 +1223,16 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
 
 void APillowStarsPawn::InvalidateBedsidePlacement()
 {
-    if (!IsPlacingCompanion() && !ConfirmedBedsideSeat.IsSet())
+    if (!IsPlacingCompanion() && !ConfirmedBedsideSeat.IsSet() && !bUsingSimulatorBedSeat)
     {
         return;
     }
     CancelPanelPointer();
     BedsidePlaneZ.Reset();
-    if (ConfirmedBedsideSeat.IsSet())
+    if (ConfirmedBedsideSeat.IsSet() || bUsingSimulatorBedSeat)
     {
         ConfirmedBedsideSeat.Reset();
+        bUsingSimulatorBedSeat = false;
         bCompanion = false;
         Companion->Clear();
         StartTrack(Purr, false);

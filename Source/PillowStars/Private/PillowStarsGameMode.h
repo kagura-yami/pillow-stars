@@ -22,6 +22,7 @@ class USoundWave;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UWidgetComponent;
+struct FPillowStarsBedOccluder;
 
 enum class EPillowScene : uint8
 {
@@ -105,7 +106,7 @@ private:
     void SelectScene(EPillowScene NewScene);
     void ToggleBedsidePlacement();
     void AdjustBedsideHeight(double Delta);
-    bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing) const;
+    bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed = nullptr) const;
     void PlaceCompanion(const FVector& Seat, const FVector& Facing);
     void InvalidateBedsidePlacement();
     void SynchronizeMode();
@@ -212,6 +213,7 @@ private:
     TOptional<FVector> ConfirmedBedsideSeat;
     FVector ConfirmedBedsideFacing = FVector::ForwardVector;
     FTransform BedsideTrackingToWorld = FTransform::Identity;
+    bool bUsingSimulatorBedSeat = false;
     bool bEnding = false;
     int32 TimerMinutes = 0;
     float Volume = 0.45f;

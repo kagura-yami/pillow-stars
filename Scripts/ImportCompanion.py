@@ -69,6 +69,8 @@ def create_material(default_texture):
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     material.set_editor_property("two_sided", True)
+    material.set_editor_property("float_precision_mode",
+                                 unreal.MaterialFloatPrecisionMode.MFPM_FULL_MATERIAL_EXPRESSION_ONLY)
     GRAPH.delete_all_material_expressions(material)
     base = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -620, -190,
                 parameter_name="CompanionBase", texture=default_texture)
@@ -80,16 +82,64 @@ def create_material(default_texture):
                   parameter_name="CompanionAlphaCutoff", default_value=0.0)
     pixel = node(material, unreal.MaterialExpressionScreenPosition, -620, 520)
     normal = node(material, unreal.MaterialExpressionPixelNormalWS, -620, 640)
+    bed_enabled = node(material, unreal.MaterialExpressionScalarParameter, -620, 760,
+                       parameter_name="CompanionBedEnabled", default_value=0.0)
+    center, outward, extents = [
+        node(material, unreal.MaterialExpressionVectorParameter, -1100, 760 + index * 180,
+             parameter_name="CompanionBed" + name, default_value=unreal.LinearColor(0, 0, 0, 0))
+        for index, name in enumerate(("Center", "Outward", "HalfExtents"))
+    ]
+    camera = node(material, unreal.MaterialExpressionCameraPositionWS, -1100, 1340)
+    position = node(material, unreal.MaterialExpressionWorldPosition, -1100, 1470)
+    # Subtract in the material graph so UE resolves LWC coordinates before the custom shader sees them.
+    origin = node(material, unreal.MaterialExpressionSubtract, -620, 900)
+    ray = node(material, unreal.MaterialExpressionSubtract, -620, 1050)
+    for left, left_pin, right, right_pin, result in (
+            (camera, "", center, "", origin), (position, "", camera, "", ray)):
+        connect(left, left_pin, result, "A")
+        connect(right, right_pin, result, "B")
 
     emissive = shader(material, """float light = 0.32 + 0.16 * saturate(dot(Normal, normalize(float3(0.55,-0.24,0.80))));
 return Base * Tint.rgb * light * lerp(0.68,1.0,Fade);""",
                       unreal.CustomMaterialOutputType.CMOT_FLOAT3,
                       ((base, "RGB", "Base"), (tint, "", "Tint"), (fade, "", "Fade"), (normal, "", "Normal")), 0)
-    mask = shader(material, """float threshold = frac(dot(floor(Pixel.xy), float2(0.754877666,0.569840296)));
+    mask = shader(material, """if (BedEnabled > 0.5)
+{
+    float2 across = float2(-Outward.y, Outward.x);
+    float3 eye = float3(dot(EyeOffset.xy, Outward.xy), dot(EyeOffset.xy, across), EyeOffset.z);
+    float3 ray = float3(dot(EyeToFragment.xy, Outward.xy), dot(EyeToFragment.xy, across), EyeToFragment.z);
+    float3 extent = HalfExtents.xyz;
+    // One segment per eye. An eye inside an approximate proxy keeps its view of the companion.
+    if (any(abs(eye) > extent))
+    {
+        float enter = 0.0;
+        float exit = 1.0 - 0.25 / max(length(ray), 0.25);
+        bool misses = false;
+        [unroll] for (int axis = 0; axis < 3; ++axis)
+        {
+            if (abs(ray[axis]) < 0.0001)
+            {
+                misses = misses || abs(eye[axis]) > extent[axis];
+            }
+            else
+            {
+                float first = (-extent[axis] - eye[axis]) / ray[axis];
+                float second = (extent[axis] - eye[axis]) / ray[axis];
+                enter = max(enter, min(first, second));
+                exit = min(exit, max(first, second));
+            }
+        }
+        if (!misses && enter < exit)
+            return 0.0;
+    }
+}
+float threshold = frac(dot(floor(Pixel.xy), float2(0.754877666,0.569840296)));
 return (Opacity >= Cutoff && Fade > threshold) ? 1.0 : 0.0;""",
                   unreal.CustomMaterialOutputType.CMOT_FLOAT1,
                   ((base, "A", "Opacity"), (fade, "", "Fade"), (cutoff, "", "Cutoff"),
-                   (pixel, "PixelPosition", "Pixel")), 260)
+                   (pixel, "PixelPosition", "Pixel"), (bed_enabled, "", "BedEnabled"),
+                   (origin, "", "EyeOffset"), (ray, "", "EyeToFragment"),
+                   (outward, "", "Outward"), (extents, "", "HalfExtents")), 260)
     for target, property_name in ((emissive, unreal.MaterialProperty.MP_EMISSIVE_COLOR),
                                   (mask, unreal.MaterialProperty.MP_OPACITY_MASK)):
         if not GRAPH.connect_material_property(target, "", property_name):
@@ -145,4 +195,5 @@ def main():
         import_mesh(name, surfaces)
 
 
-main()
+if __name__ == "__main__":
+    main()
