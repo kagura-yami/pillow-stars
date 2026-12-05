@@ -18,9 +18,10 @@ const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
 const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
 const FLinearColor BedColor(0.036f, 0.039f, 0.052f);
 
-constexpr double ViewerClearance = 95.0;
+constexpr double CloudViewerClearance = 95.0;
 constexpr double FigureRadius = 43.0;
-constexpr double AuthoredMotionPadding = 10.0;
+constexpr double AuthoredHideDistance = 12.0;
+constexpr double AuthoredFadeDistance = 40.0;
 constexpr float RestVisibilityThreshold = 0.90f;
 constexpr float AuthoredFadeStart = 0.82f;
 const FVector FigureCenter(0.0, 0.0, 26.0);
@@ -115,7 +116,7 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
     AuthoredPivot = AddPivot(Owner, Figure, FVector::ZeroVector);
     AwakePose = AddPart(Owner, AuthoredPivot, AwakeMesh, nullptr, FVector::ZeroVector, FVector::OneVector);
     RestPose = AddPart(Owner, AuthoredPivot, RestMesh, nullptr, FVector::ZeroVector, FVector::OneVector);
-    AuthoredBounds = (AwakeMesh->GetBoundingBox() + RestMesh->GetBoundingBox()).ExpandBy(AuthoredMotionPadding);
+    AuthoredBounds = AwakeMesh->GetBoundingBox() + RestMesh->GetBoundingBox();
 
     TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Instances;
     for (UStaticMeshComponent* Pose : {AwakePose.Get(), RestPose.Get()})
@@ -176,7 +177,7 @@ bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVe
     }
     const FVector FromSeat = ViewOrigin - Seat;
     const FVector ViewerInPose = FaceViewer(FromSeat).UnrotateVector(FromSeat);
-    return AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(ViewerClearance + 8.0);
+    return AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(AuthoredFadeDistance);
 }
 
 void UPillowStarsCompanion::SetSessionFade(float Visibility)
@@ -199,15 +200,7 @@ void UPillowStarsCompanion::SetSessionFade(float Visibility)
         }
     }
 
-    if (UsesAuthoredModel())
-    {
-        const float Opacity = FMath::Min(NewVisibility / AuthoredFadeStart, 1.0f);
-        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
-        {
-            Material->SetScalarParameterValue(CompanionFade, Opacity);
-        }
-    }
-    else
+    if (!UsesAuthoredModel())
     {
         const float Glow = FMath::Lerp(0.34f, 1.0f, NewVisibility);
         CloudMaterial->SetVectorParameterValue(Tint, CloudColor * Glow);
@@ -225,11 +218,24 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         return;
     }
 
-    const double Clearance = ViewerClearance + (bViewerClear ? 0.0 : 8.0);
-    bViewerClear = bViewValid && !ViewOrigin.ContainsNaN() && (UsesAuthoredModel()
-        ? AuthoredBounds.ComputeSquaredDistanceToPoint(GetComponentTransform().InverseTransformPositionNoScale(ViewOrigin))
-            >= FMath::Square(Clearance)
-        : FVector::DistSquared(ViewOrigin, GetComponentLocation() + FigureCenter) >= FMath::Square(Clearance + FigureRadius));
+    const bool bValidViewer = bViewValid && !ViewOrigin.ContainsNaN();
+    if (UsesAuthoredModel())
+    {
+        ProximityVisibility = 0.0f;
+        if (bValidViewer)
+        {
+            const FVector ViewerInPose = AuthoredPivot->GetComponentTransform().InverseTransformPosition(ViewOrigin);
+            const double Distance = FMath::Sqrt(AuthoredBounds.ComputeSquaredDistanceToPoint(ViewerInPose));
+            ProximityVisibility = static_cast<float>(FMath::SmoothStep(AuthoredHideDistance, AuthoredFadeDistance, Distance));
+        }
+        bViewerClear = ProximityVisibility > UE_KINDA_SMALL_NUMBER;
+    }
+    else
+    {
+        const double Clearance = CloudViewerClearance + FigureRadius + (bViewerClear ? 0.0 : 8.0);
+        bViewerClear = bValidViewer
+            && FVector::DistSquared(ViewOrigin, GetComponentLocation() + FigureCenter) >= FMath::Square(Clearance);
+    }
     if (!bViewerClear || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
     {
         UpdateVisibility();
@@ -270,6 +276,15 @@ void UPillowStarsCompanion::UpdateVisibility()
     }
     if (UsesAuthoredModel())
     {
+        const float Opacity = bShowFigure ? FMath::Min(SessionVisibility / AuthoredFadeStart, 1.0f) * ProximityVisibility : 0.0f;
+        if (!FMath::IsNearlyEqual(AppliedAuthoredOpacity, Opacity))
+        {
+            AppliedAuthoredOpacity = Opacity;
+            for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+            {
+                Material->SetScalarParameterValue(CompanionFade, Opacity);
+            }
+        }
         AwakePose->SetVisibility(bShowFigure && !bAuthoredEyesClosed);
         RestPose->SetVisibility(bShowFigure && bAuthoredEyesClosed);
     }

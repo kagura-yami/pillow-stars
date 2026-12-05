@@ -49,5 +49,7 @@ private:
     bool bAuthoredEyesClosed = false;
     FBox AuthoredBounds{ForceInit};
     float SessionVisibility = 1.0f;
+    float ProximityVisibility = 0.0f;
+    float AppliedAuthoredOpacity = 1.0f;
     float ElapsedSeconds = 0.0f;
 };
