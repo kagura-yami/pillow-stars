@@ -456,7 +456,7 @@ bool FCheckDesktopSession::Update()
         {
             PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, Bounds.Control));
             Check->TestEqual(TEXT("The XR ray picks visible controls and skips inactive height controls"),
-                Pawn->IsControlHovered(Bounds.Control), !PillowPanelLayout::IsBedsideHeightControl(Bounds.Control));
+                Pawn->IsControlHovered(Bounds.Control), Pawn->IsControlVisible(Bounds.Control));
         }
 
         const FVector Noise = PanelTest::Center(*Pawn, EPillowControl::Noise);

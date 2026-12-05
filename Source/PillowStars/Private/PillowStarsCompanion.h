@@ -3,9 +3,12 @@
 #include "Components/SceneComponent.h"
 #include "Math/Box.h"
 #include "PillowStarsBedOcclusion.h"
+#include "PillowStarsCompanionPose.h"
 #include "PillowStarsCompanion.generated.h"
 
 class UMaterialInstanceDynamic;
+class UAnimSequence;
+class USkeletalMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
 
@@ -17,12 +20,18 @@ class UPillowStarsCompanion : public USceneComponent
 public:
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
+    void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
-    bool CanLieDown() const { return LyingAwakePose != nullptr && LyingRestPose != nullptr; }
-    bool IsLyingDown() const { return bPlaced && bLying; }
+    bool CanLieDown() const { return SupportsPose(EPillowCompanionPose::Supine); }
+    bool IsLyingDown() const { return bPlaced && RequestedPose != EPillowCompanionPose::Seated; }
+    bool HasMotionRig() const { return MotionRig != nullptr; }
+    bool SupportsPose(EPillowCompanionPose Pose) const;
+    EPillowCompanionPose GetCompanionPose() const { return RequestedPose; }
+    bool IsTransitioningPose() const { return ActiveClip != nullptr && CurrentPose != StepPose; }
+    const FBox& GetSeatedBounds() const { return SeatedBounds; }
     const FBox& GetLyingBounds() const { return LyingBounds; }
     bool IsResting() const { return bPlaced && bResting; }
     bool HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin,
@@ -32,6 +41,10 @@ public:
 
 private:
     void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
+    void BuildMotionRig();
+    void SetMotionFrame(UAnimSequence* Clip, float Time);
+    void StartPoseTransition();
+    void AdvancePoseTransition(float DeltaSeconds);
     void UpdateVisibility();
     void UpdateBedOcclusion();
 
@@ -41,6 +54,9 @@ private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> RestPose;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingAwakePose;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingRestPose;
+    UPROPERTY() TObjectPtr<USkeletalMeshComponent> MotionRig;
+    UPROPERTY() TArray<TObjectPtr<UAnimSequence>> PoseClips;
+    UPROPERTY() TObjectPtr<UAnimSequence> ActiveClip;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> AuthoredMaterials;
     UPROPERTY() TObjectPtr<USceneComponent> HeadPivot;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Body;
@@ -56,7 +72,15 @@ private:
     bool bShowPreview = false;
     bool bResting = false;
     bool bAuthoredEyesClosed = false;
-    bool bLying = false;
+    EPillowCompanionPose CurrentPose = EPillowCompanionPose::Seated;
+    EPillowCompanionPose StepPose = EPillowCompanionPose::Seated;
+    EPillowCompanionPose RequestedPose = EPillowCompanionPose::Seated;
+    FTransform SeatedPlacement = FTransform::Identity;
+    FTransform RestPlacement = FTransform::Identity;
+    FTransform SegmentStart = FTransform::Identity;
+    FTransform SegmentEnd = FTransform::Identity;
+    float SegmentElapsed = 0.0f;
+    float ClosedEyes = 0.0f;
     FBox SeatedBounds{ForceInit};
     FBox LyingBounds{ForceInit};
     FPillowStarsBedOccluder BedOccluder;

@@ -3,6 +3,7 @@
 #include "PillowStarsCompanion.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -39,6 +40,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     UStaticMeshComponent* Resting = nullptr;
     UStaticMeshComponent* LyingAwake = nullptr;
     UStaticMeshComponent* LyingResting = nullptr;
+    USkeletalMeshComponent* MotionRig = Owner->FindComponentByClass<USkeletalMeshComponent>();
     TInlineComponentArray<UStaticMeshComponent*> Meshes(Owner);
     for (UStaticMeshComponent* Part : Meshes)
     {
@@ -51,7 +53,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             if (Name == TEXT("LyingClosed")) { LyingResting = Part; }
         }
     }
-    UMaterialInstanceDynamic* Material = Awake ? Cast<UMaterialInstanceDynamic>(Awake->GetMaterial(0)) : nullptr;
+    UMeshComponent* Displayed = MotionRig ? static_cast<UMeshComponent*>(MotionRig) : Awake;
+    UMaterialInstanceDynamic* Material = Displayed ? Cast<UMaterialInstanceDynamic>(Displayed->GetMaterial(0)) : nullptr;
     if (!TestTrue(TEXT("Both seated poses and the opacity material are loaded"), Awake && Resting && Material))
     {
         Owner->Destroy();
@@ -60,7 +63,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
 
     const FVector Seat(15.0, -30.0, 60.0);
     Companion->Place(Seat, FVector::RightVector);
-    const FBox Bounds = Awake->GetStaticMesh()->GetBoundingBox() + Resting->GetStaticMesh()->GetBoundingBox();
+    const FBox& Bounds = Companion->GetSeatedBounds();
     const auto LookFrom = [&](double Gap, bool bTracked = true)
     {
         FVector EyeInPose = Bounds.GetCenter();
@@ -69,33 +72,67 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         Companion->Advance(0.0f, Eye, bTracked);
     };
     const auto Opacity = [&] { return Material->K2_GetScalarParameterValue(TEXT("CompanionFade")); };
+    const auto AwakeVisible = [&] { return MotionRig ? MotionRig->IsVisible() : Awake->IsVisible(); };
+    const auto RestVisible = [&] { return MotionRig ? MotionRig->IsVisible() : Resting->IsVisible(); };
 
     LookFrom(70.0);
     TestTrue(TEXT("Leaning within the old cutoff leaves the awake pose fully visible"),
-        Awake->IsVisible() && !Resting->IsVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
+        AwakeVisible() && (MotionRig || !Resting->IsVisible()) && FMath::IsNearlyEqual(Opacity(), 1.0f));
     LookFrom(26.0);
     TestTrue(TEXT("Close approach softens the visible pose without starting goodnight"),
-        Awake->IsVisible() && !Companion->IsResting() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+        AwakeVisible() && !Companion->IsResting() && FMath::IsNearlyEqual(Opacity(), 0.5f));
     LookFrom(10.0);
     TestTrue(TEXT("Near clipping hides the mesh while retaining the seat"),
-        !Awake->IsVisible() && !Resting->IsVisible() && Companion->IsPlaced() && FMath::IsNearlyZero(Opacity()));
+        !AwakeVisible() && !RestVisible() && Companion->IsPlaced() && FMath::IsNearlyZero(Opacity()));
     LookFrom(70.0);
     TestTrue(TEXT("Backing away restores the original seat and full opacity"),
-        Companion->GetComponentLocation().Equals(Seat) && Awake->IsVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
+        Companion->GetComponentLocation().Equals(Seat) && AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
 
     LookFrom(70.0, false);
-    TestTrue(TEXT("Tracking loss hides the mesh immediately"), !Awake->IsVisible() && FMath::IsNearlyZero(Opacity()));
+    TestTrue(TEXT("Tracking loss hides the mesh immediately"), !AwakeVisible() && FMath::IsNearlyZero(Opacity()));
     LookFrom(70.0);
-    TestTrue(TEXT("A valid viewer restores the awake pose"), Awake->IsVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
+    TestTrue(TEXT("A valid viewer restores the awake pose"), AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
 
     Companion->SetSessionFade(0.41f);
     LookFrom(26.0);
     TestTrue(TEXT("Goodnight and proximity multiply while the closed pose is visible"),
-        Companion->IsResting() && Resting->IsVisible() && !Awake->IsVisible() && FMath::IsNearlyEqual(Opacity(), 0.25f, 0.001f));
+        Companion->IsResting() && RestVisible() && (MotionRig || !Awake->IsVisible())
+        && FMath::IsNearlyEqual(Opacity(), 0.25f, 0.001f));
     LookFrom(70.0);
-    TestTrue(TEXT("Backing away does not undo a goodnight fade"), Resting->IsVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+    TestTrue(TEXT("Backing away does not undo a goodnight fade"), RestVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
 
-    if (TestTrue(TEXT("Both lying poses load on the normal companion component"),
+    if (TestTrue(TEXT("The shipped companion includes the motion rig"), MotionRig != nullptr))
+    {
+        Companion->Place(Seat, FVector::RightVector);
+        const FTransform Mattress(FRotator::ZeroRotator, FVector(60.0, 25.0, 60.0));
+        const FVector Viewer(120.0, -190.0, 180.0);
+        Companion->TransitionTo(Mattress, EPillowCompanionPose::Supine, {});
+        TestTrue(TEXT("The seated companion starts a timed animation"), Companion->IsTransitioningPose());
+        Companion->Advance(1.1f, Viewer);
+        TestTrue(TEXT("The moving pose samples the clip and transfers onto the mattress"),
+            Companion->IsTransitioningPose() && MotionRig->GetPosition() > 0.5f
+            && !Companion->GetComponentLocation().Equals(Seat) && !Companion->GetComponentLocation().Equals(Mattress.GetLocation()));
+        Companion->Advance(4.0f, Viewer);
+        TestTrue(TEXT("The back pose settles on the mattress and closes the eyes"), !Companion->IsTransitioningPose()
+            && Companion->GetComponentLocation().Equals(Mattress.GetLocation())
+            && FMath::IsNearlyEqual(MotionRig->GetMorphTarget(TEXT("Blink")), 1.0f));
+
+        Companion->TransitionTo(Mattress, EPillowCompanionPose::Prone, {});
+        Companion->Advance(4.0f, Viewer);
+        TestTrue(TEXT("A turn to prone passes through the side clip"), Companion->IsTransitioningPose());
+        Companion->Advance(4.0f, Viewer);
+        TestTrue(TEXT("The prone turn finishes on the original mattress anchor"), !Companion->IsTransitioningPose()
+            && Companion->GetCompanionPose() == EPillowCompanionPose::Prone
+            && Companion->GetComponentLocation().Equals(Mattress.GetLocation()));
+        Companion->TransitionTo(FTransform(FVector::RightVector.Rotation(), Seat), EPillowCompanionPose::Seated, {});
+        for (int32 Segment = 0; Segment < 3; ++Segment)
+        {
+            Companion->Advance(4.0f, Viewer);
+        }
+        TestTrue(TEXT("The clips reverse to restore the original seat"), !Companion->IsTransitioningPose()
+            && Companion->GetComponentLocation().Equals(Seat) && !Companion->IsLyingDown());
+    }
+    else if (TestTrue(TEXT("Both lying poses load on the normal companion component"),
         Companion->CanLieDown() && LyingAwake && LyingResting))
     {
         const FVector Mattress(40.0, 60.0, 32.0);

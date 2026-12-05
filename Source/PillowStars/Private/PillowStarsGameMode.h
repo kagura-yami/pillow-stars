@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
 #include "PillowStarsBedOcclusion.h"
+#include "PillowStarsCompanionPose.h"
 #include "PillowStarsPanelLayout.h"
 #include "PillowStarsGameMode.generated.h"
 
@@ -68,7 +69,7 @@ public:
     bool IsRainOn() const { return bRain; }
     bool IsCompanionOn() const { return bCompanion; }
     bool IsPlacingCompanion() const { return BedsidePlaneZ.IsSet(); }
-    bool IsPlacingLyingPose() const { return IsPlacingCompanion() && bTargetLyingPose; }
+    bool IsPlacingLyingPose() const { return IsPlacingCompanion() && PlacementPose != EPillowCompanionPose::Seated; }
     bool IsCompanionLying() const;
     bool IsControlVisible(EPillowControl Control) const;
     FText GetSceneScanLabel() const;
@@ -111,8 +112,12 @@ private:
     void LeaveGoodnight();
     void SelectScene(EPillowScene NewScene);
     void ToggleBedsidePlacement();
-    void BeginBedsidePlacement(bool bLying);
+    void BeginBedsidePlacement(EPillowCompanionPose Pose);
     void ToggleCompanionPose();
+    void RequestCompanionPose(EPillowCompanionPose Pose);
+    void UseSupineCompanionPose() { RequestCompanionPose(EPillowCompanionPose::Supine); }
+    void UseSideCompanionPose() { RequestCompanionPose(EPillowCompanionPose::Side); }
+    void UseProneCompanionPose() { RequestCompanionPose(EPillowCompanionPose::Prone); }
     void AdjustBedsideHeight(double Delta);
     void RequestSceneScan();
     void UpdateSceneScan();
@@ -122,7 +127,7 @@ private:
         FPillowStarsBedOccluder* OutMattress = nullptr) const;
     void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr,
         const FPillowStarsBedOccluder* Mattress = nullptr);
-    void ApplyCompanionPose(const FTransform& Pose, bool bLying);
+    void ApplyCompanionPose(const FTransform& Placement, EPillowCompanionPose Pose, bool bImmediatePlacement = false);
     void ClearCompanion();
     void InvalidateBedsideReferenceSpace();
     void InvalidateBedsidePlacement();
@@ -226,7 +231,7 @@ private:
     bool bRain = true;
     bool bCompanion = false;
     bool bBedsideViewValid = true;
-    bool bTargetLyingPose = false;
+    EPillowCompanionPose PlacementPose = EPillowCompanionPose::Seated;
     bool bLyingUsesBedOcclusion = false;
     TOptional<double> BedsidePlaneZ;
     double BedsideStartEyeZ = 0.0;

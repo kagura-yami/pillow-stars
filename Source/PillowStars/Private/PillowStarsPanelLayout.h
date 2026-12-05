@@ -28,6 +28,9 @@ enum class EPillowControl : uint8
     BedsideHigher,
     SceneScan,
     CompanionPose,
+    CompanionSupine,
+    CompanionSide,
+    CompanionProne,
 };
 
 struct FPillowControlBounds
@@ -52,7 +55,7 @@ inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider,
 inline constexpr double TrackInset = 18.0;
 
 inline constexpr FPillowControlBounds Controls[] = {
-    {EPillowControl::Move,           332,   3, 416,  48},
+    {EPillowControl::Move,           332,   3, 318,  48},
     {EPillowControl::NightScene,      25,  63, 157,  70},
     {EPillowControl::Stars,          194,  63, 157,  70},
     {EPillowControl::RainScene,      363,  63, 157,  70},
@@ -67,9 +70,12 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::Companion,      870, 157,  89,  70},
     {EPillowControl::BedsidePlacement, 963, 157, 91,  70},
     {EPillowControl::BedsideLower,   224,   8,  82,  39},
-    {EPillowControl::BedsideHigher,  774,   8,  82,  39},
+    {EPillowControl::BedsideHigher,  663,   8,  82,  39},
     {EPillowControl::SceneScan,       25,   8, 173,  39},
-    {EPillowControl::CompanionPose,  878,   8, 176,  39},
+    {EPillowControl::CompanionPose,  756,   8,  70,  39},
+    {EPillowControl::CompanionSupine, 832,  8,  70,  39},
+    {EPillowControl::CompanionSide,  908,   8,  70,  39},
+    {EPillowControl::CompanionProne, 984,   8,  70,  39},
     BrightnessSlider,
     VolumeSlider,
     {EPillowControl::Timer,          724, 254, 118,  64},
@@ -85,6 +91,12 @@ inline bool IsSlider(EPillowControl Control)
 inline bool IsBedsideHeightControl(EPillowControl Control)
 {
     return Control == EPillowControl::BedsideLower || Control == EPillowControl::BedsideHigher;
+}
+
+inline bool IsCompanionPoseControl(EPillowControl Control)
+{
+    return Control == EPillowControl::CompanionPose || Control == EPillowControl::CompanionSupine
+        || Control == EPillowControl::CompanionSide || Control == EPillowControl::CompanionProne;
 }
 
 inline float SliderFraction(EPillowControl Control, double X)

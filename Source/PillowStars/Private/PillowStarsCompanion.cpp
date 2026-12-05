@@ -1,6 +1,9 @@
 #include "PillowStarsCompanion.h"
 
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
@@ -16,6 +19,7 @@ const FName BedCenter(TEXT("CompanionBedCenter"));
 const FName BedOutward(TEXT("CompanionBedOutward"));
 const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
 const FName BedEnabled(TEXT("CompanionBedEnabled"));
+const FName BlinkMorph(TEXT("Blink"));
 #if !UE_BUILD_SHIPPING
 TAutoConsoleVariable<int32> CVarBedOcclusion(TEXT("pillowstars.BedOcclusion"), 1,
     TEXT("Enable the calibrated companion mattress mask. Set to 0 for a comparison capture."));
@@ -24,6 +28,12 @@ constexpr TCHAR AwakePosePath[] = TEXT("/Game/PillowStars/Companion/SeatedOpen.S
 constexpr TCHAR RestPosePath[] = TEXT("/Game/PillowStars/Companion/SeatedClosed.SeatedClosed");
 constexpr TCHAR LyingAwakePath[] = TEXT("/Game/PillowStars/Companion/LyingOpen.LyingOpen");
 constexpr TCHAR LyingRestPath[] = TEXT("/Game/PillowStars/Companion/LyingClosed.LyingClosed");
+constexpr TCHAR MotionRigPath[] = TEXT("/Game/PillowStars/Companion/Motion/CompanionRig.CompanionRig");
+const TCHAR* const PoseClipPaths[] = {
+    TEXT("/Game/PillowStars/Companion/Motion/SeatToBack.SeatToBack"),
+    TEXT("/Game/PillowStars/Companion/Motion/BackToSide.BackToSide"),
+    TEXT("/Game/PillowStars/Companion/Motion/SideToProne.SideToProne")
+};
 const FLinearColor CloudColor(0.115f, 0.087f, 0.069f);
 const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
 const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
@@ -138,8 +148,11 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
         LyingBounds = LyingAwake->GetBoundingBox() + LyingRest->GetBoundingBox();
     }
 
+    BuildMotionRig();
+
     TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Instances;
-    for (UStaticMeshComponent* Pose : {AwakePose.Get(), RestPose.Get(), LyingAwakePose.Get(), LyingRestPose.Get()})
+    UMeshComponent* PoseMeshes[] = {AwakePose, RestPose, LyingAwakePose, LyingRestPose, MotionRig};
+    for (UMeshComponent* Pose : PoseMeshes)
     {
         if (!Pose)
         {
@@ -165,6 +178,57 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
     }
 }
 
+void UPillowStarsCompanion::BuildMotionRig()
+{
+    USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, MotionRigPath, nullptr, LOAD_NoWarn);
+    if (!Mesh || !Mesh->FindMorphTarget(BlinkMorph))
+    {
+        return;
+    }
+
+    for (const TCHAR* Path : PoseClipPaths)
+    {
+        UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, Path, nullptr, LOAD_NoWarn);
+        if (!Clip || Clip->GetSkeleton() != Mesh->GetSkeleton() || Clip->GetPlayLength() <= UE_KINDA_SMALL_NUMBER)
+        {
+            PoseClips.Reset();
+            return;
+        }
+        PoseClips.Add(Clip);
+    }
+    MotionRig = NewObject<USkeletalMeshComponent>(GetOwner());
+    MotionRig->SetupAttachment(AuthoredPivot);
+    MotionRig->SetSkeletalMeshAsset(Mesh);
+    MotionRig->AddTickPrerequisiteActor(GetOwner());
+    MotionRig->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    MotionRig->SetCastShadow(false);
+    MotionRig->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    MotionRig->SetVisibility(false);
+    MotionRig->RegisterComponent();
+    MotionRig->SetComponentTickEnabled(false);
+    // Bed fit uses the measured endpoint envelope and the body support plane.
+    SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
+    LyingBounds = FBox(FVector(-88.0, -36.0, 0.75), FVector(90.0, 36.0, 55.0));
+    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Loaded the companion motion rig and all three pose transitions."));
+}
+
+bool UPillowStarsCompanion::SupportsPose(EPillowCompanionPose Pose) const
+{
+    return Pose == EPillowCompanionPose::Seated || HasMotionRig()
+        || (Pose == EPillowCompanionPose::Supine && LyingAwakePose && LyingRestPose);
+}
+
+void UPillowStarsCompanion::SetMotionFrame(UAnimSequence* Clip, float Time)
+{
+    if (ActiveClip != Clip)
+    {
+        ActiveClip = Clip;
+        MotionRig->PlayAnimation(Clip, false);
+        MotionRig->SetPlayRate(0.0f);
+    }
+    MotionRig->SetPosition(Time, false);
+}
+
 void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview, bool bLieDown)
 {
     if (!Figure || SeatLocation.ContainsNaN() || FacingDirection.ContainsNaN() || (bLieDown && !CanLieDown()))
@@ -175,7 +239,22 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
     SetBedOccluder({});
     bPlaced = true;
-    bLying = bLieDown;
+    RequestedPose = CurrentPose = StepPose = bLieDown ? EPillowCompanionPose::Supine : EPillowCompanionPose::Seated;
+    if (bLieDown)
+    {
+        RestPlacement = GetComponentTransform();
+    }
+    else
+    {
+        SeatedPlacement = GetComponentTransform();
+    }
+    if (MotionRig)
+    {
+        UAnimSequence* Clip = PoseClips[0];
+        SetMotionFrame(Clip, bLieDown ? Clip->GetPlayLength() : 0.0f);
+        ClosedEyes = bLieDown ? 1.0f : 0.0f;
+        MotionRig->SetMorphTarget(BlinkMorph, ClosedEyes);
+    }
     bViewerClear = false;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
@@ -183,13 +262,86 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     bAuthoredEyesClosed = false;
     SetSessionFade(1.0f);
     UpdateVisibility();
-    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion placed in its %s pose."), bLying ? TEXT("lying") : TEXT("seated"));
+    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion placed in its %s pose."), bLieDown ? TEXT("lying") : TEXT("seated"));
+}
+
+void UPillowStarsCompanion::TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed)
+{
+    if (!bPlaced || !Placement.IsValid() || !SupportsPose(Pose))
+    {
+        return;
+    }
+    if (!MotionRig)
+    {
+        Place(Placement.GetLocation(), Placement.GetUnitAxis(EAxis::X), bShowPreview, Pose != EPillowCompanionPose::Seated);
+        SetBedOccluder(Bed);
+        return;
+    }
+
+    if (Pose == EPillowCompanionPose::Seated)
+    {
+        SeatedPlacement = Placement;
+    }
+    else
+    {
+        RestPlacement = Placement;
+    }
+    RequestedPose = Pose;
+    SetBedOccluder(Bed);
+    if (!IsTransitioningPose())
+    {
+        StartPoseTransition();
+    }
+}
+
+void UPillowStarsCompanion::StartPoseTransition()
+{
+    if (RequestedPose == CurrentPose)
+    {
+        return;
+    }
+    const int32 From = static_cast<int32>(CurrentPose);
+    const int32 To = static_cast<int32>(RequestedPose);
+    const bool bForward = From < To;
+    StepPose = static_cast<EPillowCompanionPose>(From + (bForward ? 1 : -1));
+    SegmentStart = GetComponentTransform();
+    SegmentEnd = StepPose == EPillowCompanionPose::Seated ? SeatedPlacement : RestPlacement;
+    SegmentElapsed = 0.0f;
+    UAnimSequence* Clip = PoseClips[bForward ? From : From - 1];
+    SetMotionFrame(Clip, bForward ? 0.0f : Clip->GetPlayLength());
+}
+
+void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
+{
+    if (!IsTransitioningPose())
+    {
+        return;
+    }
+    const float Duration = ActiveClip->GetPlayLength();
+    SegmentElapsed = FMath::Min(SegmentElapsed + DeltaSeconds, Duration);
+    const float Alpha = SegmentElapsed / Duration;
+    const bool bForward = CurrentPose < StepPose;
+    const float ClipAlpha = bForward ? Alpha : 1.0f - Alpha;
+    SetMotionFrame(ActiveClip, Duration * ClipAlpha);
+
+    // The feet lift before the seating point moves across the edge. Reverse follows the same path.
+    const float Shift = FMath::SmoothStep(0.12f, 0.86f, ClipAlpha);
+    const float WorldAlpha = bForward ? Shift : 1.0f - Shift;
+    SetWorldLocationAndRotation(FMath::Lerp(SegmentStart.GetLocation(), SegmentEnd.GetLocation(), WorldAlpha),
+        FQuat::Slerp(SegmentStart.GetRotation(), SegmentEnd.GetRotation(), WorldAlpha));
+
+    if (SegmentElapsed >= Duration)
+    {
+        CurrentPose = StepPose;
+        StartPoseTransition();
+    }
 }
 
 void UPillowStarsCompanion::Clear()
 {
     SetBedOccluder({});
     bPlaced = false;
+    RequestedPose = CurrentPose = StepPose = EPillowCompanionPose::Seated;
     bViewerClear = false;
     bResting = false;
     bAuthoredEyesClosed = false;
@@ -281,6 +433,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         return;
     }
 
+    AdvancePoseTransition(DeltaSeconds);
     const bool bValidViewer = bViewValid && !ViewOrigin.ContainsNaN();
     if (UsesAuthoredModel())
     {
@@ -291,7 +444,8 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (bValidViewer)
         {
             const FVector ViewerInPose = AuthoredPivot->GetComponentTransform().InverseTransformPosition(ViewOrigin);
-            const FBox& PoseBounds = bLying ? LyingBounds : SeatedBounds;
+            const FBox& PoseBounds = CurrentPose != EPillowCompanionPose::Seated || StepPose != EPillowCompanionPose::Seated
+                ? LyingBounds : SeatedBounds;
             const double Distance = FMath::Sqrt(PoseBounds.ComputeSquaredDistanceToPoint(ViewerInPose));
             ProximityVisibility = static_cast<float>(FMath::SmoothStep(AuthoredHideDistance, AuthoredFadeDistance, Distance));
         }
@@ -316,8 +470,15 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     const float Breath = FMath::Sin(ElapsedSeconds * (2.0f * PI / 10.0f));
     if (UsesAuthoredModel())
     {
-        bAuthoredEyesClosed = bResting || Blink > 0.6f;
+        bAuthoredEyesClosed = bResting || CurrentPose != EPillowCompanionPose::Seated || Blink > 0.6f;
         AuthoredPivot->SetRelativeScale3D(FVector(1.0, 1.0, 1.0 + 0.006f * Breath));
+        if (MotionRig)
+        {
+            const bool bSettledOnBed = CurrentPose != EPillowCompanionPose::Seated && StepPose != EPillowCompanionPose::Seated;
+            const float Target = bResting || bSettledOnBed ? 1.0f : Blink;
+            ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, Target, DeltaSeconds, 3.8f);
+            MotionRig->SetMorphTarget(BlinkMorph, ClosedEyes);
+        }
         UpdateVisibility();
         return;
     }
@@ -350,12 +511,19 @@ void UPillowStarsCompanion::UpdateVisibility()
                 Material->SetScalarParameterValue(CompanionFade, Opacity);
             }
         }
-        AwakePose->SetVisibility(bShowFigure && !bLying && !bAuthoredEyesClosed);
-        RestPose->SetVisibility(bShowFigure && !bLying && bAuthoredEyesClosed);
-        if (CanLieDown())
+        const bool bShowStatic = bShowFigure && !MotionRig;
+        const bool bLying = CurrentPose != EPillowCompanionPose::Seated;
+        AwakePose->SetVisibility(bShowStatic && !bLying && !bAuthoredEyesClosed);
+        RestPose->SetVisibility(bShowStatic && !bLying && bAuthoredEyesClosed);
+        if (LyingAwakePose && LyingRestPose)
         {
-            LyingAwakePose->SetVisibility(bShowFigure && bLying && !bAuthoredEyesClosed);
-            LyingRestPose->SetVisibility(bShowFigure && bLying && bAuthoredEyesClosed);
+            LyingAwakePose->SetVisibility(bShowStatic && bLying && !bAuthoredEyesClosed);
+            LyingRestPose->SetVisibility(bShowStatic && bLying && bAuthoredEyesClosed);
+        }
+        if (MotionRig)
+        {
+            MotionRig->SetVisibility(bShowFigure);
+            MotionRig->SetComponentTickEnabled(bShowFigure);
         }
     }
     if (PreviewBed)

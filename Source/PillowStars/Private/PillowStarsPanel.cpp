@@ -67,10 +67,13 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::CompanionPose:
         if (Session.IsValid() && Session->IsPlacingLyingPose())
         {
-            return LOCTEXT("CancelLyingPlacement", "取消躺姿");
+            return LOCTEXT("CancelLyingPlacement", "取消");
         }
         return Session.IsValid() && Session->IsCompanionLying()
             ? LOCTEXT("SitUp", "坐起") : LOCTEXT("LieDown", "躺下");
+    case EPillowControl::CompanionSupine: return LOCTEXT("SupineRest", "仰躺");
+    case EPillowControl::CompanionSide: return LOCTEXT("SideRest", "侧躺");
+    case EPillowControl::CompanionProne: return LOCTEXT("ProneRest", "趴睡");
     case EPillowControl::Ocean: return LOCTEXT("Ocean", "海浪");
     case EPillowControl::Brook: return LOCTEXT("Brook", "溪水");
     case EPillowControl::Crickets: return LOCTEXT("Crickets", "夜虫");
@@ -94,9 +97,13 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         {
             return &Hover;
         }
-        if (Control == EPillowControl::Move || Control == EPillowControl::CompanionPose)
+        if (Control == EPillowControl::Move)
         {
             return &Handle;
+        }
+        if (PillowPanelLayout::IsCompanionPoseControl(Control))
+        {
+            return Pawn && Pawn->IsControlSelected(Control) ? &Choice : &Handle;
         }
         return Pawn && Pawn->IsControlSelected(Control) ? static_cast<const FSlateBrush*>(&Choice) : &Empty;
     };

@@ -649,7 +649,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         {
             bLyingUsesBedOcclusion = false;
             CurrentLyingPose.Emplace(CandidateFacing.Rotation(), CandidateSeat);
-            ApplyCompanionPose(CurrentLyingPose.GetValue(), true);
+            ApplyCompanionPose(CurrentLyingPose.GetValue(), PlacementPose);
         }
         else
         {
@@ -842,6 +842,9 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
     case EPillowControl::SceneScan: RequestSceneScan(); break;
     case EPillowControl::CompanionPose: ToggleCompanionPose(); break;
+    case EPillowControl::CompanionSupine: UseSupineCompanionPose(); break;
+    case EPillowControl::CompanionSide: UseSideCompanionPose(); break;
+    case EPillowControl::CompanionProne: UseProneCompanionPose(); break;
     case EPillowControl::Timer: CycleTimer(); break;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -866,7 +869,10 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Companion: return IsCompanionOn();
     case EPillowControl::BedsidePlacement: return IsPlacingCompanion();
     case EPillowControl::SceneScan: return SceneScan->IsBusy();
-    case EPillowControl::CompanionPose: return IsCompanionLying() || IsPlacingLyingPose();
+    case EPillowControl::CompanionPose: return IsPlacingLyingPose();
+    case EPillowControl::CompanionSupine: return Companion->GetCompanionPose() == EPillowCompanionPose::Supine;
+    case EPillowControl::CompanionSide: return Companion->GetCompanionPose() == EPillowCompanionPose::Side;
+    case EPillowControl::CompanionProne: return Companion->GetCompanionPose() == EPillowCompanionPose::Prone;
     case EPillowControl::Timer: return TimerMinutes > 0;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -883,14 +889,24 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     }
     if (Control == EPillowControl::CompanionPose)
     {
-        return bCompanion && Companion->CanLieDown();
+        return bCompanion && Companion->SupportsPose(EPillowCompanionPose::Supine)
+            && (!IsPlacingCompanion() || IsPlacingLyingPose());
+    }
+    if (Control == EPillowControl::CompanionSupine)
+    {
+        return IsCompanionLying() && !IsPlacingCompanion() && Companion->SupportsPose(EPillowCompanionPose::Supine);
+    }
+    if (Control == EPillowControl::CompanionSide || Control == EPillowControl::CompanionProne)
+    {
+        const EPillowCompanionPose Pose = Control == EPillowControl::CompanionSide ? EPillowCompanionPose::Side : EPillowCompanionPose::Prone;
+        return bCompanion && !IsPlacingCompanion() && Companion->SupportsPose(Pose);
     }
     return !PillowPanelLayout::IsBedsideHeightControl(Control) || IsPlacingCompanion();
 }
 
 bool APillowStarsPawn::IsCompanionLying() const
 {
-    return Companion->IsLyingDown();
+    return bCompanion && Companion->GetCompanionPose() != EPillowCompanionPose::Seated;
 }
 
 FText APillowStarsPawn::GetSceneScanLabel() const
@@ -927,6 +943,9 @@ void APillowStarsPawn::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAction(TEXT("VolumeUp"), IE_Pressed, this, &APillowStarsPawn::IncreaseVolume);
     Input->BindAction(TEXT("VolumeDown"), IE_Pressed, this, &APillowStarsPawn::DecreaseVolume);
     Input->BindKey(EKeys::Zero, IE_Pressed, this, &APillowStarsPawn::ToggleCompanionPose);
+    Input->BindKey(EKeys::H, IE_Pressed, this, &APillowStarsPawn::UseSupineCompanionPose);
+    Input->BindKey(EKeys::J, IE_Pressed, this, &APillowStarsPawn::UseSideCompanionPose);
+    Input->BindKey(EKeys::K, IE_Pressed, this, &APillowStarsPawn::UseProneCompanionPose);
 
 #if PLATFORM_ANDROID
     if (PillowStarsOS6Reality::IsEnabled())
@@ -1335,22 +1354,22 @@ void APillowStarsPawn::ToggleBedsidePlacement()
     }
     else if (bBedsideViewValid)
     {
-        BeginBedsidePlacement(false);
+        BeginBedsidePlacement(EPillowCompanionPose::Seated);
     }
     Panel->RequestRenderUpdate();
 }
 
-void APillowStarsPawn::BeginBedsidePlacement(bool bLying)
+void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
 {
     LeaveGoodnight();
-    bTargetLyingPose = bLying;
+    PlacementPose = Pose;
     BedsideStartEyeZ = View->GetComponentLocation().Z;
     FVector SimulatorSeat;
     FVector SimulatorFacing;
     const double InitialHeight = TryGetSimulatorBedSeat(SimulatorSeat, SimulatorFacing) ? SimulatorSeat.Z : BedsideStartEyeZ - 68.0;
     const double MattressHeight = CurrentMattress.IsValid()
         ? CurrentMattress.Center.Z + CurrentMattress.HalfExtents.Z : CurrentSeatedPose.GetLocation().Z;
-    BedsidePlaneZ = bLying ? MattressHeight
+    BedsidePlaneZ = Pose != EPillowCompanionPose::Seated ? MattressHeight
         : (ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat.GetValue().Z : InitialHeight);
 #if PLATFORM_ANDROID
     BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
@@ -1360,19 +1379,30 @@ void APillowStarsPawn::BeginBedsidePlacement(bool bLying)
 
 void APillowStarsPawn::ToggleCompanionPose()
 {
-    if (!bCompanion || !bBedsideViewValid || bEnding || !Companion->CanLieDown())
-    {
-        return;
-    }
     if (IsPlacingLyingPose())
     {
         BedsidePlaneZ.Reset();
         Panel->RequestRenderUpdate();
         return;
     }
-    if (IsCompanionLying())
+    RequestCompanionPose(IsCompanionLying() ? EPillowCompanionPose::Seated : EPillowCompanionPose::Supine);
+}
+
+void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
+{
+    if (!bCompanion || !bBedsideViewValid || bEnding || Pose == Companion->GetCompanionPose()
+        || !Companion->SupportsPose(Pose))
     {
-        ApplyCompanionPose(CurrentSeatedPose, false);
+        return;
+    }
+    if (Pose == EPillowCompanionPose::Seated)
+    {
+        ApplyCompanionPose(CurrentSeatedPose, Pose);
+        return;
+    }
+    if (IsPlacingLyingPose())
+    {
+        PlacementPose = Pose;
         return;
     }
 
@@ -1388,7 +1418,11 @@ void APillowStarsPawn::ToggleCompanionPose()
     if (CurrentLyingPose.IsSet() && Companion->HasPlacementClearance(CurrentLyingPose->GetLocation(),
         CurrentLyingPose->GetUnitAxis(EAxis::X), Eye, true))
     {
-        ApplyCompanionPose(CurrentLyingPose.GetValue(), true);
+        ApplyCompanionPose(CurrentLyingPose.GetValue(), Pose);
+        return;
+    }
+    if (IsCompanionLying())
+    {
         return;
     }
 
@@ -1397,7 +1431,7 @@ void APillowStarsPawn::ToggleCompanionPose()
     {
         TogglePanel();
     }
-    BeginBedsidePlacement(true);
+    BeginBedsidePlacement(Pose);
 }
 
 void APillowStarsPawn::AdjustBedsideHeight(double Delta)
@@ -1441,19 +1475,25 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
     CurrentSeatedPose = FTransform(Facing.GetSafeNormal2D().Rotation(), Seat);
     CurrentLyingPose.Reset();
     bLyingUsesBedOcclusion = false;
-    ApplyCompanionPose(CurrentSeatedPose, false);
+    ApplyCompanionPose(CurrentSeatedPose, EPillowCompanionPose::Seated, true);
 }
 
-void APillowStarsPawn::ApplyCompanionPose(const FTransform& Pose, bool bLying)
+void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCompanionPose Pose, bool bImmediatePlacement)
 {
     BedsidePlaneZ.Reset();
     bCompanion = true;
-    Companion->Place(Pose.GetLocation(), Pose.GetUnitAxis(EAxis::X), false, bLying);
-    if (!bLying || bLyingUsesBedOcclusion)
+    const FPillowStarsBedOccluder Bed = Pose == EPillowCompanionPose::Seated || bLyingUsesBedOcclusion
+        ? CurrentBedOccluder : FPillowStarsBedOccluder{};
+    if (bImmediatePlacement)
     {
-        Companion->SetBedOccluder(CurrentBedOccluder);
+        Companion->Place(Placement.GetLocation(), Placement.GetUnitAxis(EAxis::X));
+        Companion->SetBedOccluder(Bed);
     }
-    Purr->SetWorldLocation(Pose.GetLocation());
+    else
+    {
+        Companion->TransitionTo(Placement, Pose, Bed);
+    }
+    Purr->SetWorldLocation(Placement.GetLocation());
     StartTrack(Purr, true);
     Panel->RequestRenderUpdate();
 }
