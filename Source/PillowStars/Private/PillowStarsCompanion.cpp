@@ -810,7 +810,7 @@ void UPillowStarsCompanion::SetDoorWalkFrame(const FTransform& FloorPose, double
     }
 
     const FTransform Floor(FaceViewer(FloorPose.GetUnitAxis(EAxis::X)), FloorPose.GetLocation());
-    const double Cycle = FMath::Frac(FMath::Max(0.0, TravelCm) / WalkCycleCm);
+    const double Cycle = FMath::Frac(WalkStartPhase + FMath::Max(0.0, TravelCm) / WalkCycleCm);
     SetMotionFrame(NaturalWalk, static_cast<float>(Cycle * NaturalWalk->GetPlayLength()));
     TargetWalkWeight = FMath::SmoothStep(0.04, 0.62, SpeedFraction);
     TargetTurnWeight = 0.0;

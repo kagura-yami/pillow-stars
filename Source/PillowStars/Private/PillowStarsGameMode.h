@@ -291,6 +291,7 @@ private:
         TOptional<FTransform> Seat;
         double Elapsed = 0.0;
         double Travel = 0.0;
+        double WalkStartTravel = 0.0;
         double Speed = 0.0;
         double PhaseSeconds = 0.0;
         double TurnStartYaw = 0.0;

@@ -63,6 +63,20 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     Tick();
     const double HandleGap = FVector::Distance(Handle, Rig->GetBoneLocation(RightHand));
     TestTrue(FString::Printf(TEXT("The opening gesture reaches the aligned knob (%.2f cm wrist gap)"), HandleGap), HandleGap < 9.0);
+
+    const FVector LaunchSupport = Rig->GetBoneLocation(LeftFoot);
+    double LaunchDrift = 0.0;
+    double Travel = 0.0;
+    for (int32 Frame = 1; Frame <= 20; ++Frame)
+    {
+        const double Speed = 150.0 * Frame / 60.0;
+        Travel += Speed / 60.0;
+        Companion->SetDoorWalkFrame(FTransform(FVector(Travel, 0.0, 0.0)), Travel, Speed / 84.0);
+        Tick();
+        LaunchDrift = FMath::Max(LaunchDrift, FVector::Dist2D(LaunchSupport, Rig->GetBoneLocation(LeftFoot)));
+    }
+    TestTrue(FString::Printf(TEXT("The supporting shoe stays planted through takeoff (%.1f cm drift)"), LaunchDrift), LaunchDrift < 5.0);
+
     const double CycleCm = UPillowStarsCompanion::WalkCycleCm;
     constexpr int32 FramesPerCycle = 80;
     constexpr int32 WarmupFrames = 21;
@@ -141,7 +155,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         WristRange.X, WristRange.Y, Reciprocity), WristRange.GetMin() > 4.0 && WristRange.GetMax() < 36.0 && Reciprocity < -0.40);
 
     const FVector PelvisRange = PelvisBounds.GetSize();
-    const int32 Seam = FramesPerCycle - WarmupFrames;
+    const int32 Seam = FMath::CeilToInt(FramesPerCycle * (1.0 - UPillowStarsCompanion::WalkStartPhase)) - WarmupFrames;
     const FWalkSample& BeforeLoop = Samples[Seam - 1];
     const FWalkSample& AfterLoop = Samples[Seam];
     const double PelvisJump = FVector::Distance(BeforeLoop.Pelvis, AfterLoop.Pelvis);

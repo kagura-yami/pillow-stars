@@ -211,6 +211,10 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
             Arrival.PhaseSeconds = 0.0;
             Arrival.TurnSteps = 0;
             Arrival.Speed = 0.0;
+            if (Phase == EPhase::Walk)
+            {
+                Arrival.WalkStartTravel = Arrival.Travel;
+            }
         };
         const auto FinishWalk = [this, &Arrival](bool bSit)
         {
@@ -331,7 +335,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 const FRotator Heading = FMath::RInterpConstantTo(Arrival.FloorPose.Rotator(), HeadingDirection.Rotation(), Step, 115.0);
                 Arrival.FloorPose = FTransform(Heading, Next);
             }
-            Companion->SetDoorWalkFrame(Arrival.FloorPose, Arrival.Travel / Unit, Arrival.Speed / CornerSpeed);
+            Companion->SetDoorWalkFrame(Arrival.FloorPose, (Arrival.Travel - Arrival.WalkStartTravel) / Unit, Arrival.Speed / CornerSpeed);
 
             if (!bCrossing && Arrival.BlockedTime > 2.8)
             {

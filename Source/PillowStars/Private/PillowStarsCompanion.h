@@ -112,6 +112,8 @@ class UPillowStarsCompanion : public USceneComponent
 public:
     // Forward travel removed when baking the CMU walk onto this rig.
     static constexpr double WalkCycleCm = 125.69035;
+    // The left shoe is already supporting weight under the pelvis at takeoff.
+    static constexpr double WalkStartPhase = 9.62 / 39.0;
 
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
