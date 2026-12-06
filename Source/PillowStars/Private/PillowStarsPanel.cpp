@@ -58,7 +58,7 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::Meteors: return LOCTEXT("Meteors", "流星");
     case EPillowControl::Rain: return LOCTEXT("Rain", "细雨");
     case EPillowControl::Noise: return LOCTEXT("Noise", "白噪音");
-    case EPillowControl::Companion: return LOCTEXT("Companion", "陪伴");
+    case EPillowControl::Companion: return LOCTEXT("SummonCompanion", "召唤");
     case EPillowControl::BedsidePlacement: return Session.IsValid() && Session->IsPlacingCompanion()
         ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "床侧");
     case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");

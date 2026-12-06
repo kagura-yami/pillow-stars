@@ -4,6 +4,7 @@
 
 #if PLATFORM_ANDROID
 #include "PillowStarsBedOcclusion.h"
+#include "PillowStarsDoorway.h"
 #include "Android/AndroidPlatformMisc.h"
 #include "IOpenXRHMD.h"
 #include "OpenXRCore.h"
@@ -19,18 +20,13 @@ bool PillowStarsOS6Reality::IsEnabled()
 }
 
 #if PLATFORM_ANDROID
-bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
-    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed, FPillowStarsBedOccluder* OutMattress)
+namespace
 {
-    if (OutBed)
-    {
-        *OutBed = {};
-    }
-    if (OutMattress)
-    {
-        *OutMattress = {};
-    }
-    if (!IsEnabled() || FAndroidMisc::GetDeviceModel() != TEXT("swan_x86_64") || !Hmd.IsRunning())
+bool TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
+    FTransform& OutLocalToWorld)
+{
+    if (!PillowStarsOS6Reality::IsEnabled() || FAndroidMisc::GetDeviceModel() != TEXT("swan_x86_64") || !Hmd.IsRunning()
+        || !FMath::IsFinite(WorldToMeters) || WorldToMeters <= 0.0f || !TrackingToWorld.IsValid())
     {
         return false;
     }
@@ -38,13 +34,7 @@ bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTrans
     const XrTime Time = Hmd.GetDisplayTime();
     const XrSession Session = Hmd.GetSession();
     const XrSpace Tracking = Hmd.GetTrackingSpace();
-    FVector SeatMeters;
-    FVector Facing;
-    const TCHAR* Section = TEXT("PillowStars.OS6SimulatorBedroom");
-    if (Time <= 0 || Session == XR_NULL_HANDLE || Tracking == XR_NULL_HANDLE
-        || !GConfig->GetVector(Section, TEXT("SeatInLocalMeters"), SeatMeters, GEngineIni)
-        || !GConfig->GetVector(Section, TEXT("FacingInLocal"), Facing, GEngineIni)
-        || SeatMeters.ContainsNaN() || Facing.ContainsNaN() || Facing.IsNearlyZero())
+    if (Time <= 0 || Session == XR_NULL_HANDLE || Tracking == XR_NULL_HANDLE)
     {
         return false;
     }
@@ -68,15 +58,57 @@ bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTrans
     }
 
     const FTransform LocalToTracking(ToFQuat(Location.pose.orientation), ToFVector(Location.pose.position, WorldToMeters));
+    OutLocalToWorld = LocalToTracking * TrackingToWorld;
+    return OutLocalToWorld.IsValid();
+}
+}
+
+bool PillowStarsOS6Reality::TryGetSimulatorDoorway(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
+    FPillowStarsDoorway& OutDoor)
+{
+    OutDoor = {};
+    FTransform LocalToWorld;
+    if (!TryGetSimulatorLocalToWorld(Hmd, TrackingToWorld, WorldToMeters, LocalToWorld))
+    {
+        return false;
+    }
+
+    OutDoor = PillowStarsDoorway::SimulatorFixture(WorldToMeters, LocalToWorld);
+    return OutDoor.IsValid();
+}
+
+bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
+    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed, FPillowStarsBedOccluder* OutMattress)
+{
+    if (OutBed)
+    {
+        *OutBed = {};
+    }
+    if (OutMattress)
+    {
+        *OutMattress = {};
+    }
+    FVector SeatMeters;
+    FVector Facing;
+    FTransform LocalToWorld;
+    const TCHAR* Section = TEXT("PillowStars.OS6SimulatorBedroom");
+    if (!GConfig || !GConfig->GetVector(Section, TEXT("SeatInLocalMeters"), SeatMeters, GEngineIni)
+        || !GConfig->GetVector(Section, TEXT("FacingInLocal"), Facing, GEngineIni)
+        || SeatMeters.ContainsNaN() || Facing.ContainsNaN() || Facing.IsNearlyZero()
+        || !TryGetSimulatorLocalToWorld(Hmd, TrackingToWorld, WorldToMeters, LocalToWorld))
+    {
+        return false;
+    }
+
     const auto ToWorldPosition = [&](const FVector& Meters)
     {
         const FVector InUE(-Meters.Z, Meters.X, Meters.Y);
-        return TrackingToWorld.TransformPosition(LocalToTracking.TransformPosition(InUE * WorldToMeters));
+        return LocalToWorld.TransformPosition(InUE * WorldToMeters);
     };
     const auto ToWorldDirection = [&](const FVector& LocalDirection)
     {
         const FVector InUE(-LocalDirection.Z, LocalDirection.X, LocalDirection.Y);
-        return TrackingToWorld.TransformVectorNoScale(LocalToTracking.TransformVectorNoScale(InUE));
+        return LocalToWorld.TransformVectorNoScale(InUE);
     };
     OutSeat = ToWorldPosition(SeatMeters);
     OutFacing = ToWorldDirection(Facing);

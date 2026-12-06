@@ -6,6 +6,7 @@
 #include "PillowStarsBedOcclusion.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsCompanionPose.h"
+#include "PillowStarsEntrancePath.h"
 #include "PillowStarsHandContact.h"
 #include "PillowStarsPanelLayout.h"
 #include "PillowStarsGameMode.generated.h"
@@ -20,6 +21,8 @@ class UPillowStarsPassthrough;
 class UPillowStarsSky;
 class UPillowStarsAtmosphere;
 class UPillowStarsCompanion;
+class UPillowStarsCompanionDialogue;
+class UPillowStarsEntranceDoor;
 class UPillowStarsGoodnight;
 class UPillowStarsSceneScan;
 class UPillowStarsTrackedHand;
@@ -29,6 +32,7 @@ class UStaticMesh;
 class UStaticMeshComponent;
 class UWidgetComponent;
 enum class EPillowStarsSceneScanStatus : uint8;
+enum class EPillowCompanionDirective : uint8;
 
 enum class EPillowScene : uint8
 {
@@ -59,6 +63,7 @@ public:
     void ToggleNoise();
     void ToggleRain();
     void ToggleCompanion();
+    void SummonCompanion();
     void CycleTimer();
     void Recenter();
     void TogglePanel();
@@ -104,7 +109,21 @@ private:
         bool bOnPanel = false;
     };
 
+    struct FCompanionHit
+    {
+        FVector Point = FVector::ZeroVector;
+        EPillowCompanionDirective Directive{};
+        bool bBody = false;
+        bool IsValid() const { return bBody || static_cast<uint8>(Directive) != 0; }
+    };
+
     FPanelHit TracePanel(const FVector& Origin, const FVector& Direction) const;
+    FCompanionHit TraceCompanion(const FVector& Origin, const FVector& Direction, double MaxDistance) const;
+    void AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid);
+    void ReceiveCompanionDirective(EPillowCompanionDirective Directive);
+    bool TryStartDoorArrival();
+    void AdvanceDoorArrival(float DeltaSeconds, const FVector& Viewer);
+    void CancelDoorArrival();
     void UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
         bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose = nullptr,
         bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
@@ -126,6 +145,7 @@ private:
     void RequestSceneScan();
     void UpdateSceneScan();
     bool TryPlaceScannedCompanion();
+    bool TryResolveScannedSeat(FVector& Seat, FVector& Facing, FPillowStarsBedOccluder& Bed) const;
     bool TryPlaceSimulatorCompanion();
     void PlaceCompanionOrOpenBedside();
     void PlaceConfirmedBedsideSeat();
@@ -133,6 +153,8 @@ private:
         FPillowStarsBedOccluder* OutMattress = nullptr) const;
     void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr,
         const FPillowStarsBedOccluder* Mattress = nullptr);
+    void SetCompanionPlacement(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed,
+        const FPillowStarsBedOccluder* Mattress);
     void ApplyCompanionPose(const FTransform& Placement, EPillowCompanionPose Pose, bool bImmediatePlacement = false);
     void ClearCompanion();
     void InvalidateBedsideReferenceSpace();
@@ -177,6 +199,8 @@ private:
     UPROPERTY() TObjectPtr<UPillowStarsSky> Sky;
     UPROPERTY() TObjectPtr<UPillowStarsAtmosphere> Atmosphere;
     UPROPERTY() TObjectPtr<UPillowStarsCompanion> Companion;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanionDialogue> CompanionDialogue;
+    UPROPERTY() TObjectPtr<UPillowStarsEntranceDoor> EntranceDoor;
     UPROPERTY() TObjectPtr<UPillowStarsSceneScan> SceneScan;
     UPROPERTY() TObjectPtr<UPillowStarsGoodnight> Goodnight;
     UPROPERTY() TObjectPtr<UPillowStarsPassthrough> PassthroughLayer;
@@ -221,6 +245,8 @@ private:
     EPillowControl HoveredControl = EPillowControl::None;
     EPillowControl PressedControl = EPillowControl::None;
     bool bPanelPressActive = false;
+    bool bCompanionPressActive = false;
+    FCompanionHit PressedCompanionTarget;
     bool bDragging = false;
     bool bGrabHasPose = false;
     float HeldSeconds = 0.0f;
@@ -256,6 +282,20 @@ private:
     PillowStarsBedsidePlacement::FTrackingReference BedsideTrackingReference;
     bool bUsingXRBedSeat = false;
     bool bAwaitingScannedBed = false;
+    bool bAwaitingDoorSummon = false;
+    struct FDoorArrival
+    {
+        FPillowStarsEntrancePath Path;
+        FTransform FloorPose;
+        TOptional<FTransform> Seat;
+        double Elapsed = 0.0;
+        double Travel = 0.0;
+        double CloseTime = 0.0;
+        double BlockedTime = 0.0;
+        bool bWalking = false;
+        bool bShowDoor = false;
+    } DoorArrival;
+    double RestOpportunityAt = 0.0;
     TOptional<uint32> ActiveBedScanGeneration;
     TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;

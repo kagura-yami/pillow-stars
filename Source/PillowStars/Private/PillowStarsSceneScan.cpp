@@ -24,7 +24,10 @@ const FString SpatialPermission(TEXT("com.picovr.permission.SPATIAL_DATA"));
 constexpr double OperationTimeoutSeconds = 15.0;
 constexpr double CaptureTimeoutSeconds = 300.0;
 constexpr double PollIntervalSeconds = 0.08;
-constexpr uint32 MaxBedEntities = 128;
+constexpr uint32 MaxRoomEntities = 256;
+XrSemanticLabelPICO RoomLabels[] = {XR_SEMANTIC_LABEL_BED_PICO, XR_SEMANTIC_LABEL_DOOR_PICO,
+    XR_SEMANTIC_LABEL_TABLE_PICO, XR_SEMANTIC_LABEL_SOFA_PICO, XR_SEMANTIC_LABEL_CHAIR_PICO,
+    XR_SEMANTIC_LABEL_CABINET_PICO, XR_SEMANTIC_LABEL_COLUMN_PICO};
 
 IOpenXRHMD* GetOpenXR()
 {
@@ -243,15 +246,15 @@ struct UPillowStarsSceneScan::FRuntime
     XrResult BeginQuery(IOpenXRHMD& Hmd)
     {
         QueryReference.Emplace(Hmd);
-        XrSemanticLabelPICO Bed = XR_SEMANTIC_LABEL_BED_PICO;
-        XrSenseDataFilterSemanticPICO Filter{XR_TYPE_SENSE_DATA_FILTER_SEMANTIC_PICO, nullptr, 1, &Bed};
+        XrSenseDataFilterSemanticPICO Filter{XR_TYPE_SENSE_DATA_FILTER_SEMANTIC_PICO, nullptr,
+            static_cast<uint32>(UE_ARRAY_COUNT(RoomLabels)), RoomLabels};
         XrSenseDataQueryInfoPICO Info{XR_TYPE_SENSE_DATA_QUERY_INFO_PICO, nullptr,
             reinterpret_cast<XrSenseDataFilterBaseHeaderPICO*>(&Filter)};
         return Query(Provider, &Info, &Future);
     }
 
-    bool ReadBed(XrSenseDataSnapshotPICO Snapshot, XrSpatialEntityIdPICO Entity, IOpenXRHMD& Hmd,
-        const FSceneReference& Reference, FPillowStarsBedOccluder& Bed) const
+    bool ReadPose(XrSenseDataSnapshotPICO Snapshot, XrSpatialEntityIdPICO Entity, IOpenXRHMD& Hmd,
+        const FSceneReference& Reference, FTransform& OutPose) const
     {
         XrSpatialEntityLocationGetInfoPICO LocateInfo{XR_TYPE_SPATIAL_ENTITY_LOCATION_GET_INFO_PICO, nullptr,
             Entity, XR_SPATIAL_ENTITY_COMPONENT_TYPE_LOCATION_PICO, Reference.Space, Hmd.GetDisplayTime()};
@@ -264,7 +267,14 @@ struct UPillowStarsSceneScan::FRuntime
         {
             return false;
         }
+        const FTransform EntityPose = ToFTransform(Location.location.pose, Reference.WorldToMeters);
+        OutPose = EntityPose * Reference.TrackingToWorld;
+        return EntityPose.IsValid() && OutPose.IsValid();
+    }
 
+    bool ReadBox(XrSenseDataSnapshotPICO Snapshot, XrSpatialEntityIdPICO Entity, const FTransform& WorldPose,
+        float WorldToMeters, FPillowStarsBedOccluder& Bounds) const
+    {
         XrSpatialEntityBoundingBox3DGetInfoPICO BoxInfo{XR_TYPE_SPATIAL_ENTITY_BOUNDING_BOX_3D_GET_INFO_PICO, nullptr,
             Entity, XR_SPATIAL_ENTITY_COMPONENT_TYPE_BOUNDING_BOX_3D_PICO};
         XrSpatialEntityBoundingBox3DDataPICO Box{XR_TYPE_SPATIAL_ENTITY_BOUNDING_BOX_3D_DATA_PICO};
@@ -275,26 +285,86 @@ struct UPillowStarsSceneScan::FRuntime
         }
 
         // The box center is relative to the scene entity. OpenXR +Y is up, +X is width and -Z is depth.
-        const FTransform EntityPose = ToFTransform(Location.location.pose, Reference.WorldToMeters);
-        const FTransform LocalBox = ToFTransform(Box.boundingBox3D.center, Reference.WorldToMeters);
-        if (!EntityPose.IsValid() || !LocalBox.IsValid())
+        const FTransform LocalBox = ToFTransform(Box.boundingBox3D.center, WorldToMeters);
+        if (!LocalBox.IsValid())
         {
             return false;
         }
-        const FTransform WorldBox = LocalBox * EntityPose * Reference.TrackingToWorld;
+        const FTransform WorldBox = LocalBox * WorldPose;
         if ((WorldBox.GetUnitAxis(EAxis::Z) | FVector::UpVector) < 0.98)
         {
             return false;
         }
         const XrExtent3Df Extents = Box.boundingBox3D.extents;
-        Bed.Center = WorldBox.GetLocation();
-        Bed.Outward = WorldBox.GetUnitAxis(EAxis::X).GetSafeNormal2D();
-        Bed.HalfExtents = FVector(Extents.depth, Extents.width, Extents.height) * (0.5 * Reference.WorldToMeters);
-        return Bed.IsValid();
+        Bounds.Center = WorldBox.GetLocation();
+        Bounds.Outward = WorldBox.GetUnitAxis(EAxis::X).GetSafeNormal2D();
+        Bounds.HalfExtents = FVector(Extents.depth, Extents.width, Extents.height) * (0.5 * WorldToMeters);
+        return Bounds.IsValid();
     }
 
-    XrResult ReadBeds(XrSenseDataSnapshotPICO Snapshot, IOpenXRHMD& Hmd, const FSceneReference& Reference,
-        TArray<FPillowStarsBedOccluder>& OutBeds) const
+    XrSemanticLabelPICO ReadLabel(XrSenseDataSnapshotPICO Snapshot, XrSpatialEntityIdPICO Entity) const
+    {
+        XrSpatialEntitySemanticGetInfoPICO Info{XR_TYPE_SPATIAL_ENTITY_SEMANTIC_GET_INFO_PICO, nullptr,
+            Entity, XR_SPATIAL_ENTITY_COMPONENT_TYPE_SEMANTIC_PICO};
+        XrSemanticLabelPICO Labels[16]{};
+        XrSpatialEntitySemanticDataPICO Data{XR_TYPE_SPATIAL_ENTITY_SEMANTIC_DATA_PICO, nullptr,
+            static_cast<uint32>(UE_ARRAY_COUNT(Labels)), 0, Labels};
+        if (GetComponentData(Snapshot, reinterpret_cast<XrSpatialEntityComponentGetInfoBaseHeaderPICO*>(&Info),
+            reinterpret_cast<XrSpatialEntityComponentDataBaseHeaderPICO*>(&Data)) == XR_SUCCESS
+            && Data.semanticCountOutput <= Data.semanticCapacityInput)
+        {
+            for (XrSemanticLabelPICO Label : RoomLabels)
+            {
+                if (MakeArrayView(Labels, Data.semanticCountOutput).Contains(Label))
+                {
+                    return Label;
+                }
+            }
+        }
+        return XR_SEMANTIC_LABEL_UNKNOWN_PICO;
+    }
+
+    bool ReadDoor(XrSenseDataSnapshotPICO Snapshot, XrSpatialEntityIdPICO Entity, const FTransform& WorldPose,
+        float WorldToMeters, FPillowStarsDoorway& Door) const
+    {
+        XrSpatialEntityBoundingBox2DGetInfoPICO Info{XR_TYPE_SPATIAL_ENTITY_BOUNDING_BOX_2D_GET_INFO_PICO, nullptr,
+            Entity, XR_SPATIAL_ENTITY_COMPONENT_TYPE_BOUNDING_BOX_2D_PICO};
+        XrSpatialEntityBoundingBox2DDataPICO Box{XR_TYPE_SPATIAL_ENTITY_BOUNDING_BOX_2D_DATA_PICO};
+        const FVector Normal = WorldPose.GetUnitAxis(EAxis::X);
+        const double UpAlignment = WorldPose.GetUnitAxis(EAxis::Z).Z;
+        if (FMath::Abs(Normal.Z) <= 0.17 && FMath::Abs(UpAlignment) >= 0.97
+            && GetComponentData(Snapshot, reinterpret_cast<XrSpatialEntityComponentGetInfoBaseHeaderPICO*>(&Info),
+                reinterpret_cast<XrSpatialEntityComponentDataBaseHeaderPICO*>(&Box)) == XR_SUCCESS)
+        {
+            // PICO plane offsets measure the rectangle's center in pose-local right/up coordinates.
+            const XrRect2Df& Rect = Box.boundingBox2D;
+            Door.Threshold = WorldPose.TransformPosition(FVector(0.0, Rect.offset.x,
+                Rect.offset.y - FMath::Sign(UpAlignment) * 0.5 * Rect.extent.height) * WorldToMeters);
+            Door.Inward = Normal.GetSafeNormal2D();
+            Door.Width = Rect.extent.width * WorldToMeters;
+            Door.Height = Rect.extent.height * WorldToMeters;
+        }
+        else
+        {
+            FPillowStarsBedOccluder Bounds;
+            if (!ReadBox(Snapshot, Entity, WorldPose, WorldToMeters, Bounds)
+                || FMath::Min(Bounds.HalfExtents.X, Bounds.HalfExtents.Y) > 0.18 * WorldToMeters)
+            {
+                return false;
+            }
+            const bool bDepthAlongOutward = Bounds.HalfExtents.X < Bounds.HalfExtents.Y;
+            Door.Threshold = Bounds.Center - FVector::UpVector * Bounds.HalfExtents.Z;
+            Door.Inward = bDepthAlongOutward ? Bounds.Outward : FVector::CrossProduct(FVector::UpVector, Bounds.Outward);
+            Door.Width = 2.0 * (bDepthAlongOutward ? Bounds.HalfExtents.Y : Bounds.HalfExtents.X);
+            Door.Height = 2.0 * Bounds.HalfExtents.Z;
+        }
+        return Door.IsValid() && Door.Width >= 0.55 * WorldToMeters && Door.Width <= 2.5 * WorldToMeters
+            && Door.Height >= 1.42 * WorldToMeters && Door.Height <= 3.5 * WorldToMeters;
+    }
+
+    XrResult ReadRoom(XrSenseDataSnapshotPICO Snapshot, IOpenXRHMD& Hmd, const FSceneReference& Reference,
+        TArray<FPillowStarsBedOccluder>& OutBeds, TArray<FPillowStarsDoorway>& OutDoors,
+        TArray<FPillowStarsBedOccluder>& OutObstacles) const
     {
         XrQueriedSenseDataGetInfoPICO Info{XR_TYPE_QUERIED_SENSE_DATA_GET_INFO_PICO, nullptr, Snapshot};
         XrQueriedSenseDataPICO Data{XR_TYPE_QUERIED_SENSE_DATA_PICO};
@@ -303,7 +373,7 @@ struct UPillowStarsSceneScan::FRuntime
         {
             return CountResult;
         }
-        if (Data.spatialEntityCountOutput > MaxBedEntities)
+        if (Data.spatialEntityCountOutput > MaxRoomEntities)
         {
             return XR_ERROR_LIMIT_REACHED;
         }
@@ -319,10 +389,32 @@ struct UPillowStarsSceneScan::FRuntime
         }
         for (uint32 Index = 0; Index < Data.spatialEntityCountOutput; ++Index)
         {
-            FPillowStarsBedOccluder Bed;
-            if (ReadBed(Snapshot, Entities[Index].entity, Hmd, Reference, Bed))
+            const XrSpatialEntityIdPICO Entity = Entities[Index].entity;
+            const XrSemanticLabelPICO Label = ReadLabel(Snapshot, Entity);
+            FTransform WorldPose;
+            if (Label == XR_SEMANTIC_LABEL_UNKNOWN_PICO || !ReadPose(Snapshot, Entity, Hmd, Reference, WorldPose))
             {
-                OutBeds.Add(Bed);
+                continue;
+            }
+            if (Label == XR_SEMANTIC_LABEL_DOOR_PICO)
+            {
+                FPillowStarsDoorway Door;
+                if (ReadDoor(Snapshot, Entity, WorldPose, Reference.WorldToMeters, Door))
+                {
+                    OutDoors.Add(Door);
+                }
+            }
+            else
+            {
+                FPillowStarsBedOccluder Bounds;
+                if (ReadBox(Snapshot, Entity, WorldPose, Reference.WorldToMeters, Bounds))
+                {
+                    OutObstacles.Add(Bounds);
+                    if (Label == XR_SEMANTIC_LABEL_BED_PICO)
+                    {
+                        OutBeds.Add(Bounds);
+                    }
+                }
             }
         }
         return XR_SUCCESS;
@@ -371,6 +463,16 @@ bool UPillowStarsSceneScan::IsBusy() const
 }
 
 void UPillowStarsSceneScan::RequestBeds()
+{
+    RequestRoom();
+}
+
+bool UPillowStarsSceneScan::TryGetDoor(const FVector& Eye, FPillowStarsDoorway& OutDoor) const
+{
+    return PillowStarsDoorway::Choose(Doors, Eye, OutDoor);
+}
+
+void UPillowStarsSceneScan::RequestRoom()
 {
     Request(false);
 }
@@ -433,9 +535,11 @@ void UPillowStarsSceneScan::Request(bool bCapture)
 
 void UPillowStarsSceneScan::ResetScan()
 {
-    if (!Beds.IsEmpty())
+    if (!Beds.IsEmpty() || !Doors.IsEmpty() || !Obstacles.IsEmpty())
     {
         Beds.Reset();
+        Doors.Reset();
+        Obstacles.Reset();
         ++Generation;
     }
 #if PLATFORM_ANDROID
@@ -627,7 +731,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
                 Runtime->SetPhase(EPhase::Capture, Now, CaptureTimeoutSeconds);
             }
         }
-        else if (ReportResult(TEXT("query beds"), Runtime->BeginQuery(*Hmd)))
+        else if (ReportResult(TEXT("query room"), Runtime->BeginQuery(*Hmd)))
         {
             Runtime->SetPhase(EPhase::Query, Now);
         }
@@ -652,16 +756,18 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     // Free the snapshot before stopping the provider it belongs to.
     XrResult ReadResult = XR_SUCCESS;
     TArray<FPillowStarsBedOccluder> NewBeds;
+    TArray<FPillowStarsDoorway> NewDoors;
+    TArray<FPillowStarsBedOccluder> NewObstacles;
     if (Completion.snapshot)
     {
         if (QueryResult == XR_SUCCESS && Completion.futureResult == XR_SUCCESS)
         {
-            ReadResult = Runtime->ReadBeds(Completion.snapshot, *Hmd, CurrentReference, NewBeds);
+            ReadResult = Runtime->ReadRoom(Completion.snapshot, *Hmd, CurrentReference, NewBeds, NewDoors, NewObstacles);
         }
         Runtime->DestroySnapshot(Completion.snapshot);
     }
     if (!ReportResult(TEXT("complete query"), QueryResult) || !ReportResult(TEXT("query"), Completion.futureResult)
-        || !ReportResult(TEXT("read beds"), ReadResult))
+        || !ReportResult(TEXT("read room"), ReadResult))
     {
         return;
     }
@@ -670,11 +776,15 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
         UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene query returned no snapshot."));
     }
     Beds = MoveTemp(NewBeds);
+    Doors = MoveTemp(NewDoors);
+    Obstacles = MoveTemp(NewObstacles);
     ++Generation;
     Runtime->PublishedReference = CurrentReference;
-    UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene query produced %d usable beds."), Beds.Num());
+    UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene query produced %d beds, %d doors and %d furniture bounds."),
+        Beds.Num(), Doors.Num(), Obstacles.Num());
 #if !UE_BUILD_SHIPPING
-    __android_log_print(ANDROID_LOG_INFO, "PillowStarsScene", "Saved room returned %d usable beds.", Beds.Num());
+    __android_log_print(ANDROID_LOG_INFO, "PillowStarsScene", "Saved room returned %d beds, %d doors and %d furniture bounds.",
+        Beds.Num(), Doors.Num(), Obstacles.Num());
 #endif
     Finish(Beds.IsEmpty() ? EPillowStarsSceneScanStatus::NoBed : EPillowStarsSceneScanStatus::BedsReady);
 #endif

@@ -3,6 +3,8 @@
 #include "PillowStarsGameMode.h"
 #include "PillowStarsBedPosePlacement.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionDialogue.h"
+#include "PillowStarsEntranceDoor.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsGoodnight.h"
 #include "PillowStarsPassthrough.h"
@@ -31,6 +33,49 @@
 
 struct FPillowStarsPanelTestAccess
 {
+    static void CheckDoorArrivalAndDialogue(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        Pawn.ClearCompanion();
+        if (!Pawn.Panel->IsVisible())
+        {
+            Pawn.TogglePanel();
+        }
+        Click(Pawn, Pawn.View->GetComponentLocation(), EPillowControl::Companion);
+        const bool bEnteredDoorway = Pawn.IsCompanionOn() && Pawn.Companion->IsEntering()
+            && Pawn.EntranceDoor->IsVisible() && Pawn.DoorArrival.Path.Points.Num() >= 2;
+        if (!Test.TestTrue(TEXT("Summon starts the NPC behind a modeled door"), bEnteredDoorway))
+        {
+            return;
+        }
+        const FVector Viewer = Pawn.View->GetComponentLocation();
+        const FVector Start = Pawn.DoorArrival.FloorPose.GetLocation();
+        for (int32 Frame = 0; Frame < 720; ++Frame)
+        {
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+        }
+        Test.TestTrue(TEXT("The NPC crosses the door and settles without another action"),
+            !Pawn.Companion->IsEntering() && !Pawn.Companion->IsStanding() && !Pawn.EntranceDoor->IsVisible()
+            && FVector::Dist2D(Start, Pawn.DoorArrival.FloorPose.GetLocation()) > 100.0);
+        FVector Head;
+        if (Test.TestTrue(TEXT("The seated NPC has a live head target"), Pawn.Companion->GetActionAnchor(Head)))
+        {
+            const FVector AtHead = (Head - Viewer).GetSafeNormal();
+            Point(Pawn, Viewer, Viewer + AtHead * 100.0, true);
+            Point(Pawn, Viewer, Viewer + AtHead * 100.0, false, true);
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+            Test.TestTrue(TEXT("Clicking the NPC opens the head bubbles with the main menu closed"),
+                Pawn.CompanionDialogue->HasChoices() && !Pawn.Panel->IsVisible());
+            const FVector Greet = Pawn.CompanionDialogue->GetComponentTransform().TransformPosition(FVector(0.0, -99.0, 129.0));
+            FVector Hit;
+            Test.TestTrue(TEXT("The greeting bubble has an independent selectable ray target"),
+                Pawn.CompanionDialogue->HitTest(Viewer, (Greet - Viewer).GetSafeNormal(), Hit) == EPillowCompanionDirective::Greet);
+            Point(Pawn, Viewer, Greet, true);
+            Point(Pawn, Viewer, Greet, false, true);
+            Test.TestFalse(TEXT("Selecting the greeting replaces the choices with a reply"), Pawn.CompanionDialogue->HasChoices());
+        }
+        Pawn.ClearCompanion();
+    }
+
     static UWidgetComponent* GetPanel(const APillowStarsPawn& Pawn)
     {
         return Pawn.Panel;
@@ -817,8 +862,8 @@ bool FCheckDesktopSession::Update()
         Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
         Check->TestTrue(TEXT("Both seated companion meshes load at runtime"), PanelTest::HasAuthoredCompanion(*Pawn));
         PanelTest::CheckBedsidePlacement(*Check, *Pawn);
-        PanelTest::Click(*Pawn, Origin, EPillowControl::Companion);
-        Check->TestTrue(TEXT("Enabling the companion places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
+        Pawn->ToggleCompanion();
+        Check->TestTrue(TEXT("The seated preview is available for placement and occlusion checks"), PanelTest::HasPlacedCompanion(*Pawn));
         Pawn->TogglePanel();
         return true;
     }));
@@ -858,7 +903,7 @@ bool FCheckDesktopSession::Update()
 
         Tap(*Player, EKeys::Three);
         Tap(*Player, EKeys::Four);
-        Tap(*Player, EKeys::Five);
+        Pawn->ToggleCompanion();
         Tap(*Player, EKeys::Six);
         Tap(*Player, EKeys::Tab);
         return true;
@@ -868,7 +913,7 @@ bool FCheckDesktopSession::Update()
     {
         Check->TestFalse(TEXT("3 turns white noise off"), Pawn->IsNoiseOn());
         Check->TestFalse(TEXT("4 turns rain off"), Pawn->IsRainOn());
-        Check->TestFalse(TEXT("5 hides the companion"), Pawn->IsCompanionOn());
+        Check->TestFalse(TEXT("Clearing the preview hides the companion"), Pawn->IsCompanionOn());
         Check->TestFalse(TEXT("Tab hides the panel"), Panel->IsVisible());
         const FString Timer = Pawn->GetTimerLabel().ToString();
         Check->TestTrue(TEXT("6 starts the 15-minute timer"), Timer.EndsWith(TEXT("15:00")) || Timer.Contains(TEXT("14:")));
@@ -886,14 +931,14 @@ bool FCheckDesktopSession::Update()
         PanelTest::TapPanelShortcut(*Pawn);
         Check->TestFalse(TEXT("The menu shortcut can dismiss the panel without a pointer"), Panel->IsVisible());
         Tap(*Player, EKeys::Three);
-        Tap(*Player, EKeys::Five);
+        Pawn->ToggleCompanion();
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
     {
         using PanelTest = FPillowStarsPanelTestAccess;
-        Check->TestTrue(TEXT("The companion shortcut places the preview"), PanelTest::HasPlacedCompanion(*Pawn));
+        Check->TestTrue(TEXT("The bedside preview can be placed for the resting checks"), PanelTest::HasPlacedCompanion(*Pawn));
         const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
         PanelTest::PlaceCompanionPreview(*Pawn, Eye, Eye + FVector(208.0, 45.0, -68.0), false);
         const FRotator Portrait = PanelTest::AimAtCompanion(*Pawn, Eye);
@@ -937,6 +982,7 @@ bool FCheckDesktopSession::Update()
     {
         using PanelTest = FPillowStarsPanelTestAccess;
         CapturePreview(*Player, TEXT("Goodnight.png"));
+        PanelTest::CheckDoorArrivalAndDialogue(*Check, *Pawn);
         Pawn->ToggleStars();
         Check->TestTrue(TEXT("Selecting a scene starts a new session"), Pawn->IsStarMode() && !Pawn->IsEnding());
         Check->TestFalse(TEXT("A new session hides the headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));

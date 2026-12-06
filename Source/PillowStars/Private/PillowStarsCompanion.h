@@ -13,6 +13,27 @@ class UAnimSequence;
 class UStaticMesh;
 class UStaticMeshComponent;
 
+enum class EPillowCompanionGesture : uint8
+{
+    Greet,
+    Look,
+    Stretch
+};
+
+struct FPillowCompanionEntrancePose
+{
+    FTransform Floor = FTransform::Identity;
+    FVector Feet[2]{};
+    FQuat FootYaw[2]{FQuat::Identity, FQuat::Identity};
+    TOptional<FVector> DoorHandle;
+    double StepPhase = 0.0;
+    double Elapsed = 0.0;
+    double MotionWeight = 0.0;
+    double Peek = 0.0;
+    double Wave = 0.0;
+    double Sit = 0.0;
+};
+
 UCLASS()
 class UPillowStarsCompanionRig : public USkeletalMeshComponent
 {
@@ -26,11 +47,32 @@ public:
     void HoldBodyCollision();
     void ResetBodyCollision();
     virtual void FinalizeBoneTransform() override;
+    bool SupportsEntrance() const;
 
     FQuat HeadReaction = FQuat::Identity;
+    FQuat GestureHead = FQuat::Identity;
+    double GestureWave = 0.0;
+    double GestureStretch = 0.0;
+    double GesturePhase = 0.0;
     float ChestBreath = 0.0f;
+    TOptional<FPillowCompanionEntrancePose> Entrance;
 
 private:
+    struct FLimb
+    {
+        int32 Upper = INDEX_NONE;
+        int32 Lower = INDEX_NONE;
+        int32 End = INDEX_NONE;
+        int32 Extension = INDEX_NONE;
+
+        bool IsValid() const { return Upper != INDEX_NONE && Lower != INDEX_NONE && End != INDEX_NONE; }
+    };
+
+    void RotateJoint(TArray<FTransform>& Pose, int32 Joint, const FQuat& Rotation) const;
+    void AimJoint(TArray<FTransform>& Pose, int32 Joint, int32 Child, const FVector& Direction) const;
+    void SolveLimb(TArray<FTransform>& Pose, const FLimb& Limb, const FVector& Target, const FVector& Pole) const;
+    void ApplyEntrance(TArray<FTransform>& Pose);
+    void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
@@ -40,6 +82,11 @@ private:
     TArray<int32> HeadChildren;
     TArray<int32> UpperBodyBones;
     TArray<int32> HeadAndNeckBones;
+    TArray<FTransform> ReferencePose;
+    TArray<int32> Parents;
+    TArray<TArray<int32>> Subtrees;
+    FLimb Legs[2];
+    FLimb Arms[2];
     TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
     FPillowStarsBodyPhysics BodyPhysics;
     FPillowStarsBodyPhysics NeckPhysics;
@@ -61,6 +108,17 @@ class UPillowStarsCompanion : public USceneComponent
 public:
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
+    bool BeginDoorEntrance(const FTransform& FloorPose);
+    void SetDoorEntranceFrame(const FTransform& FloorPose, double TravelCm, double MotionWeight, double PeekAlpha,
+        double WaveAlpha, const TOptional<FVector>& DoorHandle = {});
+    void BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed);
+    void FinishEntranceStanding();
+    bool IsEntering() const { return bEntering; }
+    bool IsStanding() const { return bStanding; }
+    void SetAutonomous(bool bEnabled);
+    void RequestGesture(EPillowCompanionGesture Gesture);
+    bool GetActionAnchor(FVector& OutHead) const;
+    bool RayHit(const FVector& Origin, const FVector& Direction, double& Distance) const;
     void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
     void Clear();
@@ -91,6 +149,8 @@ private:
     void SetMotionFrame(UAnimSequence* Clip, float Time);
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
+    void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    void ResetEntrance();
     float AdvanceHandReaction(float DeltaSeconds);
     void ResetHandReaction();
     void ApplyRoomLighting();
@@ -123,6 +183,23 @@ private:
     bool bShowPreview = false;
     bool bResting = false;
     bool bAuthoredEyesClosed = false;
+    bool bEntering = false;
+    bool bArrivalSitting = false;
+    bool bStanding = false;
+    bool bAutonomous = false;
+    int32 EntranceStep = INDEX_NONE;
+    FPillowCompanionEntrancePose EntrancePose;
+    FVector FootSwingStart = FVector::ZeroVector;
+    FVector FootSwingEnd = FVector::ZeroVector;
+    FQuat FootSwingStartYaw = FQuat::Identity;
+    FQuat FootSwingEndYaw = FQuat::Identity;
+    FVector PlantedFeet[2]{};
+    FQuat PlantedFootYaw[2]{FQuat::Identity, FQuat::Identity};
+    FRandomStream GestureRandom{60219};
+    TOptional<EPillowCompanionGesture> ActiveGesture;
+    float GestureTime = 0.0f;
+    float GestureCooldown = 4.0f;
+    double GestureYaw = 0.0;
     EPillowCompanionPose CurrentPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose StepPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose RequestedPose = EPillowCompanionPose::Seated;

@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "PillowStarsBedOcclusion.h"
+#include "PillowStarsDoorway.h"
 #include "PillowStarsSceneScan.generated.h"
 
 enum class EPillowStarsSceneScanStatus : uint8
@@ -29,8 +30,12 @@ public:
     bool IsBusy() const;
     EPillowStarsSceneScanStatus GetStatus() const { return Status; }
     const TArray<FPillowStarsBedOccluder>& GetBeds() const { return Beds; }
+    const TArray<FPillowStarsDoorway>& GetDoors() const { return Doors; }
+    const TArray<FPillowStarsBedOccluder>& GetObstacles() const { return Obstacles; }
     uint32 GetGeneration() const { return Generation; }
 
+    bool TryGetDoor(const FVector& Eye, FPillowStarsDoorway& OutDoor) const;
+    void RequestRoom();
     void RequestBeds();
     void RequestCapture();
     void ResetScan();
@@ -53,6 +58,8 @@ private:
     TUniquePtr<FRuntime, FRuntimeDeleter> Runtime;
 #endif
     TArray<FPillowStarsBedOccluder> Beds;
+    TArray<FPillowStarsDoorway> Doors;
+    TArray<FPillowStarsBedOccluder> Obstacles;
     EPillowStarsSceneScanStatus Status = EPillowStarsSceneScanStatus::Unavailable;
     uint32 Generation = 0;
     bool bSupported = false;
