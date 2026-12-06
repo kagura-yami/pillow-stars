@@ -1121,8 +1121,10 @@ void APillowStarsPawn::BuildSky()
     PreviewShade = MakeTint(Tint(TEXT("151515")));
     UMaterialInterface* Dimmer = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Dimmer.M_Dimmer"));
     TranslucentShade = UMaterialInstanceDynamic::Create(Dimmer, this);
-    RoomShade = AddPart(GetRootComponent(), Sphere, FVector::ZeroVector, FVector(2.0 * (UPillowStarsSky::Radius + 1800.0)),
+    const double ShadeDiameter = 2.0 * (UPillowStarsSky::OuterRadius + 1800.0 * UPillowStarsSky::DistanceScale);
+    RoomShade = AddPart(GetRootComponent(), Sphere, FVector::ZeroVector, FVector(ShadeDiameter),
         FRotator::ZeroRotator, PreviewShade);
+    RoomShade->SetTranslucentSortPriority(-1);
     Sky->Build();
     Sky->SetExposureScale(bOS6Preview ? 1.8f : 1.0f);
     Sky->SetSessionFade(1.0f);

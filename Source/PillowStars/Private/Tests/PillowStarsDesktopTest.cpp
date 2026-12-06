@@ -471,17 +471,29 @@ bool FCheckDesktopSession::Update()
     {
         TArray<FColor> LaterStars;
         Check->TestTrue(TEXT("Sparse stars remain visible over time"), CapturePreview(*Player, TEXT("StarsLater.png"), true, &LaterStars));
-        int32 ChangedStarPixels = 0;
+        int32 VisibleStarPixels = 0;
+        int32 PersistentStarPixels = 0;
+        int32 BrightenedStarPixels = 0;
+        int32 DimmedStarPixels = 0;
         if (FirstStars->Num() == LaterStars.Num() && LaterStars.Num() == PreviewWidth * PreviewHeight)
         {
             for (int32 Index = 0; Index < PreviewWidth * PreviewHeight / 6; ++Index)
             {
                 const int32 Before = (*FirstStars)[Index].R;
                 const int32 After = LaterStars[Index].R;
-                ChangedStarPixels += FMath::Max(Before, After) > 65 && FMath::Abs(Before - After) > 5;
+                if (FMath::Max(Before, After) > 65)
+                {
+                    ++VisibleStarPixels;
+                    PersistentStarPixels += FMath::Min(Before, After) > 65;
+                    BrightenedStarPixels += After - Before > 2;
+                    DimmedStarPixels += Before - After > 2;
+                }
             }
         }
-        Check->TestTrue(TEXT("Star pixels change with the camera fixed"), ChangedStarPixels > 12);
+        Check->TestTrue(TEXT("Stars brighten and dim independently with the camera fixed"),
+            BrightenedStarPixels > 12 && DimmedStarPixels > 12);
+        Check->TestTrue(TEXT("At least 90 percent of bright star pixels remain visible during twinkle"),
+            VisibleStarPixels > 12 && PersistentStarPixels * 10 >= VisibleStarPixels * 9);
         *FirstStars = MoveTemp(LaterStars);
         Tap(*Player, EKeys::C);
         return true;

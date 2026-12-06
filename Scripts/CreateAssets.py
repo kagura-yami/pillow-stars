@@ -60,6 +60,21 @@ def save_material(asset):
         raise RuntimeError(f"Could not save {asset.get_name()}")
 
 
+def custom_float(asset, description, code, **inputs):
+    expression = node(asset, unreal.MaterialExpressionCustom, description=description, code=code,
+                      output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    slots = []
+    for name in inputs:
+        slot = unreal.CustomInput()
+        slot.set_editor_property("input_name", name)
+        slots.append(slot)
+    expression.set_editor_property("inputs", slots)
+    for name, source in inputs.items():
+        if not GRAPH.connect_material_expressions(source, "", expression, name):
+            raise RuntimeError(f"Could not connect {description} input {name}")
+    return expression
+
+
 def create_room_materials():
     tint = material("M_Tint", unreal.BlendMode.BLEND_OPAQUE)
     color = node(tint, unreal.MaterialExpressionVectorParameter,
@@ -86,6 +101,33 @@ def create_star_material():
     light = node(stars, unreal.MaterialExpressionScalarParameter, 300, parameter_name="Starlight", default_value=0.2)
     output(light, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     output(disc, unreal.MaterialProperty.MP_OPACITY_MASK)
+    save_material(stars)
+
+
+def create_celestial_star_material():
+    stars = material("M_CelestialStars", unreal.BlendMode.BLEND_TRANSLUCENT)
+    stars.set_editor_property("used_with_instanced_static_meshes", True)
+    uv = node(stars, unreal.MaterialExpressionTextureCoordinate)
+    fade = node(stars, unreal.MaterialExpressionScalarParameter, 100, parameter_name="StarFade", default_value=1.0)
+    opacity = custom_float(stars, "Antialiased star disc", """
+        const float Core = 0.123;
+        const float Feather = clamp(0.5 * max(length(ddx(UV)), length(ddy(UV))), 0.008, 0.34);
+        const float Inner = max(0.0, Core - Feather);
+        const float Outer = Core + Feather;
+        const float Width = Outer - Inner;
+        const float Area = Inner * Inner + Inner * Width + 0.3 * Width * Width;
+        const float Coverage = 1.0 - smoothstep(Inner, Outer, length(UV - 0.5));
+        return Coverage * (Core * Core / Area) * Fade;
+    """, UV=uv, Fade=fade)
+    phase = node(stars, unreal.MaterialExpressionPerInstanceRandom, 220)
+    time = node(stars, unreal.MaterialExpressionTime, 320)
+    light = node(stars, unreal.MaterialExpressionScalarParameter, 420, parameter_name="Starlight", default_value=0.2)
+    shimmer = custom_float(stars, "Individual slow twinkle", """
+        const float Wave = sin(6.283185 * Phase + SkyTime * (0.66 + 0.63 * Phase));
+        return Light * (1.0 + 0.065 * Wave);
+    """, Phase=phase, SkyTime=time, Light=light)
+    output(shimmer, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    output(opacity, unreal.MaterialProperty.MP_OPACITY)
     save_material(stars)
 
 
@@ -141,6 +183,7 @@ def create_input_assets():
 def create():
     create_room_materials()
     create_star_material()
+    create_celestial_star_material()
     create_recordings()
     create_input_assets()
 

@@ -14,6 +14,8 @@ class UPillowStarsSky : public USceneComponent
 
 public:
     static constexpr double Radius = 6200.0;
+    static constexpr double DistanceScale = 128.0;
+    static constexpr double OuterRadius = Radius * DistanceScale;
 
     void Build();
     void SetSkyVisibility(bool bSkyVisible, bool bShowConstellations);

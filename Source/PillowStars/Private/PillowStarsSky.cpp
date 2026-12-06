@@ -12,8 +12,10 @@ namespace
 {
 constexpr float MagnitudeLimits[] = {0.5f, 1.8f, 2.8f, 3.8f, 4.65f, 7.0f};
 constexpr float StarLuminance[] = {0.44f, 0.29f, 0.190f, 0.116f, 0.069f, 0.035f};
+constexpr float StarQuadPadding = 3.5f;
 constexpr int32 TailSegments = 6;
 const FName Starlight(TEXT("Starlight"));
+const FName StarFade(TEXT("StarFade"));
 const FName Tint(TEXT("Tint"));
 
 // A fixed winter observing preset. The south-facing sky is turned toward Orion at startup.
@@ -60,11 +62,15 @@ FVector AlongArc(const FVector& Tangent, double Angle)
 
 void UPillowStarsSky::Build()
 {
+    // Scale the whole sky so translation adds negligible parallax while its angular sizes stay the same.
+    SetRelativeScale3D(FVector(DistanceScale));
     UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+    UMaterialInterface* Stars = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_CelestialStars.M_CelestialStars"));
     UMaterialInterface* Disc = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Stars.M_Stars"));
     UMaterialInterface* Flat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Tint.M_Tint"));
     TArray<FString> Rows;
-    if (!Plane || !Disc || !Flat || !FFileHelper::LoadFileToStringArray(Rows, *(FPaths::ProjectContentDir() / TEXT("Sky/BrightStars.csv"))))
+    if (!Plane || !Stars || !Disc || !Flat
+        || !FFileHelper::LoadFileToStringArray(Rows, *(FPaths::ProjectContentDir() / TEXT("Sky/BrightStars.csv"))))
     {
         UE_LOG(LogTemp, Error, TEXT("Pillow Stars: the local sky catalog or one of its materials could not be loaded."));
         return;
@@ -96,7 +102,9 @@ void UPillowStarsSky::Build()
             ++Group;
         }
         const float Size = FMath::Lerp(0.49f, 0.065f, FMath::Clamp((Magnitude + 1.5f) / 7.8f, 0.0f, 1.0f));
-        Instances[Group].Emplace(FRotationMatrix::MakeFromZ(-Direction).Rotator(), Direction * Radius, FVector(Size));
+        // Give the antialiasing falloff space around the bright core.
+        Instances[Group].Emplace(FRotationMatrix::MakeFromZ(-Direction).Rotator(), Direction * Radius,
+            FVector(Size * StarQuadPadding));
     }
 
     const auto AddBatch = [this, Plane](UMaterialInstanceDynamic* Material, const TArray<FTransform>& Transforms)
@@ -106,6 +114,7 @@ void UPillowStarsSky::Build()
         Batch->SetStaticMesh(Plane);
         Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Batch->SetCastShadow(false);
+        Batch->InstancingRandomSeed = 73819;
         Batch->SetMaterial(0, Material);
         Batch->AddInstances(Transforms, false, false, false);
         Batch->RegisterComponent();
@@ -114,7 +123,7 @@ void UPillowStarsSky::Build()
 
     for (int32 Group = 0; Group < UE_ARRAY_COUNT(MagnitudeLimits); ++Group)
     {
-        UMaterialInstanceDynamic* Light = UMaterialInstanceDynamic::Create(Disc, this);
+        UMaterialInstanceDynamic* Light = UMaterialInstanceDynamic::Create(Stars, this);
         Light->SetScalarParameterValue(Starlight, StarLuminance[Group]);
         StarMaterials.Add(Light);
         AddBatch(Light, Instances[Group]);
@@ -192,7 +201,13 @@ void UPillowStarsSky::StartShower()
 
 void UPillowStarsSky::SetSessionFade(float Fade)
 {
-    LightScale = 0.915f * ExposureScale * Fade;
+    const float Exposure = 0.915f * ExposureScale;
+    LightScale = Exposure * Fade;
+    for (int32 Group = 0; Group < StarMaterials.Num(); ++Group)
+    {
+        StarMaterials[Group]->SetScalarParameterValue(Starlight, StarLuminance[Group] * Exposure);
+        StarMaterials[Group]->SetScalarParameterValue(StarFade, Fade);
+    }
     if (Fade < 1.0f)
     {
         MeteorsQueued = 0;
@@ -210,12 +225,6 @@ void UPillowStarsSky::SetSessionFade(float Fade)
 void UPillowStarsSky::Advance(float DeltaSeconds, const FVector& ViewForward)
 {
     SkyTime += DeltaSeconds;
-    for (int32 Group = 0; Group < StarMaterials.Num(); ++Group)
-    {
-        const float Wave = FMath::Sin(SkyTime * (0.76f + 0.17f * Group) + 2.4f * Group);
-        StarMaterials[Group]->SetScalarParameterValue(Starlight, StarLuminance[Group] * LightScale * (1.0f + 0.20f * Wave));
-    }
-
     if (MeteorSegments.IsEmpty())
     {
         return;

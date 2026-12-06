@@ -6,6 +6,8 @@ public class PillowStars : ModuleRules
     public PillowStars(ReadOnlyTargetRules Target) : base(Target)
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+        // Private helper names are scoped to individual translation units in this module.
+        bUseUnity = false;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
         PrivateDependencyModuleNames.AddRange(new[]
         {
