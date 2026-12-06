@@ -35,6 +35,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     UPillowStarsCompanion* Companion = NewObject<UPillowStarsCompanion>(Owner);
     Owner->SetRootComponent(Companion);
     Companion->RegisterComponent();
+    constexpr float DimRoom = 0.25f;
+    Companion->SetRoomBrightness(DimRoom);
     Companion->Build();
 
     UStaticMeshComponent* Awake = nullptr;
@@ -75,6 +77,60 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     const auto Opacity = [&] { return Material->K2_GetScalarParameterValue(TEXT("CompanionFade")); };
     const auto AwakeVisible = [&] { return MotionRig ? MotionRig->IsVisible() : Awake->IsVisible(); };
     const auto RestVisible = [&] { return MotionRig ? MotionRig->IsVisible() : Resting->IsVisible(); };
+
+    const FName TintParameter(TEXT("CompanionTint"));
+    const FName MaskParameter(TEXT("CompanionBedEnabled"));
+    const FName BedCenterParameter(TEXT("CompanionBedCenter"));
+    TMap<UMaterialInstanceDynamic*, FLinearColor> AuthoredTints;
+    UMeshComponent* AuthoredPoses[] = {Awake, Resting, LyingAwake, LyingResting, MotionRig};
+    for (const UMeshComponent* Pose : AuthoredPoses)
+    {
+        if (!Pose)
+        {
+            continue;
+        }
+        for (int32 Slot = 0; Slot < Pose->GetNumMaterials(); ++Slot)
+        {
+            UMaterialInstanceDynamic* Instance = Cast<UMaterialInstanceDynamic>(Pose->GetMaterial(Slot));
+            FLinearColor AuthoredTint;
+            if (TestTrue(TEXT("Each authored pose slot has a dynamic tint inherited from its material"),
+                Instance && Instance->Parent && Instance->Parent->GetVectorParameterValue(TintParameter, AuthoredTint)))
+            {
+                AuthoredTints.Add(Instance, AuthoredTint);
+            }
+        }
+    }
+
+    const FPillowStarsBedOccluder BrightnessFixture{Seat - FVector(0.0, 0.0, 12.0), FVector::ForwardVector, FVector(90.0, 65.0, 12.0)};
+    Companion->SetBedOccluder(BrightnessFixture);
+    LookFrom(70.0);
+    const auto CheckRoomTint = [&](const TCHAR* Stage, float ExpectedMultiplier)
+    {
+        TestTrue(TEXT("Brightness keeps the awake companion visible and anchored"),
+            AwakeVisible() && Companion->GetComponentLocation().Equals(Seat));
+        for (const TPair<UMaterialInstanceDynamic*, FLinearColor>& Slot : AuthoredTints)
+        {
+            const FLinearColor& Base = Slot.Value;
+            const FLinearColor ExpectedTint(Base.R * ExpectedMultiplier, Base.G * ExpectedMultiplier, Base.B * ExpectedMultiplier, Base.A);
+            TestTrue(FString::Printf(TEXT("%s preserves authored hue and alpha for %s"), Stage, *Slot.Key->Parent->GetName()),
+                Slot.Key->K2_GetVectorParameterValue(TintParameter).Equals(ExpectedTint, 0.0001f));
+            TestTrue(TEXT("Changing RGB preserves material opacity and calibrated bed masking"),
+                FMath::IsNearlyEqual(Slot.Key->K2_GetScalarParameterValue(TEXT("CompanionFade")), 1.0f)
+                && FMath::IsNearlyEqual(Slot.Key->K2_GetScalarParameterValue(MaskParameter), 1.0f)
+                && Slot.Key->K2_GetVectorParameterValue(BedCenterParameter).Equals(FLinearColor(BrightnessFixture.Center), 0.0001f));
+        }
+    };
+    const float DimMultiplier = FMath::Lerp(0.075f, 0.90f, FMath::Pow(DimRoom, 1.75f));
+    CheckRoomTint(TEXT("Brightness set before Build"), DimMultiplier);
+    Companion->SetRoomBrightness(-0.2f);
+    CheckRoomTint(TEXT("Clamped minimum brightness"), 0.075f);
+    Companion->SetRoomBrightness(1.2f);
+    CheckRoomTint(TEXT("Clamped maximum brightness"), 0.90f);
+    Companion->SetRoomBrightness(DimRoom);
+    Companion->SetRoomBrightness(DimRoom);
+    CheckRoomTint(TEXT("Repeated brightness after dimming again"), DimMultiplier);
+    Companion->SetRoomBrightness(1.0f);
+    Companion->SetBedOccluder({});
 
     LookFrom(70.0);
     TestTrue(TEXT("The awake pose is fully visible at a normal viewing distance"),

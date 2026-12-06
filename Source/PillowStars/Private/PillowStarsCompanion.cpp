@@ -15,6 +15,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogPillowStarsCompanion, Log, All);
 namespace
 {
 const FName Tint(TEXT("Tint"));
+const FName CompanionTint(TEXT("CompanionTint"));
 const FName CompanionFade(TEXT("CompanionFade"));
 const FName BedCenter(TEXT("CompanionBedCenter"));
 const FName BedOutward(TEXT("CompanionBedOutward"));
@@ -335,9 +336,6 @@ void UPillowStarsCompanion::Build()
         CloudMaterial = UMaterialInstanceDynamic::Create(Base, this);
         FaceMaterial = UMaterialInstanceDynamic::Create(Base, this);
         EyeMaterial = UMaterialInstanceDynamic::Create(Base, this);
-        CloudMaterial->SetVectorParameterValue(Tint, CloudColor);
-        FaceMaterial->SetVectorParameterValue(Tint, FaceColor);
-        EyeMaterial->SetVectorParameterValue(Tint, EyeColor);
 
         Figure = AddPivot(Owner, this, FVector::ZeroVector);
         Body = AddPart(Owner, Figure, Sphere, CloudMaterial, FVector(-6, 0, 16), FVector(0.39, 0.49, 0.32));
@@ -357,6 +355,7 @@ void UPillowStarsCompanion::Build()
         BedMaterial->SetVectorParameterValue(Tint, BedColor);
         PreviewBed = AddPart(Owner, this, Cube, BedMaterial, FVector(-67, 0, -15), FVector(1.48, 1.22, 0.30));
     }
+    ApplyRoomLighting();
 }
 
 void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh)
@@ -757,6 +756,43 @@ void UPillowStarsCompanion::ResetHandReaction()
     }
 }
 
+void UPillowStarsCompanion::SetRoomBrightness(float Brightness)
+{
+    const float NewBrightness = FMath::Clamp(Brightness, 0.0f, 1.0f);
+    if (FMath::IsNearlyEqual(RoomBrightness, NewBrightness))
+    {
+        return;
+    }
+    RoomBrightness = NewBrightness;
+    ApplyRoomLighting();
+}
+
+void UPillowStarsCompanion::ApplyRoomLighting()
+{
+    // The model is unlit. Attenuate its linear surface color with the room control.
+    const float Gain = FMath::Lerp(0.075f, 0.90f, FMath::Pow(RoomBrightness, 1.75f));
+    if (UsesAuthoredModel())
+    {
+        const FHashedMaterialParameterInfo TintParameter(CompanionTint);
+        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+        {
+            FLinearColor BaseTint;
+            if (Material->Parent && Material->Parent->GetVectorParameterValue(TintParameter, BaseTint))
+            {
+                Material->SetVectorParameterValue(CompanionTint,
+                    FLinearColor(BaseTint.R * Gain, BaseTint.G * Gain, BaseTint.B * Gain, BaseTint.A));
+            }
+        }
+    }
+    else if (CloudMaterial)
+    {
+        const float Glow = Gain * FMath::Lerp(0.34f, 1.0f, SessionVisibility);
+        CloudMaterial->SetVectorParameterValue(Tint, CloudColor * Glow);
+        FaceMaterial->SetVectorParameterValue(Tint, FaceColor * Glow);
+        EyeMaterial->SetVectorParameterValue(Tint, EyeColor * Glow);
+    }
+}
+
 void UPillowStarsCompanion::SetSessionFade(float Visibility)
 {
     const float NewVisibility = FMath::Clamp(Visibility, 0.0f, 1.0f);
@@ -780,10 +816,7 @@ void UPillowStarsCompanion::SetSessionFade(float Visibility)
 
     if (!UsesAuthoredModel())
     {
-        const float Glow = FMath::Lerp(0.34f, 1.0f, NewVisibility);
-        CloudMaterial->SetVectorParameterValue(Tint, CloudColor * Glow);
-        FaceMaterial->SetVectorParameterValue(Tint, FaceColor * Glow);
-        EyeMaterial->SetVectorParameterValue(Tint, EyeColor * Glow);
+        ApplyRoomLighting();
         Figure->SetRelativeScale3D(FVector(FMath::SmoothStep(0.0f, 0.40f, NewVisibility)));
     }
     UpdateVisibility();

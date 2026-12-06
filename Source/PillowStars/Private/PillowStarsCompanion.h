@@ -80,6 +80,7 @@ public:
     bool IsHandContactInsideBed(const FVector& WorldPoint) const;
     void SetHandCollisionProbe(int32 Hand, const FVector& Finger, const FVector& Palm, bool bValid);
     void ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition);
+    void SetRoomBrightness(float Brightness);
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
 
@@ -91,6 +92,7 @@ private:
     void AdvancePoseTransition(float DeltaSeconds);
     float AdvanceHandReaction(float DeltaSeconds);
     void ResetHandReaction();
+    void ApplyRoomLighting();
     void UpdateVisibility();
     void UpdateBedOcclusion();
 
@@ -132,6 +134,7 @@ private:
     FPillowStarsBedOccluder BedOccluder;
     bool bAppliedBedOcclusion = false;
     float SessionVisibility = 1.0f;
+    float RoomBrightness = 1.0f;
     float AppliedAuthoredOpacity = 1.0f;
     float ElapsedSeconds = 0.0f;
     bool bPettingReaction = false;

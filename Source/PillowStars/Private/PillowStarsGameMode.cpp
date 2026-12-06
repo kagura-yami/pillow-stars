@@ -1157,6 +1157,7 @@ void APillowStarsPawn::SynchronizeMode()
 
 void APillowStarsPawn::ApplyEnvironmentBrightness()
 {
+    Companion->SetRoomBrightness(Brightness);
     const bool bCool = Scene == EPillowScene::Rain || Scene == EPillowScene::Moon;
     const float Preview = FMath::Lerp(0.0025f, 0.014f, Brightness);
     PreviewShade->SetVectorParameterValue(TintParameter, FLinearColor(Preview * (bCool ? 0.82f : 1.0f),
