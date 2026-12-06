@@ -2,8 +2,8 @@
 
 namespace
 {
-constexpr double HeadRadius = 13.0;
-constexpr double ChestRadius = 18.0;
+constexpr double HeadRadius = 18.0;
+constexpr double ChestRadius = 20.0;
 
 double StrokeStep(const FVector& Previous, const FVector& Current, const FVector& Travel,
     double InsideRadius, double OutsideRadius, double Delta)

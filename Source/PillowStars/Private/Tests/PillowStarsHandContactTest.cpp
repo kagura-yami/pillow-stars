@@ -24,14 +24,14 @@ bool FPillowStarsHandContactTest::RunTest(const FString& Parameters)
     };
     TestTrue(TEXT("Aiming at the avatar from a distance does not count as contact"),
         Approach(Targets.Head, 65.0, 1.0).Type == None && Approach(Targets.Head, 60.0, 1.05).Type == None);
-    Approach(Targets.Head, 17.0, 1.25);
-    const FPillowHandContactEvent HeadTap = Approach(Targets.Head, 11.0, 1.30);
+    Approach(Targets.Head, 22.0, 1.25);
+    const FPillowHandContactEvent HeadTap = Approach(Targets.Head, 16.0, 1.30);
     TestTrue(TEXT("An extended index finger reaching the head produces a single poke at the fingertip"),
-        HeadTap.Type == Poke && HeadTap.Position.Equals(Targets.Head + FVector(11, 0, 0)));
+        HeadTap.Type == Poke && HeadTap.Position.Equals(Targets.Head + FVector(16, 0, 0)));
     TestTrue(TEXT("Holding the finger and moving slightly inside the head do not repeat the poke"),
-        Approach(Targets.Head, 10.0, 1.38).Type == None && Approach(Targets.Head, 12.0, 1.46).Type == None);
-    Approach(Targets.Head, 17.0, 1.77);
-    TestTrue(TEXT("Withdrawing releases the poke for a later touch"), Approach(Targets.Head, 11.0, 1.82).Type == Poke);
+        Approach(Targets.Head, 15.0, 1.38).Type == None && Approach(Targets.Head, 17.0, 1.46).Type == None);
+    Approach(Targets.Head, 22.0, 1.77);
+    TestTrue(TEXT("Withdrawing releases the poke for a later touch"), Approach(Targets.Head, 16.0, 1.82).Type == Poke);
 
     FPillowHandContact LeftHand;
     const auto ChestTap = [&](FPillowHandContact& Detector, bool bExposed)
@@ -47,12 +47,12 @@ bool FPillowStarsHandContactTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("A fingertip inside the bed does not poke through the mattress"), ChestTap(LeftHand, false) == None);
 
     RightHand = {};
-    RightHand.Update(PointingHand(Targets.Head + FVector(17, 0, 0)), Targets, 1.0, 4.0);
+    RightHand.Update(PointingHand(Targets.Head + FVector(22, 0, 0)), Targets, 1.0, 4.0);
     TestTrue(TEXT("Reacquiring a hand already inside the volume does not report a poke"),
-        RightHand.Update(PointingHand(Targets.Head + FVector(11, 0, 0)), Targets, 1.0, 4.3).Type == None);
+        RightHand.Update(PointingHand(Targets.Head + FVector(16, 0, 0)), Targets, 1.0, 4.3).Type == None);
     RightHand = {};
-    Approach(Targets.Head, 17.0, 4.5);
-    FPillowHandContactSample BentFinger = PointingHand(Targets.Head + FVector(11, 0, 0));
+    Approach(Targets.Head, 22.0, 4.5);
+    FPillowHandContactSample BentFinger = PointingHand(Targets.Head + FVector(16, 0, 0));
     BentFinger.IndexDistal = BentFinger.IndexTip + FVector(0, -2, 0);
     TestTrue(TEXT("A curled finger does not poke on distance alone"),
         RightHand.Update(BentFinger, Targets, 1.0, 4.55).Type == None);
@@ -66,7 +66,7 @@ bool FPillowStarsHandContactTest::RunTest(const FString& Parameters)
         {
             const double Angle = bJitter ? (Frame % 2) * 0.06 : (Frame - 6) * 0.084;
             FPillowHandContactSample Hand = PointingHand((Targets.Head + FVector(0, 0, 32)) * Scale);
-            Hand.Palm = (Targets.Head + 15.0 * FVector(0, FMath::Sin(Angle), FMath::Cos(Angle))) * Scale;
+            Hand.Palm = (Targets.Head + 20.0 * FVector(0, FMath::Sin(Angle), FMath::Cos(Angle))) * Scale;
             Strokes += Detector.Update(Hand, ScaledTargets, Scale, 5.0 + Frame / 60.0).Type == Stroke;
         }
         return Strokes;

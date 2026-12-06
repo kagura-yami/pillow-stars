@@ -4,6 +4,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Math/Box.h"
 #include "PillowStarsBedOcclusion.h"
+#include "PillowStarsBodyPhysics.h"
 #include "PillowStarsCompanionPose.h"
 #include "PillowStarsCompanion.generated.h"
 
@@ -20,15 +21,35 @@ class UPillowStarsCompanionRig : public USkeletalMeshComponent
 public:
     void FindContactBones();
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
+    void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
+        bool bTransitioning, bool bLying);
+    void SetContactMattress(const FPillowStarsBedOccluder& Mattress, const FBox& LyingBounds);
+    void ResetBodyCollision();
     virtual void FinalizeBoneTransform() override;
 
     FQuat HeadReaction = FQuat::Identity;
 
 private:
+    void ApplyBodyCollision(TArray<FTransform>& Pose);
+    void UpdateLyingSlide(const FTransform& ToWorld, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres);
+
     int32 HeadIndex = INDEX_NONE;
     int32 NeckIndex = INDEX_NONE;
     int32 ChestIndex = INDEX_NONE;
+    int32 SpineIndex = INDEX_NONE;
     TArray<int32> HeadChildren;
+    TArray<int32> UpperBodyBones;
+    TArray<int32> HeadAndNeckBones;
+    TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
+    FPillowStarsBodyPhysics BodyPhysics;
+    FQuat BodyRotation = FQuat::Identity;
+    FVector BodySlide = FVector::ZeroVector;
+    FPillowStarsBedOccluder ContactMattress;
+    FBox LyingSupportBounds{ForceInit};
+    float BodyStepSeconds = 0.0f;
+    bool bBodySolvePending = false;
+    bool bProtectSupport = false;
+    bool bBodyLying = false;
 };
 
 UCLASS()
@@ -41,6 +62,7 @@ public:
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
+    void SetContactMattress(const FPillowStarsBedOccluder& Mattress);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
@@ -57,6 +79,7 @@ public:
         bool bLieDown = false) const;
     bool GetHandContactTargets(FVector& OutHead, FVector& OutChest) const;
     bool IsHandContactInsideBed(const FVector& WorldPoint) const;
+    void SetHandCollisionProbe(int32 Hand, const FVector& Finger, const FVector& Palm, bool bValid);
     void ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition);
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
@@ -116,4 +139,5 @@ private:
     float HandReactionAge = 1.0f;
     FVector HandReactionAxis = FVector::UpVector;
     FQuat InitialHeadReaction = FQuat::Identity;
+    FPillowBodyProbe HandCollisionProbes[2][2]{};
 };

@@ -233,6 +233,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     const double Now = FPlatformTime::Seconds();
     bool bViewValid = true;
+    FVector ViewerPosition = View->GetComponentLocation();
 
 #if PLATFORM_ANDROID
     IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr;
@@ -240,6 +241,12 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     const bool bXRHasFocus = bHasXR && (!FApp::UseVRFocus() || FApp::HasVRFocus());
     bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition();
     bBedsideViewValid = bViewValid;
+    FQuat TrackingOrientation;
+    FVector TrackingPosition;
+    if (bViewValid && GEngine->XRSystem->GetCurrentPose(IXRTrackingSystem::HMDDeviceId, TrackingOrientation, TrackingPosition))
+    {
+        ViewerPosition = GEngine->XRSystem->GetTrackingToWorldTransform().TransformPosition(TrackingPosition);
+    }
     const bool bHandingOffManualSeat = ConfirmedBedsideSeat.IsSet() && bHasXR && !bXRHasFocus
         && bAwaitingScannedBed && SceneScan->IsBusy();
     if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
@@ -323,7 +330,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         Sky->Advance(DeltaSeconds, View->GetForwardVector());
     }
     Atmosphere->Advance(DeltaSeconds);
-    Companion->Advance(DeltaSeconds, View->GetComponentLocation(), bViewValid);
+    Companion->Advance(DeltaSeconds, ViewerPosition, bViewValid);
 }
 
 bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, double Now)
@@ -475,6 +482,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
 
         const bool bUsingHand = CapturedHand == Index ? CapturedPress == EPanelPress::Pinch
             : bHandTracked && !HandInput.Trigger.bDown && !HandInput.Grip.bDown;
+        const bool bFreeHand = bHandTracked && bUsingHand && !HandInput.bPinchDown && CapturedHand != Index;
         if (UPillowStarsTrackedHand* Hand = TrackedHands[Index])
         {
             if (bShowTrackedHands && bUsingHand)
@@ -510,7 +518,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
             }
         }
 
-        if (bCanTouchCompanion && bHandTracked && bUsingHand && !HandInput.bPinchDown && CapturedHand != Index)
+        if (bCanTouchCompanion && bFreeHand)
         {
             FPillowHandContactSample Sample;
             Sample.IndexTip = Tracking.HandKeyLocations[Finger];
@@ -519,6 +527,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
             Sample.Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
             Sample.bTipExposed = !Companion->IsHandContactInsideBed(Sample.IndexTip);
             Sample.bPalmExposed = !Companion->IsHandContactInsideBed(Sample.Palm);
+            Companion->SetHandCollisionProbe(Index, Sample.IndexTip, Sample.Palm, true);
             const FPillowHandContactEvent HandContact = HandInput.CompanionContact.Update(Sample, ContactTargets,
                 UnitsPerCentimeter, Now);
             if (Contact.Type == EPillowHandContact::None || HandContact.Type == EPillowHandContact::Poke)
@@ -1630,6 +1639,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
     {
         Companion->TransitionTo(Placement, Pose, CurrentBedOccluder);
     }
+    Companion->SetContactMattress(CurrentMattress);
     Purr->SetWorldLocation(Placement.GetLocation());
     StartTrack(Purr, true);
     Panel->RequestRenderUpdate();
