@@ -10,17 +10,24 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsCompanionEntranceTest, "PillowStars.Companion.Entrance",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
 
-bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
+namespace
 {
-    UWorld* World = nullptr;
+UWorld* FindCompanionGameWorld()
+{
     for (const FWorldContext& Context : GEngine->GetWorldContexts())
     {
         if (Context.World() && Context.World()->IsGameWorld())
         {
-            World = Context.World();
-            break;
+            return Context.World();
         }
     }
+    return nullptr;
+}
+}
+
+bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = FindCompanionGameWorld();
     if (!TestNotNull(TEXT("Game world for the doorway entrance"), World))
     {
         return false;
@@ -91,7 +98,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     FBox2D WristBounds(ForceInit);
     for (int32 Frame = 0; Frame <= 2 * FramesPerCycle; ++Frame)
     {
-        const double TravelCm = CycleCm * Frame / FramesPerCycle;
+        const double TravelCm = Travel + CycleCm * Frame / FramesPerCycle;
         Walk(TravelCm);
         if (Frame >= WarmupFrames)
         {
@@ -113,26 +120,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
             Lowest = FMath::Min(Lowest, Sample.Feet[Side].Z);
             Highest = FMath::Max(Highest, Sample.Feet[Side].Z);
         }
-        constexpr int32 PlantFrames = 12;
-        double BestPlantDrift = TNumericLimits<double>::Max();
-        for (int32 Start = 0; Start + PlantFrames < Samples.Num(); ++Start)
-        {
-            const FVector Anchor = Samples[Start].Feet[Side];
-            double Drift = 0.0;
-            bool bNearGround = true;
-            for (int32 Index = Start; Index <= Start + PlantFrames; ++Index)
-            {
-                const FVector Foot = Samples[Index].Feet[Side];
-                Drift = FMath::Max(Drift, FVector::Dist2D(Foot, Anchor));
-                bNearGround &= Foot.Z <= Lowest + 3.0;
-            }
-            if (bNearGround)
-            {
-                BestPlantDrift = FMath::Min(BestPlantDrift, Drift);
-            }
-        }
-        TestTrue(FString::Printf(TEXT("Shoe %d lifts and stabilizes on contact (%.1f cm lift, %.1f cm drift)"), Side,
-            Highest - Lowest, BestPlantDrift), Highest - Lowest > 4.0 && BestPlantDrift <= 5.0);
+        TestTrue(FString::Printf(TEXT("Shoe %d lifts during the stride (%.1f cm ankle travel)"), Side, Highest - Lowest),
+            Highest - Lowest > 4.0);
     }
 
     FVector2D WristMean = FVector2D::ZeroVector;
@@ -155,7 +144,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         WristRange.X, WristRange.Y, Reciprocity), WristRange.GetMin() > 4.0 && WristRange.GetMax() < 36.0 && Reciprocity < -0.40);
 
     const FVector PelvisRange = PelvisBounds.GetSize();
-    const int32 Seam = FMath::CeilToInt(FramesPerCycle * (1.0 - UPillowStarsCompanion::WalkStartPhase)) - WarmupFrames;
+    const double DistanceToSeam = CycleCm * (1.0 - UPillowStarsCompanion::WalkStartPhase) - Travel;
+    const int32 Seam = FMath::CeilToInt(FramesPerCycle * DistanceToSeam / CycleCm) - WarmupFrames;
     const FWalkSample& BeforeLoop = Samples[Seam - 1];
     const FWalkSample& AfterLoop = Samples[Seam];
     const double PelvisJump = FVector::Distance(BeforeLoop.Pelvis, AfterLoop.Pelvis);
@@ -166,7 +156,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         && PelvisJump < 3.5 && FootJump < 5.5);
 
     // The room route can approach the mattress from the opposite direction of the eventual seat.
-    const double TurnDistance = 2.0 * CycleCm;
+    const double TurnDistance = Travel + 2.0 * CycleCm;
     const FVector TurnCenter(TurnDistance, 0.0, 0.0);
     for (int32 Frame = 0; Frame < 22; ++Frame)
     {
@@ -231,6 +221,186 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         NeutralHead.AngularDistance(Rig->GetBoneQuaternion(HeadBone)) > FMath::DegreesToRadians(0.5)
         && Companion->GetComponentLocation().Equals(Seat.GetLocation(), 0.01));
 
+    Owner->Destroy();
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsGroundedGaitTest, "PillowStars.Companion.GroundedGait",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = FindCompanionGameWorld();
+    if (!TestNotNull(TEXT("Game world for the grounded gait"), World))
+    {
+        return false;
+    }
+
+    constexpr double FloorHeight = 27.0;
+    const FVector Start(-30.0, -45.0, FloorHeight);
+    const FVector Viewer(40.0, -230.0, 162.0);
+    AActor* Owner = World->SpawnActor<AActor>();
+    UPillowStarsCompanion* Companion = NewObject<UPillowStarsCompanion>(Owner);
+    Owner->SetRootComponent(Companion);
+    Companion->RegisterComponent();
+    Companion->Build();
+    UPillowStarsCompanionRig* Rig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
+    if (!TestTrue(TEXT("The rig can walk on an elevated floor"), Rig && Companion->BeginDoorEntrance(FTransform(Start))))
+    {
+        Owner->Destroy();
+        return false;
+    }
+
+    constexpr double StraightLength = 2.0 * UPillowStarsCompanion::WalkCycleCm + 42.0;
+    constexpr double TurnRadius = 42.0;
+    constexpr double TurnLength = 0.5 * PI * TurnRadius;
+    constexpr double RouteLength = StraightLength + TurnLength + 80.0;
+    const auto FloorAt = [&Start](double Distance)
+    {
+        const double AroundCorner = Distance - StraightLength;
+        const double Yaw = FMath::Clamp(AroundCorner / TurnRadius, 0.0, 0.5 * PI);
+        const FVector Offset(FMath::Min(Distance, StraightLength) + TurnRadius * FMath::Sin(Yaw),
+            TurnRadius * (1.0 - FMath::Cos(Yaw)) + FMath::Max(0.0, AroundCorner - TurnLength), 0.0);
+        return FTransform(FRotator(0.0, FMath::RadiansToDegrees(Yaw), 0.0), Start + Offset);
+    };
+
+    struct FContactStats
+    {
+        FVector FirstSole = FVector::ZeroVector;
+        int32 PreviousPivot = INDEX_NONE;
+        int32 RunningSamples = 0;
+        int32 LongestStance = 0;
+        double MaxDrift = 0.0;
+        double MaxFloorError = 0.0;
+        double MaxAnchorError = 0.0;
+    };
+    enum ESection { Straight, MovingTurn, Braking, SectionCount };
+    FContactStats Contacts[SectionCount][2];
+    const auto SampleContacts = [Rig, &Contacts](int32 Section)
+    {
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            FContactStats& Stats = Contacts[Section][Side];
+            FVector Sole;
+            FVector Anchor;
+            int32 Pivot = INDEX_NONE;
+            double Weight = 0.0;
+            if (!Rig->GetWalkFootContact(Side, Sole, Anchor, Pivot, Weight) || Weight < 0.98)
+            {
+                Stats.PreviousPivot = INDEX_NONE;
+                Stats.RunningSamples = 0;
+                continue;
+            }
+            if (Stats.PreviousPivot != Pivot)
+            {
+                Stats.FirstSole = Sole;
+                Stats.PreviousPivot = Pivot;
+                Stats.RunningSamples = 0;
+            }
+            ++Stats.RunningSamples;
+            Stats.LongestStance = FMath::Max(Stats.LongestStance, Stats.RunningSamples);
+            Stats.MaxDrift = FMath::Max(Stats.MaxDrift, FVector::Dist2D(Sole, Stats.FirstSole));
+            Stats.MaxFloorError = FMath::Max(Stats.MaxFloorError, FMath::Abs(Sole.Z - FloorHeight));
+            Stats.MaxAnchorError = FMath::Max(Stats.MaxAnchorError, FVector::Distance(Sole, Anchor));
+        }
+    };
+
+    constexpr double TickSeconds = 1.0 / 60.0;
+    const FName AnkleBones[] = {TEXT("J_Bip_L_Foot"), TEXT("J_Bip_R_Foot")};
+    const FName Hips(TEXT("J_Bip_C_Hips"));
+    const auto Tick = [&]
+    {
+        Companion->Advance(static_cast<float>(TickSeconds), Viewer);
+        Rig->RefreshBoneTransforms();
+    };
+    Tick();
+    FVector PriorAnkles[] = {Rig->GetBoneLocation(AnkleBones[0]), Rig->GetBoneLocation(AnkleBones[1])};
+    FVector PriorHips = Rig->GetBoneLocation(Hips);
+    double MaxAnkleProgress = 0.0;
+    double MaxPelvisProgress = 0.0;
+    FVector PeakAnkleStart = FVector::ZeroVector;
+    FVector PeakAnkleEnd = FVector::ZeroVector;
+    double PeakAnkleAt = 0.0;
+    double PeakPelvisAt = 0.0;
+    double Distance = 0.0;
+    const auto SampleBody = [&]
+    {
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            const FVector Ankle = Rig->GetBoneLocation(AnkleBones[Side]);
+            const double Progress = FVector::Distance(Ankle, PriorAnkles[Side]);
+            if (Progress > MaxAnkleProgress)
+            {
+                MaxAnkleProgress = Progress;
+                PeakAnkleStart = PriorAnkles[Side];
+                PeakAnkleEnd = Ankle;
+                PeakAnkleAt = Distance;
+            }
+            PriorAnkles[Side] = Ankle;
+        }
+        const FVector Pelvis = Rig->GetBoneLocation(Hips);
+        const double Progress = FVector::Distance(Pelvis, PriorHips);
+        if (Progress > MaxPelvisProgress)
+        {
+            MaxPelvisProgress = Progress;
+            PeakPelvisAt = Distance;
+        }
+        PriorHips = Pelvis;
+    };
+
+    double Speed = 0.0;
+    for (int32 Frame = 0; Frame < 600 && Distance < RouteLength; ++Frame)
+    {
+        const double Corner = FMath::SmoothStep(StraightLength - 22.0, StraightLength, Distance)
+            * (1.0 - FMath::SmoothStep(StraightLength + TurnLength, StraightLength + TurnLength + 22.0, Distance));
+        const double CornerSpeed = FMath::Lerp(84.0, 42.0, Corner);
+        const double BrakingSpeed = FMath::Sqrt(300.0 * (RouteLength - Distance));
+        Speed = FMath::FInterpConstantTo(Speed, FMath::Min(CornerSpeed, BrakingSpeed), TickSeconds, 150.0);
+        Distance = FMath::Min(RouteLength, Distance + Speed * TickSeconds);
+        Companion->SetDoorWalkFrame(FloorAt(Distance), Distance, Speed / CornerSpeed);
+        Tick();
+        SampleBody();
+        if (Distance < StraightLength)
+        {
+            SampleContacts(Straight);
+        }
+        else if (Distance < StraightLength + TurnLength)
+        {
+            SampleContacts(MovingTurn);
+        }
+        else if (BrakingSpeed < CornerSpeed)
+        {
+            SampleContacts(Braking);
+        }
+    }
+
+    const TCHAR* Sections[] = {TEXT("Straight"), TEXT("Corner"), TEXT("Braking")};
+    const int32 MinimumSamples[] = {12, 5, 6};
+    for (int32 Section = 0; Section < SectionCount; ++Section)
+    {
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            const FContactStats& Stats = Contacts[Section][Side];
+            const bool bEnoughSamples = Section == Braking || Stats.LongestStance >= MinimumSamples[Section];
+            TestTrue(FString::Printf(TEXT("%s shoe %d stays on its floor contact (%d frames, %.2f cm slip, %.2f cm height, %.2f cm anchor gap)"),
+                Sections[Section], Side, Stats.LongestStance, Stats.MaxDrift, Stats.MaxFloorError, Stats.MaxAnchorError),
+                bEnoughSamples && Stats.MaxDrift <= 1.0 && Stats.MaxFloorError <= 1.0 && Stats.MaxAnchorError <= 1.0);
+        }
+    }
+    TestTrue(TEXT("At least one shoe still holds the floor as the gait brakes"),
+        FMath::Max(Contacts[Braking][0].LongestStance, Contacts[Braking][1].LongestStance) >= MinimumSamples[Braking]);
+
+    const FTransform End = FloorAt(RouteLength);
+    for (int32 Frame = 0; Frame < 30; ++Frame)
+    {
+        Companion->SetDoorEntranceFrame(End, 0.0, 0.0, 0.0, 0.0);
+        Tick();
+        SampleBody();
+    }
+    TestTrue(FString::Printf(TEXT("Walking and braking keep the hips and shoes continuous (hips %.2f cm at %.2f, ankle %.2f cm at %.2f from %s to %s)"),
+        MaxPelvisProgress, PeakPelvisAt, MaxAnkleProgress, PeakAnkleAt, *PeakAnkleStart.ToCompactString(), *PeakAnkleEnd.ToCompactString()),
+        Distance == RouteLength && MaxPelvisProgress < 4.0 && MaxAnkleProgress < 8.0);
+    TestTrue(TEXT("The stopped character reaches the floor-space destination"), Companion->GetComponentLocation().Equals(End.GetLocation(), 0.01));
     Owner->Destroy();
     return true;
 }

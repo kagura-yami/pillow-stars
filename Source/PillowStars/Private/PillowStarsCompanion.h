@@ -31,10 +31,12 @@ struct FPillowCompanionEntrancePose
     double Elapsed = 0.0;
     double TurnWeight = 0.0;
     double WalkBlend = 0.0;
+    double WalkCycle = 0.0;
     double Peek = 0.0;
     double Wave = 0.0;
     double Sit = 0.0;
     bool bTurning = false;
+    bool bWalking = false;
 };
 
 UCLASS()
@@ -51,6 +53,11 @@ public:
     void ResetBodyCollision();
     virtual void FinalizeBoneTransform() override;
     bool SupportsEntrance() const;
+    void ResetWalkContacts();
+    void CaptureStandingFeet(FPillowCompanionEntrancePose& Step) const;
+#if WITH_DEV_AUTOMATION_TESTS
+    bool GetWalkFootContact(int32 Side, FVector& Sole, FVector& Anchor, int32& Pivot, double& Weight) const;
+#endif
 
     FQuat HeadReaction = FQuat::Identity;
     FQuat GestureHead = FQuat::Identity;
@@ -71,10 +78,20 @@ private:
         bool IsValid() const { return Upper != INDEX_NONE && Lower != INDEX_NONE && End != INDEX_NONE; }
     };
 
+    struct FWalkFootPlant
+    {
+        FVector Anchor = FVector::ZeroVector;
+        double Heading = 0.0;
+        double Weight = 0.0;
+        int32 Stride = INDEX_NONE;
+        int32 Pivot = INDEX_NONE;
+    };
+
     void RotateJoint(TArray<FTransform>& Pose, int32 Joint, const FQuat& Rotation) const;
     void AimJoint(TArray<FTransform>& Pose, int32 Joint, int32 Child, const FVector& Direction) const;
     void SolveLimb(TArray<FTransform>& Pose, const FLimb& Limb, const FVector& Target, const FVector& Pole) const;
     void ApplyEntrance(TArray<FTransform>& Pose);
+    void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
@@ -91,6 +108,8 @@ private:
     TArray<TArray<int32>> Subtrees;
     FLimb Legs[2];
     FLimb Arms[2];
+    FVector ShoeOffsets[2][2]{};
+    FWalkFootPlant WalkPlants[2];
     TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
     FPillowStarsBodyPhysics BodyPhysics;
     FPillowStarsBodyPhysics NeckPhysics;
@@ -161,6 +180,7 @@ private:
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    void SettleWalkFeet();
     void ResetEntrance();
     float AdvanceHandReaction(float DeltaSeconds);
     void ResetHandReaction();
