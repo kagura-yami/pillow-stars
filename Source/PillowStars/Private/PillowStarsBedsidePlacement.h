@@ -57,4 +57,21 @@ namespace PillowStarsBedsidePlacement
             && Baseline.GetRotation().AngularDistance(Current.GetRotation()) <= FMath::DegreesToRadians(RotationToleranceDegrees)
             && Baseline.GetScale3D().Equals(Current.GetScale3D(), ScaleTolerance);
     }
+
+    struct FTrackingReference
+    {
+        FTransform TrackingToWorld = FTransform::Identity;
+        uint64 Session = 0;
+        uint64 Space = 0;
+
+        bool IsValid() const { return Session != 0 && Space != 0 && TrackingToWorld.IsValid(); }
+    };
+
+    inline bool HasTrackingReferenceChanged(const FTrackingReference& Saved, const FTrackingReference& Current)
+    {
+        // No current reference during a pause or a temporary loss of tracking. Compare once it is usable again.
+        return Saved.IsValid() && Current.IsValid()
+            && (Saved.Session != Current.Session || Saved.Space != Current.Space
+                || !IsSameTrackingSpace(Saved.TrackingToWorld, Current.TrackingToWorld));
+    }
 }

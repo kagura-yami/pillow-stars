@@ -62,6 +62,28 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("The head settles back at the original pose after release"), Angle(Returning) < 0.3);
 
     Eye.Center.X = -4.0;
+    TestTrue(TEXT("Crossing into the resting head keeps contact on the entry side"),
+        RotateCenter(Head, AdvanceSeat()).X < Eye.Center.X);
+    Eye.Center.X = -(Clearance + 11.0);
+    for (int32 Frame = 0; Frame < 90; ++Frame)
+    {
+        Returning = AdvanceSeat();
+    }
+    TestTrue(TEXT("Continuing out past the opposite side releases the head instead of trapping the retreat"),
+        Angle(Returning) < 0.3 && FVector::Dist(RotateCenter(Head, Returning), Eye.Center) >= Clearance);
+
+    Physics.Reset();
+    double OutsideCrouchAngle = 0.0;
+    Eye.Center.X = Clearance + 4.0;
+    for (int32 Frame = 0; Frame <= 36; ++Frame)
+    {
+        Eye.Center.Z = Head.Center.Z + FMath::Lerp(45.0, -45.0, static_cast<double>(Frame) / 36.0);
+        OutsideCrouchAngle = FMath::Max(OutsideCrouchAngle, Angle(AdvanceSeat()));
+    }
+    TestTrue(TEXT("Crouching within view but outside the contact shell does not move the companion"), OutsideCrouchAngle < 0.01);
+
+    Eye.Center.Z = Head.Center.Z;
+    Eye.Center.X = -4.0;
     AdvanceSeat();
     Physics.Reset();
     Eye.Center.X = 38.0;
@@ -82,16 +104,6 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
     const FQuat LimitedYaw = Physics.Advance(FrameTime, Pivot, Resting, Eye, true, 7.0);
     TestTrue(TEXT("An impossible overlap still respects the tighter sleeping limit"),
         Angle(LimitedYaw) > 0.5 && Angle(LimitedYaw) <= 7.01);
-
-    const FVector Slide = ResolvePlanarViewOverlap(Pivot, LimitedYaw, Resting, Eye, FVector2D(-28.0, -16.0),
-        FVector2D(28.0, 5.0), FVector::ForwardVector, FVector::RightVector);
-    const FVector HeadWithSlide = RotateCenter(Resting[0], LimitedYaw) + Slide;
-    TestTrue(TEXT("Available mattress space clears the remaining overlap without lifting the sleeper"),
-        Slide.X >= -28.01 && Slide.X <= 28.01 && Slide.Y >= -16.01 && Slide.Y <= 5.01
-        && FMath::IsNearlyZero(Slide.Z) && FVector::Dist(HeadWithSlide, Eye.Center) >= Clearance - 0.4);
-    TestTrue(TEXT("No withdrawal step is available when the mattress is already fully occupied"),
-        ResolvePlanarViewOverlap(Pivot, LimitedYaw, Resting, Eye, FVector2D::ZeroVector, FVector2D::ZeroVector,
-            FVector::ForwardVector, FVector::RightVector).IsNearlyZero());
 
     const FVector SpinePivot(0.0, 0.0, 12.0);
     const FVector NeckPivot(0.0, 0.0, 47.0);

@@ -124,9 +124,66 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
 
         const FName HeadBone(TEXT("J_Bip_C_Head"));
         const FName ChestBone(TEXT("J_Bip_C_Chest"));
+        const FName HipsBone(TEXT("J_Bip_C_Hips"));
+        const FName LeftShoeBone(TEXT("J_Bip_L_Foot"));
+        const FName RightShoeBone(TEXT("J_Bip_R_Foot"));
         const auto BoneRotation = [&](FName Bone)
         {
             return MotionRig->GetBoneQuaternion(Bone, EBoneSpaces::ComponentSpace);
+        };
+        const auto ApplyView = [&](const FVector& Eye, bool bTracked = true)
+        {
+            Companion->Advance(1.0f / 72.0f, Eye, bTracked);
+            MotionRig->RefreshBoneTransforms();
+        };
+        const auto VerifyViewContact = [&](const FVector& Head, const FVector& Approach, bool bLying)
+        {
+            const FVector FarEye = Head + Approach * 75.0;
+            ApplyView(FarEye);
+            const FVector Anchor = Companion->GetComponentLocation();
+            const FVector Hips = MotionRig->GetBoneLocation(HipsBone);
+            const FVector LeftShoe = MotionRig->GetBoneLocation(LeftShoeBone);
+            const FVector RightShoe = MotionRig->GetBoneLocation(RightShoeBone);
+            const FQuat ChestRotation = BoneRotation(ChestBone);
+            const auto SupportIsFixed = [&]
+            {
+                return Companion->GetComponentLocation().Equals(Anchor, 0.01)
+                    && MotionRig->GetBoneLocation(HipsBone).Equals(Hips, 0.01)
+                    && MotionRig->GetBoneLocation(LeftShoeBone).Equals(LeftShoe, 0.01)
+                    && MotionRig->GetBoneLocation(RightShoeBone).Equals(RightShoe, 0.01);
+            };
+            const FVector NearEye = Head + Approach * (bLying ? 24.0 : 27.5);
+            ApplyView(NearEye);
+            FVector YieldingHead = FVector::ZeroVector;
+            FVector YieldingChest = FVector::ZeroVector;
+            const bool bHasTargets = Companion->GetHandContactTargets(YieldingHead, YieldingChest);
+            if (bLying)
+            {
+                TestTrue(TEXT("A close pass by the pillow yields horizontally with fixed hips and shoes"),
+                    bHasTargets && SupportIsFixed() && FVector::Dist2D(YieldingHead, Head) > 0.2
+                    && FMath::IsNearlyEqual(YieldingHead.Z, Head.Z, 0.01) && AwakeVisible());
+            }
+            else
+            {
+                TestTrue(TEXT("A shallow approach clears the headset with neck movement and no chest swing"),
+                    bHasTargets && SupportIsFixed() && FVector::Dist(YieldingHead, NearEye) >= 28.6
+                    && FVector::Dist(YieldingHead, Head) > 0.25
+                    && ChestRotation.AngularDistance(BoneRotation(ChestBone)) < FMath::DegreesToRadians(0.15));
+            }
+
+            const FVector CloserEye = Head + Approach * 13.0;
+            ApplyView(CloserEye);
+            TestTrue(TEXT("Deep contact leaves the rendered seat and all lower-body support points in place"),
+                SupportIsFixed() && AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
+            if (!bLying)
+            {
+                TestTrue(TEXT("At deep seated contact the torso yields enough to preserve headset clearance"),
+                    Companion->GetHandContactTargets(YieldingHead, YieldingChest)
+                    && FVector::Dist(YieldingHead, CloserEye) >= 28.6
+                    && ChestRotation.AngularDistance(BoneRotation(ChestBone)) > FMath::DegreesToRadians(1.0));
+            }
+            ApplyView(FarEye, false);
+            ApplyView(Viewer);
         };
         const auto VerifyReaction = [&](const FVector& Head, bool bPetting, bool bLying)
         {
@@ -169,6 +226,10 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         {
             VerifyReaction(SeatedHead, true, false);
             VerifyReaction(SeatedHead, false, false);
+            if (Companion->GetHandContactTargets(SeatedHead, SeatedChest))
+            {
+                VerifyViewContact(SeatedHead, Companion->GetForwardVector(), false);
+            }
         }
         LookFrom(10.0, false);
         FVector RestHead = FVector::ZeroVector;
@@ -202,6 +263,11 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             && FVector::Dist(RestHead, SeatedHead) > 35.0))
         {
             VerifyReaction(RestHead, true, true);
+            if (Companion->GetHandContactTargets(RestHead, RestChest))
+            {
+                const FVector MattressSide = FVector::UpVector.Cross((RestHead - RestChest).GetSafeNormal2D());
+                VerifyViewContact(RestHead, MattressSide, true);
+            }
         }
 
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Prone, {});

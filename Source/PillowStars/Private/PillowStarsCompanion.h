@@ -23,15 +23,14 @@ public:
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
         bool bTransitioning, bool bLying);
-    void SetContactMattress(const FPillowStarsBedOccluder& Mattress, const FBox& LyingBounds);
     void ResetBodyCollision();
     virtual void FinalizeBoneTransform() override;
 
     FQuat HeadReaction = FQuat::Identity;
+    float ChestBreath = 0.0f;
 
 private:
     void ApplyBodyCollision(TArray<FTransform>& Pose);
-    void UpdateLyingSlide(const FTransform& ToWorld, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres);
 
     int32 HeadIndex = INDEX_NONE;
     int32 NeckIndex = INDEX_NONE;
@@ -42,12 +41,11 @@ private:
     TArray<int32> HeadAndNeckBones;
     TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
     FPillowStarsBodyPhysics BodyPhysics;
+    FPillowStarsBodyPhysics NeckPhysics;
     FPillowStarsHandPressure HandPressure;
     FPillowHandDeflection HandDeflection;
     FQuat BodyRotation = FQuat::Identity;
-    FVector BodySlide = FVector::ZeroVector;
-    FPillowStarsBedOccluder ContactMattress;
-    FBox LyingSupportBounds{ForceInit};
+    FQuat NeckRotation = FQuat::Identity;
     float BodyStepSeconds = 0.0f;
     bool bBodySolvePending = false;
     bool bProtectSupport = false;
@@ -64,7 +62,6 @@ public:
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
-    void SetContactMattress(const FPillowStarsBedOccluder& Mattress);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }

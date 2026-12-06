@@ -4,6 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
 #include "PillowStarsBedOcclusion.h"
+#include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsCompanionPose.h"
 #include "PillowStarsHandContact.h"
 #include "PillowStarsPanelLayout.h"
@@ -252,7 +253,7 @@ private:
     FPillowStarsBedOccluder CurrentBedOccluder;
     FPillowStarsBedOccluder CurrentMattress;
     FVector PreferredFootDirection = FVector::ZeroVector;
-    FTransform BedsideTrackingToWorld = FTransform::Identity;
+    PillowStarsBedsidePlacement::FTrackingReference BedsideTrackingReference;
     bool bUsingXRBedSeat = false;
     bool bAwaitingScannedBed = false;
     TOptional<uint32> ActiveBedScanGeneration;

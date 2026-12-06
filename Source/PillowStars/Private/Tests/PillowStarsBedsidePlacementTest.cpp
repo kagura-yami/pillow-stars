@@ -32,6 +32,15 @@ bool FPillowStarsBedsidePlacementTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Small pose variations preserve the candidate"), IsSameTrackingSpace(Baseline, Jitter));
     TestFalse(TEXT("A tracking origin translation invalidates the candidate"), IsSameTrackingSpace(Baseline, Translated));
     TestFalse(TEXT("A tracking origin rotation invalidates the candidate"), IsSameTrackingSpace(Baseline, Turned));
+    const FTrackingReference Confirmed{Baseline, 1, 10};
+    TestFalse(TEXT("A temporarily unavailable tracking sample leaves the confirmed anchor alone"),
+        HasTrackingReferenceChanged(Confirmed, {}));
+    TestFalse(TEXT("Regaining the original reference leaves the confirmed anchor in place"),
+        HasTrackingReferenceChanged(Confirmed, {Jitter, 1, 10}));
+    TestTrue(TEXT("An actual reference-space change invalidates the confirmed anchor"),
+        HasTrackingReferenceChanged(Confirmed, {Baseline, 1, 11}));
+    TestTrue(TEXT("A different XR session invalidates the confirmed anchor"),
+        HasTrackingReferenceChanged(Confirmed, {Baseline, 2, 10}));
     return true;
 }
 

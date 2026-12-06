@@ -143,77 +143,6 @@ FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, con
     return {FQuat::MakeFromRotationVector(SpineAngle), FQuat::MakeFromRotationVector(NeckAngle)};
 }
 
-FVector ResolvePlanarViewOverlap(const FVector& Pivot, const FQuat& Rotation, TConstArrayView<FPillowBodySphere> Spheres,
-    const FPillowBodyProbe& Viewer, const FVector2D& MinShift, const FVector2D& MaxShift,
-    const FVector& Along, const FVector& Across)
-{
-    TArray<FPillowBodySphere, TInlineAllocator<4>> Sections;
-    double BestCost = 0.0;
-    for (const FPillowBodySphere& Sphere : Spheres)
-    {
-        const FVector FromEye = Pivot + Rotation.RotateVector(Sphere.Center - Pivot) - Viewer.Center;
-        const double RadiusSquared = FMath::Square(Sphere.Radius + Viewer.Radius) - FMath::Square(FromEye.Z);
-        if (RadiusSquared > 0.0)
-        {
-            const double Radius = FMath::Sqrt(RadiusSquared);
-            const FVector Center(FromEye | Along, FromEye | Across, 0.0);
-            Sections.Add({Center, Radius});
-            BestCost = FMath::Max(BestCost, (Radius - Center.Length()) * 8.0);
-        }
-    }
-    if (BestCost <= UE_KINDA_SMALL_NUMBER)
-    {
-        return FVector::ZeroVector;
-    }
-
-    FVector BestShift = FVector::ZeroVector;
-    for (int32 Index = 0; Index < 16; ++Index)
-    {
-        const double Angle = (2.0 * UE_DOUBLE_PI / 16.0) * Index;
-        const FVector Ray(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
-        double Travel = TNumericLimits<double>::Max();
-        for (int32 Axis = 0; Axis < 2; ++Axis)
-        {
-            if (FMath::Abs(Ray[Axis]) > UE_SMALL_NUMBER)
-            {
-                const double Edge = Ray[Axis] > 0.0 ? MaxShift[Axis] : MinShift[Axis];
-                Travel = FMath::Min(Travel, Edge / Ray[Axis]);
-            }
-        }
-        if (Travel <= 0.0)
-        {
-            continue;
-        }
-
-        const auto Consider = [&](double Distance)
-        {
-            const FVector Shift = Ray * FMath::Clamp(Distance, 0.0, Travel);
-            double Overlap = 0.0;
-            for (const FPillowBodySphere& Section : Sections)
-            {
-                Overlap = FMath::Max(Overlap, Section.Radius - (Section.Center + Shift).Length());
-            }
-            const double Cost = Overlap * 8.0 + Shift.Length() * 0.1;
-            if (Cost < BestCost)
-            {
-                BestCost = Cost;
-                BestShift = Shift;
-            }
-        };
-        Consider(Travel);
-        for (const FPillowBodySphere& Section : Sections)
-        {
-            const double AlongRay = Section.Center | Ray;
-            const double Discriminant = FMath::Square(AlongRay) + FMath::Square(Section.Radius) - Section.Center.SquaredLength();
-            if (Discriminant >= 0.0)
-            {
-                Consider(-AlongRay + FMath::Sqrt(Discriminant) + 0.05);
-            }
-        }
-    }
-    return Along * BestShift.X + Across * BestShift.Y;
-}
-
 FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
     const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees)
 {
@@ -264,9 +193,17 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
             double Depth = 0.0;
             if (!Normal.IsNearlyZero())
             {
+                constexpr double ReleaseMargin = 2.0;
+                const FVector FromRestCenter = Viewer.Center - Sphere.Center;
+                if ((FromRestCenter | Normal) < -(Radius + ReleaseMargin))
+                {
+                    // The swept contact has passed completely through the resting shell.
+                    // Resolve any overlap with the displaced part toward its resting side.
+                    Normal = -Normal;
+                }
                 const double Along = RelativeView | Normal;
                 const double SideSquared = FMath::Max(0.0, RelativeView.SquaredLength() - FMath::Square(Along));
-                if (SideSquared < FMath::Square(Radius) && Along < Radius + 2.0)
+                if (SideSquared < FMath::Square(Radius) && Along < Radius + ReleaseMargin)
                 {
                     Depth = FMath::Sqrt(FMath::Square(Radius) - SideSquared) - Along;
                 }

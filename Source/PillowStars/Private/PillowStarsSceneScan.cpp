@@ -98,7 +98,6 @@ struct UPillowStarsSceneScan::FRuntime
     double NextPoll = 0.0;
     bool bLaunchCapture = false;
     bool bProviderRunning = false;
-    bool bHadTrackedFocus = false;
     TOptional<FSceneReference> QueryReference;
     TOptional<FSceneReference> PublishedReference;
     TWeakObjectPtr<UAndroidPermissionCallbackProxy> PermissionProxy;
@@ -500,7 +499,6 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
             Runtime->Instance = XR_NULL_HANDLE;
             Runtime->System = XR_NULL_SYSTEM_ID;
             Runtime->Session = XR_NULL_HANDLE;
-            Runtime->bHadTrackedFocus = false;
             bSupported = false;
         }
         return;
@@ -546,10 +544,8 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     }
     const FSceneReference CurrentReference(*Hmd);
     const bool bFocused = HasTrackedHead(*Hmd) && CurrentReference.IsValid();
-    const bool bLostFocus = !bFocused && Runtime->bHadTrackedFocus;
-    Runtime->bHadTrackedFocus = bFocused;
-    if (bLostFocus || (Runtime->PublishedReference && !Runtime->PublishedReference->Matches(CurrentReference))
-        || (Runtime->QueryReference && !Runtime->QueryReference->Matches(CurrentReference)))
+    if (bFocused && ((Runtime->PublishedReference && !Runtime->PublishedReference->Matches(CurrentReference))
+        || (Runtime->QueryReference && !Runtime->QueryReference->Matches(CurrentReference))))
     {
         ResetScan();
     }

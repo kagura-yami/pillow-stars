@@ -35,10 +35,6 @@ private:
     double PendingSeconds = 0.0;
 };
 
-FVector ResolvePlanarViewOverlap(const FVector& Pivot, const FQuat& Rotation, TConstArrayView<FPillowBodySphere> Spheres,
-    const FPillowBodyProbe& Viewer, const FVector2D& MinShift, const FVector2D& MaxShift,
-    const FVector& Along, const FVector& Across);
-
 class FPillowStarsBodyPhysics
 {
 public:

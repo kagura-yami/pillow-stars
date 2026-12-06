@@ -64,6 +64,12 @@ constexpr EPillowControl RecordingControls[] = {EPillowControl::Ocean, EPillowCo
 const TCHAR* const RecordingAssets[] = {TEXT("S_Ocean"), TEXT("S_Brook"), TEXT("S_Crickets")};
 
 #if PLATFORM_ANDROID
+PillowStarsBedsidePlacement::FTrackingReference GetPlacementTrackingReference(IOpenXRHMD& Hmd)
+{
+    return {GEngine->XRSystem->GetTrackingToWorldTransform(), reinterpret_cast<UPTRINT>(Hmd.GetSession()),
+        reinterpret_cast<UPTRINT>(Hmd.GetTrackingSpace())};
+}
+
 bool SupportsPassthroughBlend(IOpenXRHMD& Hmd)
 {
     uint32 Count = 0;
@@ -247,11 +253,8 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     {
         ViewerPosition = GEngine->XRSystem->GetTrackingToWorldTransform().TransformPosition(TrackingPosition);
     }
-    const bool bHandingOffManualSeat = ConfirmedBedsideSeat.IsSet() && bHasXR && !bXRHasFocus
-        && bAwaitingScannedBed && SceneScan->IsBusy();
-    if ((IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
-        && ((!bViewValid && !bHandingOffManualSeat) || !bHasXR
-            || !PillowStarsBedsidePlacement::IsSameTrackingSpace(BedsideTrackingToWorld, GEngine->XRSystem->GetTrackingToWorldTransform())))
+    if (bViewValid && (IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
+        && PillowStarsBedsidePlacement::HasTrackingReferenceChanged(BedsideTrackingReference, GetPlacementTrackingReference(*Hmd)))
     {
         InvalidateBedsidePlacement();
     }
@@ -1500,9 +1503,9 @@ void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
     BedsidePlaneZ = CurrentMattress.IsValid() || Pose != EPillowCompanionPose::Seated ? MattressHeight
         : (ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat->Z : BedsideStartEyeZ - 68.0);
 #if PLATFORM_ANDROID
-    if (GEngine->XRSystem.IsValid())
+    if (IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr)
     {
-        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+        BedsideTrackingReference = GetPlacementTrackingReference(*Hmd);
     }
 #endif
     Panel->RequestRenderUpdate();
@@ -1558,7 +1561,7 @@ void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
             CurrentLyingPose.Emplace(Facing.Rotation(), Position);
             PreferredFootDirection = Facing;
         }
-        // Proximity affects visibility. It does not replace a fitted mattress placement with a ray hit.
+        // A fitted sleeping pose stays at the mattress anchor as the viewer moves.
         ApplyCompanionPose(CurrentLyingPose.GetValue(), Pose);
         return;
     }
@@ -1609,10 +1612,18 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
 {
     ActiveBedScanGeneration.Reset();
     bUsingXRBedSeat = Bed != nullptr || Mattress != nullptr;
-#if PLATFORM_ANDROID
-    if (bUsingXRBedSeat && GEngine->XRSystem.IsValid())
+    if (bUsingXRBedSeat)
     {
-        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+        ConfirmedBedsideSeat = Seat;
+        ConfirmedBedsideFacing = Facing;
+    }
+#if PLATFORM_ANDROID
+    if (bUsingXRBedSeat)
+    {
+        if (IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr)
+        {
+            BedsideTrackingReference = GetPlacementTrackingReference(*Hmd);
+        }
     }
 #endif
     CurrentBedOccluder = Bed ? *Bed : FPillowStarsBedOccluder{};
@@ -1639,7 +1650,6 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
     {
         Companion->TransitionTo(Placement, Pose, CurrentBedOccluder);
     }
-    Companion->SetContactMattress(CurrentMattress);
     Purr->SetWorldLocation(Placement.GetLocation());
     StartTrack(Purr, true);
     Panel->RequestRenderUpdate();
@@ -1678,6 +1688,7 @@ void APillowStarsPawn::InvalidateBedsidePlacement()
     }
     CancelPanelPointer();
     BedsidePlaneZ.Reset();
+    BedsideTrackingReference = {};
     if (ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
     {
         ConfirmedBedsideSeat.Reset();

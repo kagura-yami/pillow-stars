@@ -233,6 +233,13 @@ struct FPillowStarsPanelTestAccess
         const FVector MattressEdge = Mattress.Center + FVector(25.0, -68.0, 12.0);
         const FVector SnappedSeat = MattressEdge + FVector(0.0, 10.0, 0.0);
         Pawn.PlaceCompanion(SnappedSeat, -FVector::RightVector, &Mattress, &Mattress);
+        Pawn.ToggleCompanion();
+        Pawn.View->SetWorldLocation(Eye + FVector(25.0, -65.0, -40.0));
+        Pawn.ToggleCompanion();
+        Test.TestTrue(TEXT("An automatically placed companion returns to the same bed anchor after the user moves"),
+            Pawn.IsCompanionOn() && Pawn.Companion->GetComponentLocation().Equals(SnappedSeat, 0.1)
+            && Pawn.Companion->GetForwardVector().Equals(-FVector::RightVector, 0.001));
+        Pawn.View->SetWorldLocation(Eye);
         Pawn.ToggleBedsidePlacement();
         Point(Pawn, Eye, MattressEdge - FVector(0.0, 40.0, 0.0), true);
         Test.TestTrue(TEXT("A ray outside a known mattress cannot replace its seat"), Pawn.IsPlacingCompanion()
