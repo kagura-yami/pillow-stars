@@ -26,13 +26,11 @@ struct FPillowCompanionEntrancePose
     FVector Feet[2]{};
     FQuat FootYaw[2]{FQuat::Identity, FQuat::Identity};
     double FootLift[2]{};
-    double FootPitch[2]{};
     TOptional<FVector> DoorHandle;
     double StepPhase = 0.0;
-    double StrideProgress = 0.0;
-    int32 SwingSide = 0;
     double Elapsed = 0.0;
-    double MotionWeight = 0.0;
+    double TurnWeight = 0.0;
+    double WalkBlend = 0.0;
     double Peek = 0.0;
     double Wave = 0.0;
     double Sit = 0.0;
@@ -112,14 +110,16 @@ class UPillowStarsCompanion : public USceneComponent
     GENERATED_BODY()
 
 public:
-    static constexpr double WalkingStepCm = 31.0;
+    // Forward travel removed when baking the CMU walk onto this rig.
+    static constexpr double WalkCycleCm = 125.69035;
 
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     bool BeginDoorEntrance(const FTransform& FloorPose);
-    void SetDoorEntranceFrame(const FTransform& FloorPose, double TravelCm, double MotionWeight, double PeekAlpha,
+    void SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
         double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
         const TOptional<FTransform>& AnticipatedFloor = {});
+    void SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction);
     void BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed);
     void FinishEntranceStanding();
     bool IsEntering() const { return bEntering; }
@@ -174,6 +174,7 @@ private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingRestPose;
     UPROPERTY() TObjectPtr<UPillowStarsCompanionRig> MotionRig;
     UPROPERTY() TArray<TObjectPtr<UAnimSequence>> PoseClips;
+    UPROPERTY() TObjectPtr<UAnimSequence> NaturalWalk;
     UPROPERTY() TObjectPtr<UAnimSequence> ActiveClip;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> AuthoredMaterials;
     UPROPERTY() TObjectPtr<USceneComponent> HeadPivot;
@@ -200,8 +201,8 @@ private:
     int32 SwingFoot = 0;
     FPillowCompanionEntrancePose EntrancePose;
     double TargetFootLift[2]{};
-    double TargetFootPitch[2]{};
     double TargetWalkWeight = 0.0;
+    double TargetTurnWeight = 0.0;
     FVector FootSwingStart = FVector::ZeroVector;
     FVector FootSwingEnd = FVector::ZeroVector;
     FQuat FootSwingStartYaw = FQuat::Identity;

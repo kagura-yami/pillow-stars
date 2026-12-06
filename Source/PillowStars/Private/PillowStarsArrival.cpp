@@ -22,8 +22,8 @@ namespace
 {
 constexpr double ReachSeconds = 1.48;
 constexpr double CloseSeconds = 1.30;
-constexpr double WalkSpeed = 56.0;
-constexpr double WalkAcceleration = 107.0;
+constexpr double WalkSpeed = 84.0;
+constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
 constexpr double TurnStepSeconds = 0.60;
 constexpr double RestDelay = 74.0;
@@ -204,7 +204,6 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     if (Arrival.bWalking)
     {
         using EPhase = FDoorArrival::EPhase;
-        constexpr double StepLength = UPillowStarsCompanion::WalkingStepCm;
         Arrival.PhaseSeconds += Step;
         const auto ChangePhase = [&Arrival](EPhase Phase)
         {
@@ -235,7 +234,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         {
             const double Wave = FMath::SmoothStep(0.05, 0.23, Arrival.PhaseSeconds)
                 * (1.0 - FMath::SmoothStep(0.53, GreetingSeconds, Arrival.PhaseSeconds));
-            Companion->SetDoorEntranceFrame(Arrival.FloorPose, Arrival.Travel / Unit + Arrival.StepClockOffset, 0.0, 0.0, Wave * 0.72);
+            Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, Wave * 0.72);
             if (Arrival.PhaseSeconds >= GreetingSeconds)
             {
                 if (Arrival.Path.Length > Arrival.Travel + UE_SMALL_NUMBER)
@@ -277,7 +276,6 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
             if (Arrival.TurnSteps > 0)
             {
                 const double TurnProgress = FMath::Min(Arrival.PhaseSeconds / (Arrival.TurnSteps * TurnStepSeconds), 1.0);
-                const double StartClock = FMath::CeilToDouble((Arrival.Travel / Unit + Arrival.StepClockOffset) / StepLength) * StepLength;
                 const double StepIndex = FMath::Min(TurnProgress * Arrival.TurnSteps, Arrival.TurnSteps - 0.00001);
                 const double NextProgress = (FMath::FloorToDouble(StepIndex) + 1.0) / Arrival.TurnSteps;
                 const auto RotationAt = [&Arrival](double Progress)
@@ -286,7 +284,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 };
                 Arrival.FloorPose.SetRotation(RotationAt(TurnProgress).Quaternion());
                 const FTransform FootTarget(RotationAt(NextProgress), Arrival.FloorPose.GetLocation());
-                Companion->SetDoorEntranceFrame(Arrival.FloorPose, StartClock + StepIndex * StepLength,
+                Companion->SetDoorEntranceFrame(Arrival.FloorPose, StepIndex,
                     0.42, 0.0, 0.0, {}, true, FootTarget);
                 if (TurnProgress >= 1.0)
                 {
@@ -296,7 +294,6 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                     }
                     else
                     {
-                        Arrival.StepClockOffset = StartClock + Arrival.TurnSteps * StepLength - Arrival.Travel / Unit;
                         ChangePhase(EPhase::Walk);
                     }
                 }
@@ -334,12 +331,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 const FRotator Heading = FMath::RInterpConstantTo(Arrival.FloorPose.Rotator(), HeadingDirection.Rotation(), Step, 115.0);
                 Arrival.FloorPose = FTransform(Heading, Next);
             }
-            const double StepClock = Arrival.Travel / Unit + Arrival.StepClockOffset;
-            const double NextPlant = (1.12 - FMath::Frac(StepClock / StepLength)) * StepLength;
-            FVector PlantDirection = Facing;
-            const FVector PlantLocation = Arrival.Path.Sample(FMath::Min(Arrival.Travel + NextPlant * Unit, StopAt), PlantDirection);
-            const FTransform PlantPose(PlantDirection.Rotation(), PlantLocation);
-            Companion->SetDoorEntranceFrame(Arrival.FloorPose, StepClock, Arrival.Speed / WalkSpeed, 0.0, 0.0, {}, false, PlantPose);
+            Companion->SetDoorWalkFrame(Arrival.FloorPose, Arrival.Travel / Unit, Arrival.Speed / CornerSpeed);
 
             if (!bCrossing && Arrival.BlockedTime > 2.8)
             {

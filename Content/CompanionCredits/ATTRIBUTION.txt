@@ -9,3 +9,10 @@ Source SHA-256: b1372131bdbf233f46320146d565f342a7e4f6f4b8f2aefb301f1a283ec07e1e
 
 Pillow Stars modified the model by creating a seated pose, baking the supplied blink shape into a resting pose,
 and converting the materials for UE mobile rendering. The APK includes the resulting Unreal assets.
+
+Companion walk comes from take 37_01 (slow walk) in the CMU Graphics Lab Motion Capture Database.
+This research was funded by NSF grant EIA-0196217.
+Database and usage notice: https://mocap.cs.cmu.edu/
+MotionBuilder BVH conversion by Bruce Hahne, 2010 release: https://github.com/una-dinosauria/cmu-mocap
+BVH SHA-256: 9103f9659627e54efd5cdc032185de5262571e9382ad5103da53d2d110ffe604
+Pillow Stars retargeted samples 159–314 to Victoria, closed the loop and adjusted for the model's skirt and shoes.

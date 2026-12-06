@@ -293,7 +293,6 @@ private:
         double Travel = 0.0;
         double Speed = 0.0;
         double PhaseSeconds = 0.0;
-        double StepClockOffset = 0.0;
         double TurnStartYaw = 0.0;
         double TurnAngle = 0.0;
         int32 TurnSteps = 0;
