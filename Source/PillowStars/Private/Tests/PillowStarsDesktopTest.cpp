@@ -49,7 +49,7 @@ struct FPillowStarsPanelTestAccess
         }
         const FVector Viewer = Pawn.View->GetComponentLocation();
         const FVector Start = Pawn.DoorArrival.FloorPose.GetLocation();
-        for (int32 Frame = 0; Frame < 720; ++Frame)
+        for (int32 Frame = 0; Frame < 1020; ++Frame)
         {
             Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
         }

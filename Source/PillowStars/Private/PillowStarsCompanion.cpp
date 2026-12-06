@@ -24,6 +24,7 @@ const FName BedEnabled(TEXT("CompanionBedEnabled"));
 const FName BlinkMorph(TEXT("Blink"));
 const FName HeadBone(TEXT("J_Bip_C_Head"));
 const FName NeckBone(TEXT("J_Bip_C_Neck"));
+const FName HipsBone(TEXT("J_Bip_C_Hips"));
 const FName ChestBone(TEXT("J_Bip_C_Chest"));
 const FName SpineBone(TEXT("J_Bip_C_Spine"));
 const FName BedShiftCurve(TEXT("PillowBedShift"));
@@ -60,8 +61,8 @@ constexpr float RestVisibilityThreshold = 0.90f;
 constexpr float AuthoredFadeStart = 0.82f;
 constexpr float MaxPoseStepSeconds = 1.0f / 15.0f;
 constexpr float TrackingHoldSeconds = 0.16f;
-constexpr double EntranceStepLength = 27.0;
-constexpr double EntranceHalfStance = 9.5;
+constexpr double EntranceHalfStance = 11.0;
+constexpr double MinimumFootLane = 11.0;
 constexpr double ArrivalSitSeconds = 1.28;
 
 FRotator FaceViewer(const FVector& FacingDirection)
@@ -156,6 +157,7 @@ UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMes
 void UPillowStarsCompanionRig::FindContactBones()
 {
     HeadIndex = GetBoneIndex(HeadBone);
+    HipsIndex = GetBoneIndex(HipsBone);
     NeckIndex = GetBoneIndex(NeckBone);
     ChestIndex = GetBoneIndex(ChestBone);
     SpineIndex = GetBoneIndex(SpineBone);
@@ -278,8 +280,9 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     const FPillowCompanionEntrancePose& Step = *Entrance;
     TArray<FTransform> Standing = ReferencePose;
     const double Sway = FMath::Sin(Step.StepPhase);
-    const double Shift = 1.6 * Sway * Step.MotionWeight;
-    double Rise = -4.1 + Step.MotionWeight * (1.4 * FMath::Square(Sway));
+    const double Stride = Step.bTurning ? Step.MotionWeight * 0.42 : Step.MotionWeight;
+    const double Shift = 2.35 * Sway * Step.MotionWeight;
+    double Rise = -4.5 + Stride * (1.4 * FMath::Square(Sway));
     FVector Ankles[2];
     for (int32 Side = 0; Side < 2; ++Side)
     {
@@ -287,7 +290,7 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         const FVector Thigh = ReferencePose[Leg.Upper].GetLocation();
         const FVector Knee = ReferencePose[Leg.Lower].GetLocation();
         const FVector Foot = ReferencePose[Leg.End].GetLocation();
-        Ankles[Side] = Step.Floor.InverseTransformPosition(Step.Feet[Side]) + FVector(0.0, 0.0, Foot.Z);
+        Ankles[Side] = Step.Floor.InverseTransformPosition(Step.Feet[Side]) + FVector(0.0, 0.0, Foot.Z + Step.FootLift[Side]);
         const double Length = FVector::Distance(Thigh, Knee) + FVector::Distance(Knee, Foot) - 0.35;
         const double Horizontal = FVector::DistSquared2D(Ankles[Side], Thigh + FVector(0.0, Shift, 0.0));
         const double Height = FMath::Sqrt(FMath::Max(0.0, FMath::Square(Length) - Horizontal));
@@ -297,20 +300,26 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     {
         Bone.AddToTranslation(FVector(0.0, Shift, FMath::Max(Rise, -12.0)));
     }
+    RotateJoint(Standing, HipsIndex, FRotator(0.0, 3.6 * Sway * Stride, -1.7 * Sway * Stride).Quaternion());
 
     // The legs solve toward floor-space ankles. The stance foot remains planted as the root moves.
     for (int32 Side = 0; Side < 2; ++Side)
     {
         const FLimb& Leg = Legs[Side];
         const FTransform& ReferenceFoot = ReferencePose[Leg.End];
-        SolveLimb(Standing, Leg, Ankles[Side], FVector(1.0, Side == 0 ? -0.12 : 0.12, 0.0));
-        const FQuat FootRotation = Step.Floor.GetRotation().Inverse() * Step.FootYaw[Side] * ReferenceFoot.GetRotation();
+        const double Sign = Side == 0 ? -1.0 : 1.0;
+        const FQuat AnkleYaw = Step.Floor.GetRotation().Inverse() * Step.FootYaw[Side];
+        const FVector KneeForward = FMath::Lerp(FVector(1.0, Sign * 0.13, 0.0),
+            AnkleYaw.RotateVector(FVector(1.0, Sign * 0.13, 0.0)), 0.6);
+        SolveLimb(Standing, Leg, Ankles[Side], KneeForward);
+        const FQuat FootRotation = AnkleYaw * FRotator(Step.FootPitch[Side], 0.0, 0.0).Quaternion() * ReferenceFoot.GetRotation();
         RotateJoint(Standing, Leg.End, FootRotation * Standing[Leg.End].GetRotation().Inverse());
     }
 
-    RotateJoint(Standing, ChestIndex, FRotator(-7.0 * Step.Peek, 2.4 * Sway * Step.MotionWeight,
-        3.0 * Step.Peek).Quaternion());
-    RotateJoint(Standing, HeadIndex, FRotator(4.0 * Step.Peek, -8.0 * Step.Peek, -9.0 * Step.Peek).Quaternion());
+    RotateJoint(Standing, ChestIndex, FRotator(-6.0 * Step.Peek - 1.7 * Stride, -8.0 * Sway * Stride,
+        2.5 * Step.Peek + 2.8 * Sway * Stride).Quaternion());
+    RotateJoint(Standing, HeadIndex, FRotator(3.6 * Step.Peek + 1.0 * Stride,
+        -7.0 * Step.Peek + 3.3 * Sway * Stride, -7.0 * Step.Peek - 0.8 * Sway * Stride).Quaternion());
 
     const FVector Handle = Step.DoorHandle.IsSet() ? Step.Floor.InverseTransformPosition(*Step.DoorHandle) : FVector::ZeroVector;
     const int32 HandleSide = Handle.Y > 0.0 ? 1 : 0;
@@ -319,9 +328,9 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         const FLimb& Arm = Arms[Side];
         const double Sign = Side == 0 ? -1.0 : 1.0;
         const FVector Shoulder = Standing[Arm.Upper].GetLocation();
-        const double Swing = 12.0 * Sway * Step.MotionWeight * Sign;
-        FVector Target = Shoulder + FVector(5.0 + Swing, Sign * 6.0, -44.0);
-        FVector HandFacing(0.21, 0.09 * Sign, -1.0);
+        const double Swing = 13.5 * FMath::Sin(Step.StepPhase + 0.13) * Stride * Sign;
+        FVector Target = Shoulder + FVector(3.8 + Swing, Sign * 3.5, -47.0 + FMath::Max(0.0, Swing) * 0.16);
+        FVector HandFacing(0.17 + Swing * 0.013, 0.05 * Sign, -1.0);
         if (Side == HandleSide && Step.DoorHandle.IsSet())
         {
             const FVector Reach = (Handle - Shoulder).GetSafeNormal();
@@ -331,8 +340,8 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         else if (Side == 1 && Step.Wave > 0.0)
         {
             const double WaveAngle = FMath::Sin(Step.Elapsed * 8.0);
-            Target = FMath::Lerp(Target, Shoulder + FVector(20.0, 14.0 + 6.0 * WaveAngle, 8.0), Step.Wave);
-            HandFacing = FMath::Lerp(HandFacing, FVector(0.22, 0.35 * WaveAngle, 1.0), Step.Wave);
+            Target = FMath::Lerp(Target, Shoulder + FVector(20.0, 12.0 + 4.8 * WaveAngle, 6.0), Step.Wave);
+            HandFacing = FMath::Lerp(HandFacing, FVector(0.28, 0.31 * WaveAngle, 1.0), Step.Wave);
         }
         SolveLimb(Standing, Arm, Target, FVector(0.2, Sign, -0.68));
         AimJoint(Standing, Arm.End, Arm.Extension, HandFacing);
@@ -780,56 +789,116 @@ bool UPillowStarsCompanion::BeginDoorEntrance(const FTransform& FloorPose)
 }
 
 void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, double TravelCm, double MotionWeight,
-    double PeekAlpha, double WaveAlpha, const TOptional<FVector>& DoorHandle)
+    double PeekAlpha, double WaveAlpha, const TOptional<FVector>& DoorHandle, bool bTurningInPlace,
+    const TOptional<FTransform>& AnticipatedFloor)
 {
     if (!bEntering || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TravelCm))
     {
         return;
     }
-    const FTransform Floor(FaceViewer(FloorPose.GetUnitAxis(EAxis::X)), FloorPose.GetLocation());
-    const double Travel = FMath::Max(0.0, TravelCm) / EntranceStepLength;
+    FTransform Floor(FaceViewer(FloorPose.GetUnitAxis(EAxis::X)), FloorPose.GetLocation());
+    const double Travel = FMath::Max(0.0, TravelCm) / WalkingStepCm;
     const int32 Step = FMath::FloorToInt(Travel);
-    const int32 SwingSide = Step % 2;
     const double Phase = Travel - Step;
-    const auto FootAt = [&](int32 Side, double Forward) {
-        return Floor.TransformPosition(FVector(Forward, Side == 0 ? -EntranceHalfStance : EntranceHalfStance, 0.0));
-    };
-    if (Step != EntranceStep)
+    const auto ShoeYaw = [](const FQuat& Heading, int32 Side)
     {
-        if (EntranceStep == INDEX_NONE || Step != EntranceStep + 1)
+        return Heading * FRotator(0.0, Side == 0 ? -4.0 : 4.0, 0.0).Quaternion();
+    };
+    const bool bFirst = EntranceStep == INDEX_NONE;
+    const bool bChangedMode = EntrancePose.bTurning != bTurningInPlace;
+    const bool bNewStep = Step != EntranceStep || bChangedMode;
+    if (bNewStep)
+    {
+        if (bFirst)
         {
             for (int32 Side = 0; Side < 2; ++Side)
             {
-                PlantedFeet[Side] = FootAt(Side, 0.0);
-                PlantedFootYaw[Side] = Floor.GetRotation();
+                PlantedFeet[Side] = Floor.TransformPosition(FVector(0.0, Side == 0 ? -EntranceHalfStance : EntranceHalfStance, 0.0));
+                PlantedFootYaw[Side] = ShoeYaw(Floor.GetRotation(), Side);
             }
+        }
+        else if (!bChangedMode && Step == EntranceStep + 1)
+        {
+            PlantedFeet[SwingFoot] = FootSwingEnd;
+            PlantedFootYaw[SwingFoot] = FootSwingEndYaw;
         }
         else
         {
-            const int32 PreviousSwing = EntranceStep % 2;
-            PlantedFeet[PreviousSwing] = FootSwingEnd;
-            PlantedFootYaw[PreviousSwing] = FootSwingEndYaw;
+            // A change from walking to turning starts with the feet the viewer just saw.
+            for (int32 Side = 0; Side < 2; ++Side)
+            {
+                PlantedFeet[Side] = EntrancePose.Feet[Side];
+                PlantedFootYaw[Side] = EntrancePose.FootYaw[Side];
+            }
         }
-        FootSwingStart = PlantedFeet[SwingSide];
-        FootSwingStartYaw = PlantedFootYaw[SwingSide];
-        FootSwingEnd = FootAt(SwingSide, EntranceStepLength * (1.22 - Phase));
-        FootSwingEndYaw = Floor.GetRotation();
+        if (bChangedMode && bTurningInPlace && AnticipatedFloor.IsSet())
+        {
+            SwingFoot = FMath::FindDeltaAngleDegrees(EntrancePose.Floor.Rotator().Yaw,
+                AnticipatedFloor->Rotator().Yaw) < 0.0 ? 0 : 1;
+        }
+        else if (!bFirst)
+        {
+            SwingFoot = 1 - SwingFoot;
+        }
+        FootSwingStart = PlantedFeet[SwingFoot];
+        FootSwingStartYaw = PlantedFootYaw[SwingFoot];
         EntranceStep = Step;
     }
+    const int32 Support = 1 - SwingFoot;
+    const double Sign = SwingFoot == 0 ? -1.0 : 1.0;
+    if (bNewStep || (Phase < 0.10 && AnticipatedFloor.IsSet()))
+    {
+        const FTransform Landing = AnticipatedFloor.IsSet() && AnticipatedFloor->IsValid() ? AnticipatedFloor.GetValue()
+            : FTransform(Floor.GetRotation(), Floor.GetLocation() + Floor.GetUnitAxis(EAxis::X)
+                * (bTurningInPlace ? 0.0 : WalkingStepCm * (1.12 - Phase)));
+        FootSwingEnd = Landing.TransformPosition(FVector(0.0, Sign * EntranceHalfStance, 0.0));
+        FootSwingEnd.Z = Floor.GetLocation().Z;
+        const FVector LandingRight = Landing.GetUnitAxis(EAxis::Y);
+        const double FootLane = ((FootSwingEnd - PlantedFeet[Support]) | LandingRight) * Sign;
+        FootSwingEnd += LandingRight * (Sign * FMath::Max(0.0, MinimumFootLane + 4.0 - FootLane));
+        FootSwingEndYaw = ShoeYaw(Landing.GetRotation(), SwingFoot);
+    }
+
+    const double Swing = FMath::SmoothStep(0.10, 0.91, Phase);
+    EntrancePose.Feet[SwingFoot] = FMath::Lerp(FootSwingStart, FootSwingEnd, Swing);
+    EntrancePose.FootYaw[SwingFoot] = FQuat::Slerp(FootSwingStartYaw, FootSwingEndYaw, Swing);
+    EntrancePose.Feet[Support] = PlantedFeet[Support];
+    EntrancePose.FootYaw[Support] = PlantedFootYaw[Support];
+
+    // The pelvis can lag a tight heading change until the next foot is planted on its proper side.
+    const FVector BetweenFeet = EntrancePose.Feet[1] - EntrancePose.Feet[0];
+    const double Width = BetweenFeet.Size2D();
+    if (Width > UE_SMALL_NUMBER)
+    {
+        const double StanceYaw = BetweenFeet.Rotation().Yaw - 90.0;
+        const double MaxYaw = FMath::RadiansToDegrees(FMath::Acos(FMath::Min(1.0, MinimumFootLane / Width)));
+        const double Difference = FMath::FindDeltaAngleDegrees(StanceYaw, Floor.Rotator().Yaw);
+        if (FMath::Abs(Difference) > MaxYaw)
+        {
+            Floor.SetRotation(FRotator(0.0, StanceYaw + FMath::Clamp(Difference, -MaxYaw, MaxYaw), 0.0).Quaternion());
+        }
+    }
+
+    const double Lift = FMath::Sin(PI * FMath::SmoothStep(0.10, 0.91, Phase));
+    const double Moving = FMath::SmoothStep(0.0, 0.26, MotionWeight);
+    TargetFootLift[SwingFoot] = (bTurningInPlace ? 3.9 : 5.2) * Lift * Moving;
+    TargetFootPitch[SwingFoot] = bTurningInPlace ? 0.0 : -12.0 * FMath::Sin(2.0 * PI * Swing) * Lift * Moving;
+    TargetFootLift[Support] = 0.0;
+    TargetFootPitch[Support] = 0.0;
+    // A newly planted shoe must start its support phase fully on the floor.
+    if (bNewStep && !bChangedMode)
+    {
+        EntrancePose.FootLift[Support] = 0.0;
+        EntrancePose.FootPitch[Support] = 0.0;
+    }
+    TargetWalkWeight = FMath::Clamp(MotionWeight, 0.0, 1.0);
     EntrancePose.Floor = Floor;
-    EntrancePose.MotionWeight = FMath::Clamp(MotionWeight, 0.0, 1.0);
+    EntrancePose.bTurning = bTurningInPlace;
     EntrancePose.Peek = FMath::Clamp(PeekAlpha, 0.0, 1.0);
     EntrancePose.Wave = FMath::Clamp(WaveAlpha, 0.0, 1.0);
     EntrancePose.DoorHandle = DoorHandle.IsSet() && !DoorHandle->ContainsNaN() ? DoorHandle : TOptional<FVector>{};
-    EntrancePose.StepPhase = Travel * PI;
+    EntrancePose.StepPhase = (Phase + SwingFoot) * PI;
     SetWorldLocationAndRotation(Floor.GetLocation(), Floor.GetRotation());
-
-    const double Swing = FMath::SmoothStep(0.10, 0.96, Phase);
-    const double Lift = 7.4 * EntrancePose.MotionWeight * FMath::Sin(Swing * PI);
-    EntrancePose.Feet[SwingSide] = FMath::Lerp(FootSwingStart, FootSwingEnd, Swing) + FVector(0.0, 0.0, Lift);
-    EntrancePose.FootYaw[SwingSide] = FQuat::Slerp(FootSwingStartYaw, FootSwingEndYaw, Swing);
-    EntrancePose.Feet[1 - SwingSide] = PlantedFeet[1 - SwingSide];
-    EntrancePose.FootYaw[1 - SwingSide] = PlantedFootYaw[1 - SwingSide];
     MotionRig->Entrance = EntrancePose;
 }
 
@@ -859,6 +928,12 @@ void UPillowStarsCompanion::FinishEntranceStanding()
     bStanding = true;
     bEntering = false;
     EntrancePose.DoorHandle.Reset();
+    TargetWalkWeight = 0.0;
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        TargetFootLift[Side] = 0.0;
+        TargetFootPitch[Side] = 0.0;
+    }
     GestureCooldown = 3.0f;
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion finished arrival and stayed standing."));
 }
@@ -869,6 +944,13 @@ void UPillowStarsCompanion::ResetEntrance()
     bArrivalSitting = false;
     bStanding = false;
     EntranceStep = INDEX_NONE;
+    SwingFoot = 0;
+    TargetWalkWeight = 0.0;
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        TargetFootLift[Side] = 0.0;
+        TargetFootPitch[Side] = 0.0;
+    }
     EntrancePose = FPillowCompanionEntrancePose{};
     if (MotionRig)
     {
@@ -1370,17 +1452,16 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     {
         const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds);
         EntrancePose.Elapsed += Step;
+        EntrancePose.MotionWeight = FMath::FInterpConstantTo(EntrancePose.MotionWeight, TargetWalkWeight, Step, 4.4);
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            EntrancePose.FootLift[Side] = FMath::FInterpConstantTo(EntrancePose.FootLift[Side], TargetFootLift[Side], Step, 58.0);
+            EntrancePose.FootPitch[Side] = FMath::FInterpConstantTo(EntrancePose.FootPitch[Side], TargetFootPitch[Side], Step, 160.0);
+        }
         if (bStanding)
         {
             EntrancePose.Peek = FMath::FInterpConstantTo(EntrancePose.Peek, 0.0, Step, 3.6);
             EntrancePose.Wave = FMath::FInterpConstantTo(EntrancePose.Wave, 0.0, Step, 3.6);
-            EntrancePose.MotionWeight = FMath::FInterpConstantTo(EntrancePose.MotionWeight, 0.0, Step, 3.6);
-            if (EntranceStep != INDEX_NONE)
-            {
-                // Finish the swinging shoe's last short descent without moving the planted shoe.
-                FVector& SwingFoot = EntrancePose.Feet[EntranceStep % 2];
-                SwingFoot.Z = FMath::FInterpConstantTo(SwingFoot.Z, EntrancePose.Floor.GetLocation().Z, Step, 42.0);
-            }
         }
         if (bArrivalSitting)
         {

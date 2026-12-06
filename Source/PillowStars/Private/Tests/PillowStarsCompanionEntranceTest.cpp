@@ -63,24 +63,51 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     const FVector InitialRight = Rig->GetBoneLocation(RightFoot);
     const FQuat InitialRightFacing = Rig->GetBoneQuaternion(RightFoot);
     const double InitialLeftHeight = Rig->GetBoneLocation(LeftFoot).Z;
-    for (int32 Distance = 1; Distance <= 13; ++Distance)
+    for (int32 Distance = 1; Distance <= 20; ++Distance)
     {
         Walk(Distance);
     }
     TestTrue(TEXT("The first shoe lifts while the opposite shoe retains its planted position and facing"),
         Rig->GetBoneLocation(RightFoot).Equals(InitialRight, 1.0) && Rig->GetBoneLocation(LeftFoot).Z > InitialLeftHeight + 3.0
         && InitialRightFacing.AngularDistance(Rig->GetBoneQuaternion(RightFoot)) < FMath::DegreesToRadians(0.15));
-    for (int32 Distance = 14; Distance <= 27; ++Distance)
+    for (int32 Distance = 21; Distance <= 40; ++Distance)
     {
         Walk(Distance);
     }
     const FVector LeftPlanted = Rig->GetBoneLocation(LeftFoot);
-    for (int32 Distance = 28; Distance <= 40; ++Distance)
+    for (int32 Distance = 41; Distance <= 60; ++Distance)
     {
         Walk(Distance);
     }
     TestTrue(TEXT("The next planted foot remains fixed while the other lifts"),
         Rig->GetBoneLocation(LeftFoot).Equals(LeftPlanted, 1.0) && Rig->GetBoneLocation(RightFoot).Z > InitialRight.Z + 3.0);
+
+    // The room route can approach the mattress from the opposite direction of the eventual seat.
+    const FVector TurnCenter(60.0, 0.0, 0.0);
+    double MinimumWidth = TNumericLimits<double>::Max();
+    double MaximumHeadingJump = 0.0;
+    double PriorHeading = Companion->GetComponentRotation().Yaw;
+    for (int32 Frame = 0; Frame <= 126; ++Frame)
+    {
+        const double Progress = Frame / 126.0;
+        const double LogicalStep = FMath::Min(Progress * 3.0, 2.99999);
+        const double PlantProgress = (FMath::FloorToDouble(LogicalStep) + 1.0) / 3.0;
+        const auto HeadingAt = [](double Fraction) { return 104.0 * FMath::SmoothStep(0.0, 1.0, Fraction); };
+        const FTransform Floor(FRotator(0.0, HeadingAt(Progress), 0.0), TurnCenter);
+        const FTransform Plant(FRotator(0.0, HeadingAt(PlantProgress), 0.0), TurnCenter);
+        Companion->SetDoorEntranceFrame(Floor, (2.0 + LogicalStep) * UPillowStarsCompanion::WalkingStepCm,
+            0.42, 0.0, 0.0, {}, true, Plant);
+        Tick();
+        const FVector Between = Rig->GetBoneLocation(RightFoot) - Rig->GetBoneLocation(LeftFoot);
+        MinimumWidth = FMath::Min(MinimumWidth, Between | Companion->GetRightVector());
+        const double Heading = Companion->GetComponentRotation().Yaw;
+        MaximumHeadingJump = FMath::Max(MaximumHeadingJump, FMath::Abs(FMath::FindDeltaAngleDegrees(PriorHeading, Heading)));
+        PriorHeading = Heading;
+    }
+    TestTrue(FString::Printf(TEXT("During the bedside turn the ankles keep their left-right order (%.1f cm)"), MinimumWidth),
+        MinimumWidth > 8.0);
+    TestTrue(FString::Printf(TEXT("The turn has no heading snap (%.1f degrees max per frame)"), MaximumHeadingJump),
+        MaximumHeadingJump < 4.5 && FMath::Abs(FMath::FindDeltaAngleDegrees(PriorHeading, 104.0)) < 4.0);
 
     Companion->FinishEntranceStanding();
     for (int32 Frame = 0; Frame < 25; ++Frame) { Tick(); }
@@ -89,7 +116,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("The standing arrival can be clicked with the head target"), !Companion->IsEntering() && Companion->IsStanding()
         && Companion->GetActionAnchor(Head) && Companion->RayHit(Viewer, Head - Viewer, Distance) && Distance > 0.0);
 
-    const FTransform Seat(FVector(8.0, 0.0, 52.0));
+    const FTransform Seat(FRotator(0.0, 104.0, 0.0), TurnCenter - FRotator(0.0, 104.0, 0.0).Vector() * 32.0
+        + FVector(0.0, 0.0, 52.0));
     const FVector BeforeSitHips = Rig->GetBoneLocation(Hips);
     Companion->BeginArrivalSit(Seat, {});
     Tick();

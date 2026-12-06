@@ -12,4 +12,7 @@ struct FPillowStarsEntrancePath
     bool Build(const FPillowStarsDoorway& Door, const TOptional<FVector>& Destination,
         TConstArrayView<FPillowStarsBedOccluder> Obstacles, double UnitsPerCentimeter);
     FVector Sample(double Distance, FVector& Direction) const;
+
+private:
+    TArray<FVector> WalkingPoints;
 };

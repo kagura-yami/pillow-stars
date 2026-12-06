@@ -25,6 +25,8 @@ struct FPillowCompanionEntrancePose
     FTransform Floor = FTransform::Identity;
     FVector Feet[2]{};
     FQuat FootYaw[2]{FQuat::Identity, FQuat::Identity};
+    double FootLift[2]{};
+    double FootPitch[2]{};
     TOptional<FVector> DoorHandle;
     double StepPhase = 0.0;
     double Elapsed = 0.0;
@@ -32,6 +34,7 @@ struct FPillowCompanionEntrancePose
     double Peek = 0.0;
     double Wave = 0.0;
     double Sit = 0.0;
+    bool bTurning = false;
 };
 
 UCLASS()
@@ -76,6 +79,7 @@ private:
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
+    int32 HipsIndex = INDEX_NONE;
     int32 NeckIndex = INDEX_NONE;
     int32 ChestIndex = INDEX_NONE;
     int32 SpineIndex = INDEX_NONE;
@@ -106,11 +110,14 @@ class UPillowStarsCompanion : public USceneComponent
     GENERATED_BODY()
 
 public:
+    static constexpr double WalkingStepCm = 40.0;
+
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     bool BeginDoorEntrance(const FTransform& FloorPose);
     void SetDoorEntranceFrame(const FTransform& FloorPose, double TravelCm, double MotionWeight, double PeekAlpha,
-        double WaveAlpha, const TOptional<FVector>& DoorHandle = {});
+        double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
+        const TOptional<FTransform>& AnticipatedFloor = {});
     void BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed);
     void FinishEntranceStanding();
     bool IsEntering() const { return bEntering; }
@@ -188,7 +195,11 @@ private:
     bool bStanding = false;
     bool bAutonomous = false;
     int32 EntranceStep = INDEX_NONE;
+    int32 SwingFoot = 0;
     FPillowCompanionEntrancePose EntrancePose;
+    double TargetFootLift[2]{};
+    double TargetFootPitch[2]{};
+    double TargetWalkWeight = 0.0;
     FVector FootSwingStart = FVector::ZeroVector;
     FVector FootSwingEnd = FVector::ZeroVector;
     FQuat FootSwingStartYaw = FQuat::Identity;

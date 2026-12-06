@@ -66,6 +66,59 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         }
         return true;
     };
+    const auto Finish = [this, &Door, &ClearSegment, &OnRoomSide, UnitsPerCentimeter]()
+    {
+        // Keep the first segment straight through the door and round only clear corners in the room.
+        WalkingPoints = {Points[0], Points[1]};
+        for (int32 Index = 2; Index + 1 < Points.Num(); ++Index)
+        {
+            FVector Corner = Points[Index];
+            const bool bHallwayEnd = Door.RoomApproach.IsSet() && FVector::DistSquared2D(Corner, *Door.RoomApproach) < 1.0;
+            if (bHallwayEnd)
+            {
+                // Enter the room a little farther before easing around the doorway's inside wall.
+                const FVector LaterCorner = Corner + (Corner - Points[Index - 1]).GetSafeNormal() * (12.0 * UnitsPerCentimeter);
+                if (ClearSegment(Corner, LaterCorner) && ClearSegment(LaterCorner, Points[Index + 1]))
+                {
+                    Corner = LaterCorner;
+                }
+            }
+            const FVector Incoming = Corner - Points[Index - 1];
+            const FVector Outgoing = Points[Index + 1] - Corner;
+            const double Radius = FMath::Min3((bHallwayEnd ? 28.0 : 42.0) * UnitsPerCentimeter,
+                Incoming.Size() * 0.32, Outgoing.Size() * 0.32);
+            const FVector Start = Corner - Incoming.GetSafeNormal() * Radius;
+            const FVector End = Corner + Outgoing.GetSafeNormal() * Radius;
+            TArray<FVector, TInlineAllocator<9>> Arc{Start};
+            bool bClear = Radius > 3.0 * UnitsPerCentimeter && ClearSegment(WalkingPoints.Last(), Start);
+            for (int32 SampleIndex = 1; bClear && SampleIndex <= 8; ++SampleIndex)
+            {
+                const double T = static_cast<double>(SampleIndex) / 8.0;
+                const FVector Point = FMath::Lerp(FMath::Lerp(Start, Corner, T), FMath::Lerp(Corner, End, T), T);
+                bClear = OnRoomSide(Point) && ClearSegment(Arc.Last(), Point);
+                Arc.Add(Point);
+            }
+            bClear = bClear && ClearSegment(End, Points[Index + 1]);
+            if (bClear)
+            {
+                WalkingPoints.Append(Arc);
+            }
+            else
+            {
+                WalkingPoints.Add(Points[Index]);
+            }
+        }
+        if (Points.Num() > 2)
+        {
+            WalkingPoints.Add(Points.Last());
+        }
+        Length = 0.0;
+        for (int32 Index = 1; Index < WalkingPoints.Num(); ++Index)
+        {
+            Length += FVector::Distance(WalkingPoints[Index - 1], WalkingPoints[Index]);
+        }
+        return true;
+    };
     if (!ClearSegment(Start, AcrossThreshold))
     {
         return false;
@@ -73,7 +126,6 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
 
     Points = {Start, AcrossThreshold};
     ThresholdDistance = FVector::Distance(Start, AcrossThreshold);
-    Length = ThresholdDistance;
     FVector Inside = AcrossThreshold;
     if (Door.RoomApproach.IsSet())
     {
@@ -81,23 +133,24 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         const double ApproachDistance = FVector::Distance(Inside, Approach);
         if (!OnRoomSide(Approach) || !ClearSegment(Inside, Approach))
         {
+            *this = {};
             return false;
         }
         if (ApproachDistance > UnitsPerCentimeter)
         {
             Points.Add(Approach);
-            Length += ApproachDistance;
             Inside = Approach;
         }
     }
     if (!Destination.IsSet())
     {
-        return true;
+        return Finish();
     }
 
     const FVector End = OnFloor(Destination.GetValue());
     if (!OnRoomSide(End))
     {
+        *this = {};
         return false;
     }
     if (ClearSegment(Inside, End))
@@ -105,9 +158,8 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         if (FVector::Distance(Inside, End) > UnitsPerCentimeter)
         {
             Points.Add(End);
-            Length += FVector::Distance(Inside, End);
         }
-        return true;
+        return Finish();
     }
 
     // The clearance corners form a small visibility graph when furniture blocks the straight walk.
@@ -170,6 +222,7 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
 
     if (Previous[1] == INDEX_NONE || Cost[1] > 950.0 * UnitsPerCentimeter)
     {
+        *this = {};
         return false;
     }
     TArray<int32> Reverse;
@@ -181,22 +234,22 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
     {
         Points.Add(Nodes[Reverse[Index]]);
     }
-    Length += Cost[1];
-    return true;
+    return Finish();
 }
 
 FVector FPillowStarsEntrancePath::Sample(double Distance, FVector& Direction) const
 {
-    for (int32 Index = 1; Index < Points.Num(); ++Index)
+    const TArray<FVector>& Route = WalkingPoints.IsEmpty() ? Points : WalkingPoints;
+    for (int32 Index = 1; Index < Route.Num(); ++Index)
     {
-        const FVector Offset = Points[Index] - Points[Index - 1];
+        const FVector Offset = Route[Index] - Route[Index - 1];
         const double Segment = Offset.Length();
-        if (Segment > UE_SMALL_NUMBER && (Distance <= Segment || Index == Points.Num() - 1))
+        if (Segment > UE_SMALL_NUMBER && (Distance <= Segment || Index == Route.Num() - 1))
         {
             Direction = Offset / Segment;
-            return Points[Index - 1] + Offset * FMath::Clamp(Distance / Segment, 0.0, 1.0);
+            return Route[Index - 1] + Offset * FMath::Clamp(Distance / Segment, 0.0, 1.0);
         }
         Distance -= Segment;
     }
-    return Points.IsEmpty() ? FVector::ZeroVector : Points.Last();
+    return Route.IsEmpty() ? FVector::ZeroVector : Route.Last();
 }

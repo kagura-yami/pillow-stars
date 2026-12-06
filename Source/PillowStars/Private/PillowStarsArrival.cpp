@@ -22,6 +22,10 @@ namespace
 {
 constexpr double ReachSeconds = 1.48;
 constexpr double CloseSeconds = 1.30;
+constexpr double WalkSpeed = 74.0;
+constexpr double WalkAcceleration = 132.0;
+constexpr double GreetingSeconds = 0.92;
+constexpr double TurnStepSeconds = 0.60;
 constexpr double RestDelay = 74.0;
 constexpr double RayReach = 420.0;
 }
@@ -199,33 +203,20 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
 
     if (Arrival.bWalking)
     {
-        const double Remaining = Arrival.Path.Length - Arrival.Travel;
-        const double Pace = (0.38 + 0.62 * FMath::SmoothStep(ReachSeconds, ReachSeconds + 0.46, Arrival.Elapsed))
-            * (0.26 + 0.74 * FMath::SmoothStep(0.0, 46.0 * Unit, Remaining));
-        const double NextTravel = FMath::Min(Arrival.Travel + 107.0 * Unit * Step * Pace, Arrival.Path.Length);
-        FVector Facing = Arrival.FloorPose.GetUnitAxis(EAxis::X);
-        const FVector Next = Arrival.Path.Sample(NextTravel, Facing);
-        const double CurrentViewerDistance = FVector::Dist2D(Arrival.FloorPose.GetLocation(), Viewer);
-        const double NextViewerDistance = FVector::Dist2D(Next, Viewer);
-        const bool bBlocked = NextViewerDistance < 44.0 * Unit && NextViewerDistance < CurrentViewerDistance;
-        const bool bInside = Arrival.Travel >= Arrival.Path.ThresholdDistance;
-        Arrival.BlockedTime = bBlocked ? Arrival.BlockedTime + Step : 0.0;
-        const bool bStopBeforeViewer = bInside && Arrival.BlockedTime > 2.8;
-        if (!bBlocked)
+        using EPhase = FDoorArrival::EPhase;
+        constexpr double StepLength = UPillowStarsCompanion::WalkingStepCm;
+        Arrival.PhaseSeconds += Step;
+        const auto ChangePhase = [&Arrival](EPhase Phase)
         {
-            Arrival.Travel = NextTravel;
-            const bool bFinishing = Arrival.Seat.IsSet() && Remaining < 46.0 * Unit;
-            const FVector Look = bFinishing ? Arrival.Seat->GetUnitAxis(EAxis::X) : Facing;
-            const FRotator Turn = FMath::RInterpConstantTo(Arrival.FloorPose.Rotator(), Look.Rotation(), Step, 185.0);
-            Arrival.FloorPose = FTransform(Turn, Next);
-        }
-        const double Wave = FMath::SmoothStep(0.28, 0.64, Arrival.Elapsed - ReachSeconds)
-            * (1.0 - FMath::SmoothStep(1.36, 2.22, Arrival.Elapsed - ReachSeconds));
-        Companion->SetDoorEntranceFrame(Arrival.FloorPose, Arrival.Travel / Unit, bBlocked ? 0.0 : Pace, 0.0, Wave);
-        if (Arrival.Travel >= Arrival.Path.Length - UE_SMALL_NUMBER || bStopBeforeViewer)
+            Arrival.Phase = Phase;
+            Arrival.PhaseSeconds = 0.0;
+            Arrival.TurnSteps = 0;
+            Arrival.Speed = 0.0;
+        };
+        const auto FinishWalk = [this, &Arrival](bool bSit)
         {
             Arrival.bWalking = false;
-            if (Arrival.Seat.IsSet() && !bStopBeforeViewer)
+            if (bSit)
             {
                 Companion->BeginArrivalSit(Arrival.Seat.GetValue(), CurrentBedOccluder);
                 Purr->SetWorldLocation(Arrival.Seat->GetLocation());
@@ -237,7 +228,138 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 Companion->FinishEntranceStanding();
             }
             UE_LOG(LogPillowArrival, Display, TEXT("Doorway walk ended at %s (%s)."), *Arrival.FloorPose.GetLocation().ToString(),
-                Arrival.Seat.IsSet() && !bStopBeforeViewer ? TEXT("bedside") : TEXT("standing"));
+                bSit ? TEXT("bedside") : TEXT("standing"));
+        };
+
+        if (Arrival.Phase == EPhase::Greet)
+        {
+            const double Wave = FMath::SmoothStep(0.05, 0.23, Arrival.PhaseSeconds)
+                * (1.0 - FMath::SmoothStep(0.53, GreetingSeconds, Arrival.PhaseSeconds));
+            Companion->SetDoorEntranceFrame(Arrival.FloorPose, Arrival.Travel / Unit + Arrival.StepClockOffset, 0.0, 0.0, Wave * 0.72);
+            if (Arrival.PhaseSeconds >= GreetingSeconds)
+            {
+                if (Arrival.Path.Length > Arrival.Travel + UE_SMALL_NUMBER)
+                {
+                    ChangePhase(EPhase::FaceRoom);
+                }
+                else
+                {
+                    FinishWalk(false);
+                }
+            }
+        }
+        else if (Arrival.Phase == EPhase::FaceRoom || Arrival.Phase == EPhase::FaceBed)
+        {
+            const bool bFaceBed = Arrival.Phase == EPhase::FaceBed;
+            if (Arrival.TurnSteps == 0)
+            {
+                FVector Facing = Arrival.FloorPose.GetUnitAxis(EAxis::X);
+                Arrival.Path.Sample(Arrival.Travel + 18.0 * Unit, Facing);
+                const double TargetYaw = bFaceBed ? Arrival.Seat->Rotator().Yaw : Facing.Rotation().Yaw;
+                Arrival.TurnStartYaw = Arrival.FloorPose.Rotator().Yaw;
+                Arrival.TurnAngle = FRotator::NormalizeAxis(TargetYaw - Arrival.TurnStartYaw);
+                if (FMath::Abs(Arrival.TurnAngle) < 8.0)
+                {
+                    if (bFaceBed)
+                    {
+                        FinishWalk(true);
+                    }
+                    else
+                    {
+                        ChangePhase(EPhase::Walk);
+                    }
+                }
+                else
+                {
+                    Arrival.TurnSteps = FMath::CeilToInt(FMath::Abs(Arrival.TurnAngle) / 43.0);
+                }
+            }
+            if (Arrival.TurnSteps > 0)
+            {
+                const double TurnProgress = FMath::Min(Arrival.PhaseSeconds / (Arrival.TurnSteps * TurnStepSeconds), 1.0);
+                const double StartClock = FMath::CeilToDouble((Arrival.Travel / Unit + Arrival.StepClockOffset) / StepLength) * StepLength;
+                const double StepIndex = FMath::Min(TurnProgress * Arrival.TurnSteps, Arrival.TurnSteps - 0.00001);
+                const double NextProgress = (FMath::FloorToDouble(StepIndex) + 1.0) / Arrival.TurnSteps;
+                const auto RotationAt = [&Arrival](double Progress)
+                {
+                    return FRotator(0.0, Arrival.TurnStartYaw + Arrival.TurnAngle * FMath::SmoothStep(0.0, 1.0, Progress), 0.0);
+                };
+                Arrival.FloorPose.SetRotation(RotationAt(TurnProgress).Quaternion());
+                const FTransform FootTarget(RotationAt(NextProgress), Arrival.FloorPose.GetLocation());
+                Companion->SetDoorEntranceFrame(Arrival.FloorPose, StartClock + StepIndex * StepLength,
+                    0.42, 0.0, 0.0, {}, true, FootTarget);
+                if (TurnProgress >= 1.0)
+                {
+                    if (bFaceBed)
+                    {
+                        FinishWalk(true);
+                    }
+                    else
+                    {
+                        Arrival.StepClockOffset = StartClock + Arrival.TurnSteps * StepLength - Arrival.Travel / Unit;
+                        ChangePhase(EPhase::Walk);
+                    }
+                }
+            }
+        }
+        else
+        {
+            const bool bCrossing = Arrival.Phase == EPhase::CrossThreshold;
+            const double StopAt = bCrossing ? Arrival.Path.ThresholdDistance : Arrival.Path.Length;
+            const double Remaining = FMath::Max(0.0, StopAt - Arrival.Travel);
+            FVector Facing = Arrival.FloorPose.GetUnitAxis(EAxis::X);
+            const FVector LookAhead = Arrival.Path.Sample(FMath::Min(Arrival.Travel + 34.0 * Unit, StopAt), Facing);
+            const FVector Look = (LookAhead - Arrival.FloorPose.GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Facing);
+            const double BendAngle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Look | Facing, -1.0, 1.0)));
+            const double CornerSpeed = FMath::Lerp(WalkSpeed, 22.0, FMath::SmoothStep(12.0, 50.0, BendAngle));
+            const double BrakingSpeed = FMath::Sqrt(2.0 * WalkAcceleration * Remaining / Unit);
+            const double WishSpeed = FMath::Min(CornerSpeed, BrakingSpeed);
+            Arrival.Speed = FMath::FInterpConstantTo(Arrival.Speed, WishSpeed, Step, WalkAcceleration);
+
+            const double NextTravel = FMath::Min(Arrival.Travel + Arrival.Speed * Unit * Step, StopAt);
+            const FVector Next = Arrival.Path.Sample(NextTravel, Facing);
+            const double CurrentViewerDistance = FVector::Dist2D(Arrival.FloorPose.GetLocation(), Viewer);
+            const double NextViewerDistance = FVector::Dist2D(Next, Viewer);
+            const bool bBlocked = NextViewerDistance < 44.0 * Unit && NextViewerDistance < CurrentViewerDistance;
+            Arrival.BlockedTime = bBlocked ? Arrival.BlockedTime + Step : 0.0;
+            if (bBlocked)
+            {
+                Arrival.Speed = 0.0;
+            }
+            else
+            {
+                Arrival.Travel = NextTravel;
+                const FVector HeadingAhead = Arrival.Path.Sample(FMath::Min(Arrival.Travel + 12.0 * Unit, StopAt), Facing);
+                const FVector HeadingDirection = (HeadingAhead - Next).GetSafeNormal2D(UE_SMALL_NUMBER, Facing);
+                const FRotator Heading = FMath::RInterpConstantTo(Arrival.FloorPose.Rotator(), HeadingDirection.Rotation(), Step, 115.0);
+                Arrival.FloorPose = FTransform(Heading, Next);
+            }
+            const double StepClock = Arrival.Travel / Unit + Arrival.StepClockOffset;
+            const double NextPlant = (1.12 - FMath::Frac(StepClock / StepLength)) * StepLength;
+            FVector PlantDirection = Facing;
+            const FVector PlantLocation = Arrival.Path.Sample(FMath::Min(Arrival.Travel + NextPlant * Unit, StopAt), PlantDirection);
+            const FTransform PlantPose(PlantDirection.Rotation(), PlantLocation);
+            Companion->SetDoorEntranceFrame(Arrival.FloorPose, StepClock, Arrival.Speed / WalkSpeed, 0.0, 0.0, {}, false, PlantPose);
+
+            if (!bCrossing && Arrival.BlockedTime > 2.8)
+            {
+                FinishWalk(false);
+            }
+            else if (Arrival.Travel >= StopAt - UE_SMALL_NUMBER)
+            {
+                if (bCrossing)
+                {
+                    ChangePhase(EPhase::Greet);
+                }
+                else if (Arrival.Seat.IsSet())
+                {
+                    ChangePhase(EPhase::FaceBed);
+                }
+                else
+                {
+                    FinishWalk(false);
+                }
+            }
         }
     }
 
