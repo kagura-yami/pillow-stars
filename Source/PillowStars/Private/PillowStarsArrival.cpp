@@ -22,8 +22,8 @@ namespace
 {
 constexpr double ReachSeconds = 1.48;
 constexpr double CloseSeconds = 1.30;
-constexpr double WalkSpeed = 74.0;
-constexpr double WalkAcceleration = 132.0;
+constexpr double WalkSpeed = 56.0;
+constexpr double WalkAcceleration = 107.0;
 constexpr double GreetingSeconds = 0.92;
 constexpr double TurnStepSeconds = 0.60;
 constexpr double RestDelay = 74.0;

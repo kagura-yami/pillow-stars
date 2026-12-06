@@ -29,6 +29,8 @@ struct FPillowCompanionEntrancePose
     double FootPitch[2]{};
     TOptional<FVector> DoorHandle;
     double StepPhase = 0.0;
+    double StrideProgress = 0.0;
+    int32 SwingSide = 0;
     double Elapsed = 0.0;
     double MotionWeight = 0.0;
     double Peek = 0.0;
@@ -110,7 +112,7 @@ class UPillowStarsCompanion : public USceneComponent
     GENERATED_BODY()
 
 public:
-    static constexpr double WalkingStepCm = 40.0;
+    static constexpr double WalkingStepCm = 31.0;
 
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);

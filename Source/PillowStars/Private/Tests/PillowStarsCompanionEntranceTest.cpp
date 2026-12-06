@@ -39,6 +39,10 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
 
     const FName LeftFoot(TEXT("J_Bip_L_Foot"));
     const FName RightFoot(TEXT("J_Bip_R_Foot"));
+    const FName LeftKnee(TEXT("J_Bip_L_LowerLeg"));
+    const FName RightKnee(TEXT("J_Bip_R_LowerLeg"));
+    const FName LeftHip(TEXT("J_Bip_L_UpperLeg"));
+    const FName RightHip(TEXT("J_Bip_R_UpperLeg"));
     const FName RightHand(TEXT("J_Bip_R_Hand"));
     const FName Hips(TEXT("J_Bip_C_Hips"));
     const FName HeadBone(TEXT("J_Bip_C_Head"));
@@ -63,27 +67,70 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     const FVector InitialRight = Rig->GetBoneLocation(RightFoot);
     const FQuat InitialRightFacing = Rig->GetBoneQuaternion(RightFoot);
     const double InitialLeftHeight = Rig->GetBoneLocation(LeftFoot).Z;
-    for (int32 Distance = 1; Distance <= 20; ++Distance)
+    const int32 Stride = static_cast<int32>(UPillowStarsCompanion::WalkingStepCm);
+    const int32 MidStride = Stride / 2;
+    for (int32 Distance = 1; Distance <= MidStride; ++Distance)
     {
         Walk(Distance);
     }
     TestTrue(TEXT("The first shoe lifts while the opposite shoe retains its planted position and facing"),
         Rig->GetBoneLocation(RightFoot).Equals(InitialRight, 1.0) && Rig->GetBoneLocation(LeftFoot).Z > InitialLeftHeight + 3.0
         && InitialRightFacing.AngularDistance(Rig->GetBoneQuaternion(RightFoot)) < FMath::DegreesToRadians(0.15));
-    for (int32 Distance = 21; Distance <= 40; ++Distance)
+    for (int32 Distance = MidStride + 1; Distance <= Stride; ++Distance)
     {
         Walk(Distance);
     }
     const FVector LeftPlanted = Rig->GetBoneLocation(LeftFoot);
-    for (int32 Distance = 41; Distance <= 60; ++Distance)
+    for (int32 Distance = Stride + 1; Distance <= Stride + MidStride; ++Distance)
     {
         Walk(Distance);
     }
     TestTrue(TEXT("The next planted foot remains fixed while the other lifts"),
         Rig->GetBoneLocation(LeftFoot).Equals(LeftPlanted, 1.0) && Rig->GetBoneLocation(RightFoot).Z > InitialRight.Z + 3.0);
 
+    const int32 ReachDistance = 2 * Stride + FMath::RoundToInt(0.61 * Stride);
+    for (int32 Distance = Stride + MidStride + 1; Distance <= ReachDistance; ++Distance)
+    {
+        Walk(Distance);
+    }
+    const auto KneeBend = [Rig](FName Hip, FName Knee, FName Foot)
+    {
+        const FVector Upper = (Rig->GetBoneLocation(Knee) - Rig->GetBoneLocation(Hip)).GetSafeNormal();
+        const FVector Lower = (Rig->GetBoneLocation(Foot) - Rig->GetBoneLocation(Knee)).GetSafeNormal();
+        return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Upper | Lower, -1.0, 1.0)));
+    };
+    const FVector Rear = Rig->GetBoneLocation(RightFoot);
+    const FVector Front = Rig->GetBoneLocation(LeftFoot);
+    const FVector Waist = Rig->GetBoneLocation(Hips);
+    const double RearBend = KneeBend(RightHip, RightKnee, RightFoot);
+    const double FrontBend = KneeBend(LeftHip, LeftKnee, LeftFoot);
+    const FVector RearLeg = Rig->GetBoneLocation(RightHip) - Rear;
+    const double RearTilt = FMath::RadiansToDegrees(FMath::Atan2(RearLeg.Size2D(), RearLeg.Z));
+    TestTrue(FString::Printf(TEXT("At reach, the waist stays over the shoe in profile, with the rear leg vertical and long (%.1fcm, %.1f tilt, %.1f bend)"),
+        FMath::Abs(Waist.X - Rear.X), RearTilt, RearBend), FMath::Abs(Waist.X - Rear.X) < 5.5 && RearTilt < 5.0 && RearBend < 17.0);
+    TestTrue(FString::Printf(TEXT("The front knee extends before heel contact (%.1fcm forward, %.1fcm high, %.1f degrees)"),
+        Front.X - Rear.X, Front.Z - Rear.Z, FrontBend), Front.X - Rear.X > 23.0 && Front.Z > Rear.Z + 1.0 && FrontBend < 18.0);
+
+    double MaximumWaistStep = 0.0;
+    FVector PreviousWaist = Waist;
+    const int32 TurnDistance = 3 * Stride;
+    for (int32 Distance = ReachDistance + 1; Distance <= TurnDistance; ++Distance)
+    {
+        Walk(Distance);
+        const FVector CurrentWaist = Rig->GetBoneLocation(Hips);
+        MaximumWaistStep = FMath::Max(MaximumWaistStep, FVector::Dist2D(CurrentWaist, PreviousWaist));
+        PreviousWaist = CurrentWaist;
+    }
+    TestTrue(FString::Printf(TEXT("The waist transfers continuously after the leading shoe plants (%.1fcm per frame)"), MaximumWaistStep),
+        MaximumWaistStep < 4.2 && PreviousWaist.X - Waist.X > 12.0);
+
     // The room route can approach the mattress from the opposite direction of the eventual seat.
-    const FVector TurnCenter(60.0, 0.0, 0.0);
+    const FVector TurnCenter(TurnDistance, 0.0, 0.0);
+    for (int32 Frame = 0; Frame < 22; ++Frame)
+    {
+        Companion->SetDoorEntranceFrame(FTransform(TurnCenter), TurnDistance, 0.0, 0.0, 0.0);
+        Tick();
+    }
     double MinimumWidth = TNumericLimits<double>::Max();
     double MaximumHeadingJump = 0.0;
     double PriorHeading = Companion->GetComponentRotation().Yaw;
@@ -95,7 +142,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         const auto HeadingAt = [](double Fraction) { return 104.0 * FMath::SmoothStep(0.0, 1.0, Fraction); };
         const FTransform Floor(FRotator(0.0, HeadingAt(Progress), 0.0), TurnCenter);
         const FTransform Plant(FRotator(0.0, HeadingAt(PlantProgress), 0.0), TurnCenter);
-        Companion->SetDoorEntranceFrame(Floor, (2.0 + LogicalStep) * UPillowStarsCompanion::WalkingStepCm,
+        Companion->SetDoorEntranceFrame(Floor, (3.0 + LogicalStep) * UPillowStarsCompanion::WalkingStepCm,
             0.42, 0.0, 0.0, {}, true, Plant);
         Tick();
         const FVector Between = Rig->GetBoneLocation(RightFoot) - Rig->GetBoneLocation(LeftFoot);
