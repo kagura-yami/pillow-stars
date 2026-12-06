@@ -9,7 +9,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsBedPosePlacementTest, "PillowStars.
 
 bool FPillowStarsBedPosePlacementTest::RunTest(const FString& Parameters)
 {
+    using PillowStarsBedPosePlacement::ContainsLyingPose;
     using PillowStarsBedPosePlacement::TryResolveLying;
+    using PillowStarsBedPosePlacement::TryResolveSeatOnMattress;
 
     FPillowStarsBedOccluder Mattress;
     Mattress.Center = FVector(70.0, 185.0, -220.0);
@@ -39,6 +41,32 @@ bool FPillowStarsBedPosePlacementTest::RunTest(const FString& Parameters)
     const FVector ViewerNearEnd = Mattress.Center + LongerAxis * 140.0 + FVector::UpVector * 90.0;
     TestTrue(TEXT("The feet follow the longer axis of a rotated mattress"),
         TryResolveLying(Mattress, ViewerNearEnd, 100.0, Pose, Support, Facing) && Facing.Equals(LongerAxis));
+    const FTransform Fitted(Facing.Rotation(), Support);
+    TestTrue(TEXT("The fitted pose is fully supported by the mattress"), ContainsLyingPose(Mattress, Pose, Fitted, 100.0));
+    FTransform Diagonal(FRotator(0.0, Facing.Rotation().Yaw + 45.0, 0.0), Support);
+    TestFalse(TEXT("A centered pose with an out-of-bounds corner is rejected"), ContainsLyingPose(Mattress, Pose, Diagonal, 100.0));
+    FTransform ByHeadboard = Fitted;
+    ByHeadboard.AddToTranslation(LongerAxis * 30.0);
+    TestFalse(TEXT("A pose crossing the headboard end is rejected"), ContainsLyingPose(Mattress, Pose, ByHeadboard, 100.0));
+    FTransform AboveMattress = Fitted;
+    AboveMattress.AddToTranslation(FVector::UpVector * 12.0);
+    TestFalse(TEXT("A floating pose is rejected even when its footprint fits"), ContainsLyingPose(Mattress, Pose, AboveMattress, 100.0));
+
+    const FVector MattressTop = Mattress.Center + FVector::UpVector * Mattress.HalfExtents.Z;
+    const FVector SideViewer = MattressTop + Mattress.Outward * 106.0 + FVector::UpVector * 65.0;
+    const FVector HitAtCorner = MattressTop + Mattress.Outward * 69.0 + LongerAxis * 106.0 - FVector::UpVector * 5.0;
+    FVector EdgeSeat = FVector::ZeroVector;
+    FVector EdgeFacing = FVector::ZeroVector;
+    TestTrue(TEXT("A hit just beyond a long-side corner clamps inboard at mattress height"),
+        TryResolveSeatOnMattress(Mattress, HitAtCorner, SideViewer, 100.0, EdgeSeat, EdgeFacing)
+        && EdgeSeat.Equals(MattressTop + Mattress.Outward * 56.0 + LongerAxis * 70.0)
+        && EdgeFacing.Equals(Mattress.Outward));
+    TestFalse(TEXT("A hit far from the mattress does not snap to it"),
+        TryResolveSeatOnMattress(Mattress, HitAtCorner + Mattress.Outward * 40.0, SideViewer, 100.0, EdgeSeat, EdgeFacing));
+    TestFalse(TEXT("An interior hit is not interpreted as a bedside edge"),
+        TryResolveSeatOnMattress(Mattress, MattressTop, SideViewer, 100.0, EdgeSeat, EdgeFacing));
+    TestFalse(TEXT("The far side does not override the viewer's bedside edge"),
+        TryResolveSeatOnMattress(Mattress, MattressTop - Mattress.Outward * 66.0, SideViewer, 100.0, EdgeSeat, EdgeFacing));
 
     Mattress.HalfExtents.Y = 80.0;
     TestTrue(TEXT("A two centimeter total overhang fits within the length tolerance"),

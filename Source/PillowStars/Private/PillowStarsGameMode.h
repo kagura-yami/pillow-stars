@@ -71,6 +71,7 @@ public:
     bool IsPlacingCompanion() const { return BedsidePlaneZ.IsSet(); }
     bool IsPlacingLyingPose() const { return IsPlacingCompanion() && PlacementPose != EPillowCompanionPose::Seated; }
     bool IsCompanionLying() const;
+    bool IsBedTooSmallForLying() const { return bBedTooSmallForLying; }
     bool IsControlVisible(EPillowControl Control) const;
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
@@ -122,7 +123,9 @@ private:
     void RequestSceneScan();
     void UpdateSceneScan();
     bool TryPlaceScannedCompanion();
+    bool TryPlaceSimulatorCompanion();
     void PlaceCompanionOrOpenBedside();
+    void PlaceConfirmedBedsideSeat();
     bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed = nullptr,
         FPillowStarsBedOccluder* OutMattress = nullptr) const;
     void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr,
@@ -232,7 +235,7 @@ private:
     bool bCompanion = false;
     bool bBedsideViewValid = true;
     EPillowCompanionPose PlacementPose = EPillowCompanionPose::Seated;
-    bool bLyingUsesBedOcclusion = false;
+    bool bBedTooSmallForLying = false;
     TOptional<double> BedsidePlaneZ;
     double BedsideStartEyeZ = 0.0;
     TOptional<FVector> ConfirmedBedsideSeat;

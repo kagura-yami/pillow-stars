@@ -1,6 +1,7 @@
 #if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
 
 #include "PillowStarsGameMode.h"
+#include "PillowStarsBedPosePlacement.h"
 #include "PillowStarsCompanion.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsGoodnight.h"
@@ -194,6 +195,37 @@ struct FPillowStarsPanelTestAccess
         Pawn.InvalidateBedsidePlacement();
         Test.TestFalse(TEXT("Reference-space invalidation clears the companion and stored seat"),
             Pawn.IsCompanionOn() || Pawn.Companion->IsPlaced() || Pawn.ConfirmedBedsideSeat.IsSet());
+
+        FPillowStarsBedOccluder Mattress;
+        Mattress.Center = Eye + FVector(200.0, 200.0, -80.0);
+        Mattress.HalfExtents = FVector(90.0, 68.0, 12.0);
+        const FVector MattressEdge = Mattress.Center + FVector(25.0, -68.0, 12.0);
+        const FVector SnappedSeat = MattressEdge + FVector(0.0, 10.0, 0.0);
+        Pawn.PlaceCompanion(SnappedSeat, -FVector::RightVector, &Mattress, &Mattress);
+        Pawn.ToggleBedsidePlacement();
+        Point(Pawn, Eye, MattressEdge - FVector(0.0, 40.0, 0.0), true);
+        Test.TestTrue(TEXT("A ray outside a known mattress cannot replace its seat"), Pawn.IsPlacingCompanion()
+            && Pawn.Companion->GetComponentLocation().Equals(SnappedSeat, 0.1));
+        Point(Pawn, Eye, MattressEdge, true);
+        Test.TestTrue(TEXT("A valid edge pick keeps the known mattress and surface height"), !Pawn.IsPlacingCompanion()
+            && Pawn.CurrentMattress.Center.Equals(Mattress.Center)
+            && Pawn.Companion->GetComponentLocation().Equals(SnappedSeat, 0.1));
+
+        Pawn.ToggleCompanion();
+        Pawn.ToggleCompanion();
+        Test.TestTrue(TEXT("Toggling the companion preserves the mattress attached to the manual seat"),
+            Pawn.IsCompanionOn() && Pawn.CurrentMattress.IsValid() && Pawn.CurrentMattress.Center.Equals(Mattress.Center));
+
+        const FVector OriginalView = Pawn.View->GetComponentLocation();
+        Pawn.View->SetWorldLocation(Mattress.Center + FVector(0.0, 0.0, 20.0));
+        Pawn.CurrentLyingPose.Emplace(FRotator::ZeroRotator, Mattress.Center + FVector(140.0, 0.0, 90.0));
+        Pawn.RequestCompanionPose(EPillowCompanionPose::Side);
+        Test.TestTrue(TEXT("Near the bed, an out-of-bounds cache is refitted on the mattress rather than entering ray placement"),
+            !Pawn.IsPlacingCompanion() && Pawn.IsCompanionLying() && Pawn.CurrentLyingPose.IsSet()
+            && PillowStarsBedPosePlacement::ContainsLyingPose(Mattress, Pawn.Companion->GetLyingBounds(),
+                Pawn.CurrentLyingPose.GetValue(), Pawn.GetWorldSettings()->WorldToMeters));
+        Pawn.View->SetWorldLocation(OriginalView);
+        Pawn.InvalidateBedsidePlacement();
     }
 
     static void PlaceCompanionPreview(APillowStarsPawn& Pawn, const FVector& Eye, const FVector& Seat, bool bShowBed)

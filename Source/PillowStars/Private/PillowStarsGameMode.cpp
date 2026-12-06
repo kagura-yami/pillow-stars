@@ -632,22 +632,40 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         if (IsPlacingLyingPose())
         {
             const FBox& Bounds = Companion->GetLyingBounds();
+            const FVector SeatOutward = CurrentSeatedPose.GetUnitAxis(EAxis::X);
+            const FVector BedLength = FVector::CrossProduct(FVector::UpVector, SeatOutward);
+            const FVector ToCenter = CandidateEdge - CurrentSeatedPose.GetLocation();
+            const double Inward = -(ToCenter | SeatOutward);
+            const double MinimumInward = FMath::Max(0.0, Bounds.GetExtent().Y - PillowStarsBedsidePlacement::SeatInset);
+            const double EndView = (Eye - CandidateEdge) | BedLength;
+            // Without a scan, accept a bed-center pick inward of the calibrated long edge.
+            // The viewpoint may choose the end, but it cannot rotate the pose across the bed.
+            bSeatTargeted = !CurrentMattress.IsValid() && Bounds.IsValid && Inward >= MinimumInward
+                && Inward <= Bounds.GetSize().Y + PillowStarsBedsidePlacement::SeatInset
+                && FMath::Abs(ToCenter | BedLength) <= Bounds.GetExtent().X
+                && FMath::Abs(EndView) >= 0.5 * FVector::Dist2D(Eye, CandidateEdge);
+            CandidateFacing = EndView >= 0.0 ? BedLength : -BedLength;
             const FVector Across = FVector::CrossProduct(FVector::UpVector, CandidateFacing);
             CandidateSeat = CandidateEdge - CandidateFacing * Bounds.GetCenter().X - Across * Bounds.GetCenter().Y;
-            CandidateSeat.Z += 0.75 - Bounds.Min.Z;
+            CandidateSeat.Z += 0.0075 * GetWorldSettings()->WorldToMeters - Bounds.Min.Z;
+        }
+        else if (CurrentMattress.IsValid())
+        {
+            bSeatTargeted = PillowStarsBedPosePlacement::TryResolveSeatOnMattress(CurrentMattress, CandidateEdge, Eye,
+                GetWorldSettings()->WorldToMeters, CandidateSeat, CandidateFacing);
         }
         else
         {
             CandidateSeat = CandidateEdge - CandidateFacing * PillowStarsBedsidePlacement::SeatInset;
         }
-        bSeatTargeted = Companion->HasPlacementClearance(CandidateSeat, CandidateFacing, Eye, IsPlacingLyingPose());
+        bSeatTargeted = bSeatTargeted
+            && Companion->HasPlacementClearance(CandidateSeat, CandidateFacing, Eye, IsPlacingLyingPose());
     }
     HoveredControl = Hit.Control;
     if (bSeatTargeted && bPressed && !bImmediateGrab)
     {
         if (IsPlacingLyingPose())
         {
-            bLyingUsesBedOcclusion = false;
             CurrentLyingPose.Emplace(CandidateFacing.Rotation(), CandidateSeat);
             ApplyCompanionPose(CurrentLyingPose.GetValue(), PlacementPose);
         }
@@ -655,7 +673,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         {
             ConfirmedBedsideSeat = CandidateSeat;
             ConfirmedBedsideFacing = CandidateFacing;
-            PlaceCompanion(CandidateSeat, CandidateFacing);
+            PlaceConfirmedBedsideSeat();
         }
     }
     if (bPressed && !bPanelPressActive && Hit.bOnPanel)
@@ -901,7 +919,7 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
         const EPillowCompanionPose Pose = Control == EPillowControl::CompanionSide ? EPillowCompanionPose::Side : EPillowCompanionPose::Prone;
         return bCompanion && !IsPlacingCompanion() && Companion->SupportsPose(Pose);
     }
-    return !PillowPanelLayout::IsBedsideHeightControl(Control) || IsPlacingCompanion();
+    return !PillowPanelLayout::IsBedsideHeightControl(Control) || (IsPlacingCompanion() && !CurrentMattress.IsValid());
 }
 
 bool APillowStarsPawn::IsCompanionLying() const
@@ -1207,7 +1225,7 @@ void APillowStarsPawn::ToggleCompanion()
 
     if (bOS6Preview && bDeviceXR && bBedsideViewValid && !ConfirmedBedsideSeat.IsSet() && !IsPlacingCompanion())
     {
-        if (TryPlaceScannedCompanion())
+        if (TryPlaceSimulatorCompanion() || TryPlaceScannedCompanion())
         {
             return;
         }
@@ -1311,20 +1329,14 @@ bool APillowStarsPawn::TryPlaceScannedCompanion()
 
 void APillowStarsPawn::PlaceCompanionOrOpenBedside()
 {
-    FVector Seat;
-    FVector Facing;
-    FPillowStarsBedOccluder Bed;
-    FPillowStarsBedOccluder Mattress;
     if (ConfirmedBedsideSeat.IsSet())
     {
-        PlaceCompanion(ConfirmedBedsideSeat.GetValue(), ConfirmedBedsideFacing);
+        PlaceConfirmedBedsideSeat();
     }
     else if (bDeviceXR)
     {
-        if (TryGetSimulatorBedSeat(Seat, Facing, &Bed, &Mattress))
+        if (TryPlaceSimulatorCompanion())
         {
-            PlaceCompanion(Seat, Facing, &Bed, &Mattress);
-            UE_LOG(LogPillowPanel, Display, TEXT("Companion placed at the calibrated simulator bedroom fixture."));
             return;
         }
         if (!Panel->IsVisible())
@@ -1340,8 +1352,38 @@ void APillowStarsPawn::PlaceCompanionOrOpenBedside()
     {
         const FVector Eye = View->GetComponentLocation();
         const FRotator Heading(0.0, View->GetComponentRotation().Yaw, 0.0);
-        Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
+        const FVector Seat = Eye + Heading.RotateVector(FVector(170.0, 56.0, -68.0));
         PlaceCompanion(Seat, Eye - Seat);
+    }
+}
+
+bool APillowStarsPawn::TryPlaceSimulatorCompanion()
+{
+    FVector Seat;
+    FVector Facing;
+    FPillowStarsBedOccluder Bed;
+    FPillowStarsBedOccluder Mattress;
+    if (!TryGetSimulatorBedSeat(Seat, Facing, &Bed, &Mattress) || !Mattress.IsValid())
+    {
+        return false;
+    }
+    PlaceCompanion(Seat, Facing, &Bed, &Mattress);
+    UE_LOG(LogPillowPanel, Display, TEXT("Companion placed at the calibrated simulator bedroom fixture."));
+    return true;
+}
+
+void APillowStarsPawn::PlaceConfirmedBedsideSeat()
+{
+    const FPillowStarsBedOccluder Mattress = CurrentMattress;
+    const FPillowStarsBedOccluder Bed = CurrentBedOccluder;
+    const TOptional<uint32> ScanGeneration = ActiveBedScanGeneration;
+    const FVector FootDirection = CurrentLyingPose.IsSet() ? CurrentLyingPose->GetUnitAxis(EAxis::X) : PreferredFootDirection;
+    PlaceCompanion(ConfirmedBedsideSeat.GetValue(), ConfirmedBedsideFacing,
+        Bed.IsValid() ? &Bed : nullptr, Mattress.IsValid() ? &Mattress : nullptr);
+    if (Mattress.IsValid())
+    {
+        PreferredFootDirection = FootDirection;
+        ActiveBedScanGeneration = ScanGeneration;
     }
 }
 
@@ -1366,13 +1408,21 @@ void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
     BedsideStartEyeZ = View->GetComponentLocation().Z;
     FVector SimulatorSeat;
     FVector SimulatorFacing;
-    const double InitialHeight = TryGetSimulatorBedSeat(SimulatorSeat, SimulatorFacing) ? SimulatorSeat.Z : BedsideStartEyeZ - 68.0;
+    if (!CurrentMattress.IsValid() && TryGetSimulatorBedSeat(SimulatorSeat, SimulatorFacing, &CurrentBedOccluder, &CurrentMattress)
+        && CurrentMattress.IsValid())
+    {
+        PreferredFootDirection = FVector::CrossProduct(FVector::UpVector, CurrentMattress.Outward);
+        bUsingXRBedSeat = true;
+    }
     const double MattressHeight = CurrentMattress.IsValid()
         ? CurrentMattress.Center.Z + CurrentMattress.HalfExtents.Z : CurrentSeatedPose.GetLocation().Z;
-    BedsidePlaneZ = Pose != EPillowCompanionPose::Seated ? MattressHeight
-        : (ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat.GetValue().Z : InitialHeight);
+    BedsidePlaneZ = CurrentMattress.IsValid() || Pose != EPillowCompanionPose::Seated ? MattressHeight
+        : (ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat->Z : BedsideStartEyeZ - 68.0);
 #if PLATFORM_ANDROID
-    BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+    if (GEngine->XRSystem.IsValid())
+    {
+        BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+    }
 #endif
     Panel->RequestRenderUpdate();
 }
@@ -1407,16 +1457,31 @@ void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
     }
 
     const FVector Eye = View->GetComponentLocation();
-    FVector Position;
-    FVector Facing;
-    if (!CurrentLyingPose.IsSet() && PillowStarsBedPosePlacement::TryResolveLying(CurrentMattress, Eye,
-        GetWorldSettings()->WorldToMeters, Companion->GetLyingBounds(), Position, Facing, PreferredFootDirection))
+    if (CurrentMattress.IsValid())
     {
-        CurrentLyingPose.Emplace(Facing.Rotation(), Position);
-        bLyingUsesBedOcclusion = true;
+        const double WorldToMeters = GetWorldSettings()->WorldToMeters;
+        const FBox& Bounds = Companion->GetLyingBounds();
+        if (!CurrentLyingPose.IsSet() || !PillowStarsBedPosePlacement::ContainsLyingPose(CurrentMattress, Bounds,
+            CurrentLyingPose.GetValue(), WorldToMeters))
+        {
+            CurrentLyingPose.Reset();
+            FVector Position;
+            FVector Facing;
+            if (!PillowStarsBedPosePlacement::TryResolveLying(CurrentMattress, Eye, WorldToMeters, Bounds,
+                Position, Facing, PreferredFootDirection))
+            {
+                bBedTooSmallForLying = true;
+                Panel->RequestRenderUpdate();
+                return;
+            }
+            CurrentLyingPose.Emplace(Facing.Rotation(), Position);
+            PreferredFootDirection = Facing;
+        }
+        // Proximity affects visibility. It does not replace a fitted mattress placement with a ray hit.
+        ApplyCompanionPose(CurrentLyingPose.GetValue(), Pose);
+        return;
     }
-    if (CurrentLyingPose.IsSet() && Companion->HasPlacementClearance(CurrentLyingPose->GetLocation(),
-        CurrentLyingPose->GetUnitAxis(EAxis::X), Eye, true))
+    if (CurrentLyingPose.IsSet())
     {
         ApplyCompanionPose(CurrentLyingPose.GetValue(), Pose);
         return;
@@ -1436,7 +1501,7 @@ void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
 
 void APillowStarsPawn::AdjustBedsideHeight(double Delta)
 {
-    if (IsPlacingCompanion())
+    if (IsPlacingCompanion() && !CurrentMattress.IsValid())
     {
         BedsidePlaneZ = FMath::Clamp(BedsidePlaneZ.GetValue() + Delta, BedsideStartEyeZ - 125.0, BedsideStartEyeZ + 30.0);
     }
@@ -1462,9 +1527,9 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
     const FPillowStarsBedOccluder* Mattress)
 {
     ActiveBedScanGeneration.Reset();
-    bUsingXRBedSeat = Bed != nullptr;
+    bUsingXRBedSeat = Bed != nullptr || Mattress != nullptr;
 #if PLATFORM_ANDROID
-    if (bUsingXRBedSeat)
+    if (bUsingXRBedSeat && GEngine->XRSystem.IsValid())
     {
         BedsideTrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
     }
@@ -1474,7 +1539,7 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
     PreferredFootDirection = Mattress ? FVector::CrossProduct(FVector::UpVector, Mattress->Outward) : FVector::ZeroVector;
     CurrentSeatedPose = FTransform(Facing.GetSafeNormal2D().Rotation(), Seat);
     CurrentLyingPose.Reset();
-    bLyingUsesBedOcclusion = false;
+    bBedTooSmallForLying = false;
     ApplyCompanionPose(CurrentSeatedPose, EPillowCompanionPose::Seated, true);
 }
 
@@ -1482,16 +1547,14 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
 {
     BedsidePlaneZ.Reset();
     bCompanion = true;
-    const FPillowStarsBedOccluder Bed = Pose == EPillowCompanionPose::Seated || bLyingUsesBedOcclusion
-        ? CurrentBedOccluder : FPillowStarsBedOccluder{};
     if (bImmediatePlacement)
     {
         Companion->Place(Placement.GetLocation(), Placement.GetUnitAxis(EAxis::X));
-        Companion->SetBedOccluder(Bed);
+        Companion->SetBedOccluder(CurrentBedOccluder);
     }
     else
     {
-        Companion->TransitionTo(Placement, Pose, Bed);
+        Companion->TransitionTo(Placement, Pose, CurrentBedOccluder);
     }
     Purr->SetWorldLocation(Placement.GetLocation());
     StartTrack(Purr, true);
@@ -1502,10 +1565,15 @@ void APillowStarsPawn::ClearCompanion()
 {
     bCompanion = false;
     bUsingXRBedSeat = false;
-    ActiveBedScanGeneration.Reset();
-    CurrentBedOccluder = {};
-    CurrentMattress = {};
+    if (!ConfirmedBedsideSeat.IsSet())
+    {
+        ActiveBedScanGeneration.Reset();
+        CurrentBedOccluder = {};
+        CurrentMattress = {};
+        PreferredFootDirection = FVector::ZeroVector;
+    }
     CurrentLyingPose.Reset();
+    bBedTooSmallForLying = false;
     Companion->Clear();
 }
 
