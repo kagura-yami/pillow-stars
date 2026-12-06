@@ -42,6 +42,8 @@ private:
     TArray<int32> HeadAndNeckBones;
     TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
     FPillowStarsBodyPhysics BodyPhysics;
+    FPillowStarsHandPressure HandPressure;
+    FPillowHandDeflection HandDeflection;
     FQuat BodyRotation = FQuat::Identity;
     FVector BodySlide = FVector::ZeroVector;
     FPillowStarsBedOccluder ContactMattress;

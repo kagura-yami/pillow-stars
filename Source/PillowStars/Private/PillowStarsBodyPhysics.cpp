@@ -2,6 +2,51 @@
 
 namespace
 {
+constexpr double PhysicsStep = 0.005;
+constexpr double MetersPerUnit = 0.01;
+// Approximate segment masses informed by the ReflexBody skill11b mass distribution.
+// The lever arms come from the current companion pose. Stiffness and travel are tuned for bed support.
+constexpr double HeadNeckMass = 3.0;
+constexpr double TorsoArmMass = 17.0;
+
+double JointInertia(double Mass, double RadiusOfGyration, const FVector& LeverArm)
+{
+    return Mass * (FMath::Square(RadiusOfGyration) + LeverArm.SquaredLength());
+}
+
+void IntegrateJoint(FVector& Angle, FVector& Velocity, FVector Torque, double Inertia,
+    double Stiffness, double Degrees, bool bYawOnly)
+{
+    if (bYawOnly)
+    {
+        Torque = FVector(0.0, 0.0, Torque.Z);
+    }
+    const double Damping = 1.9 * FMath::Sqrt(Stiffness * Inertia);
+    Velocity += PhysicsStep * (Torque - Angle * Stiffness - Velocity * Damping) / Inertia;
+    const FVector Integrated = Angle + Velocity * PhysicsStep;
+    const double Limit = FMath::DegreesToRadians(Degrees);
+    Angle = Integrated.GetClampedToMaxSize(Limit);
+    if (Integrated.SquaredLength() > FMath::Square(Limit))
+    {
+        const FVector Outward = Angle.GetSafeNormal();
+        Velocity -= Outward * FMath::Max(0.0, Velocity | Outward);
+    }
+}
+
+FVector ContactForce(const FPillowBodyProbe& Probe, const FVector& Center, double Radius)
+{
+    const FVector Offset = Center - Probe.Center;
+    const double Distance = Offset.Length();
+    if (Probe.Radius <= 0.0 || Distance <= UE_SMALL_NUMBER || Distance >= Radius + Probe.Radius)
+    {
+        return FVector::ZeroVector;
+    }
+    constexpr double ContactStiffness = 260.0;
+    const double ForceLimit = Probe.Radius <= 1.5 ? 12.0 : 30.0;
+    const double DepthMeters = (Radius + Probe.Radius - Distance) * MetersPerUnit;
+    return (Offset / Distance) * FMath::Min(DepthMeters * ContactStiffness, ForceLimit);
+}
+
 FQuat LimitRotation(const FQuat& Rotation, bool bYawOnly, double MaxAngle)
 {
     FVector Angles = Rotation.ToRotationVector();
@@ -61,6 +106,41 @@ double RemainingOverlap(const FQuat& Rotation, const FVector& Pivot, TConstArray
     }
     return Deepest;
 }
+}
+
+FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, const FVector& SpinePivot,
+    const FVector& NeckPivot, const FPillowBodySphere& Skull, const FPillowBodySphere& Chest,
+    TConstArrayView<FPillowBodyProbe> Hands, bool bLying)
+{
+    const FVector HeadLever = (Skull.Center - NeckPivot) * MetersPerUnit;
+    const FVector ChestLever = (Chest.Center - SpinePivot) * MetersPerUnit;
+    const double NeckInertia = JointInertia(HeadNeckMass, 0.095, HeadLever);
+    const double SpineInertia = JointInertia(TorsoArmMass, 0.15, ChestLever)
+        + JointInertia(HeadNeckMass, 0.095, (Skull.Center - SpinePivot) * MetersPerUnit);
+    PendingSeconds += FMath::Clamp(DeltaSeconds, 0.0, 0.06);
+    while (PendingSeconds >= PhysicsStep)
+    {
+        const FQuat Spine = FQuat::MakeFromRotationVector(SpineAngle);
+        const FQuat Neck = FQuat::MakeFromRotationVector(NeckAngle);
+        const FVector CurrentNeck = SpinePivot + Spine.RotateVector(NeckPivot - SpinePivot);
+        const FVector HeadCenter = CurrentNeck + Spine.RotateVector(Neck.RotateVector(Skull.Center - NeckPivot));
+        const FVector ChestCenter = SpinePivot + Spine.RotateVector(Chest.Center - SpinePivot);
+        FVector SpineTorque = FVector::ZeroVector;
+        FVector NeckTorque = FVector::ZeroVector;
+        for (const FPillowBodyProbe& Hand : Hands)
+        {
+            const FVector OnHead = ContactForce(Hand, HeadCenter, Skull.Radius);
+            const FVector OnChest = ContactForce(Hand, ChestCenter, Chest.Radius);
+            // Normal force is collinear with its center lever extension, so it has the same torque at the surface.
+            NeckTorque += ((HeadCenter - CurrentNeck) * MetersPerUnit).Cross(OnHead);
+            SpineTorque += ((HeadCenter - SpinePivot) * MetersPerUnit).Cross(OnHead)
+                + ((ChestCenter - SpinePivot) * MetersPerUnit).Cross(OnChest);
+        }
+        IntegrateJoint(NeckAngle, NeckVelocity, Spine.UnrotateVector(NeckTorque), NeckInertia, 5.5, bLying ? 4.0 : 12.0, bLying);
+        IntegrateJoint(SpineAngle, SpineVelocity, SpineTorque, SpineInertia, 48.0, bLying ? 4.0 : 12.0, bLying);
+        PendingSeconds -= PhysicsStep;
+    }
+    return {FQuat::MakeFromRotationVector(SpineAngle), FQuat::MakeFromRotationVector(NeckAngle)};
 }
 
 FVector ResolvePlanarViewOverlap(const FVector& Pivot, const FQuat& Rotation, TConstArrayView<FPillowBodySphere> Spheres,
@@ -135,13 +215,13 @@ FVector ResolvePlanarViewOverlap(const FVector& Pivot, const FQuat& Rotation, TC
 }
 
 FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
-    TConstArrayView<FPillowBodyProbe> Probes, bool bYawOnly, double MaxDegrees)
+    const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees)
 {
     const double MaxAngle = FMath::DegreesToRadians(MaxDegrees);
     if (DeltaSeconds > 0.0)
     {
         const double Frame = FMath::Min(DeltaSeconds, 0.06);
-        const int32 Steps = FMath::CeilToInt(Frame / 0.005);
+        const int32 Steps = FMath::CeilToInt(Frame / PhysicsStep);
         const double Step = Frame / Steps;
         FVector Angles = Rotation.ToRotationVector();
         for (int32 Index = 0; Index < Steps; ++Index)
@@ -152,24 +232,7 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
         Rotation = LimitRotation(FQuat::MakeFromRotationVector(Angles), bYawOnly, MaxAngle);
     }
 
-    // Palm and finger contacts are compliant. The headset gets the final non-penetration pass.
-    for (int32 ProbeIndex = 1; ProbeIndex < Probes.Num(); ++ProbeIndex)
-    {
-        const FPillowBodyProbe& Probe = Probes[ProbeIndex];
-        for (const FPillowBodySphere& Sphere : Spheres)
-        {
-            const FVector Lever = Rotation.RotateVector(Sphere.Center - Pivot);
-            const FVector Away = Pivot + Lever - Probe.Center;
-            const double Distance = Away.Length();
-            if (Probe.Radius > 0.0 && Distance > UE_SMALL_NUMBER && Distance < Sphere.Radius + Probe.Radius)
-            {
-                const double Depth = Sphere.Radius + Probe.Radius - Distance;
-                Separate(Rotation, AngularVelocity, Lever, Away / Distance, FMath::Min(Depth * 0.50, 5.0), bYawOnly, MaxAngle);
-            }
-        }
-    }
-
-    if (Probes.IsEmpty() || Probes[0].Radius <= 0.0 || Probes[0].Center.ContainsNaN())
+    if (Viewer.Radius <= 0.0 || Viewer.Center.ContainsNaN())
     {
         PreviousView.Reset();
         ViewNormals.Reset();
@@ -177,7 +240,6 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
         return Rotation;
     }
 
-    const FPillowBodyProbe& Viewer = Probes[0];
     const bool bCanSweep = PreviousView.IsSet() && PreviousCenters.Num() == Spheres.Num()
         && FVector::DistSquared(*PreviousView, Viewer.Center) < FMath::Square(100.0);
     if (!bCanSweep)

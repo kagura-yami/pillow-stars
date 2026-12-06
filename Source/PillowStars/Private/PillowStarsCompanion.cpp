@@ -193,6 +193,8 @@ void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const F
 void UPillowStarsCompanionRig::ResetBodyCollision()
 {
     BodyPhysics.Reset();
+    HandPressure.Reset();
+    HandDeflection = {};
     BodyRotation = FQuat::Identity;
     BodySlide = FVector::ZeroVector;
     BodyProbes.Reset();
@@ -273,17 +275,31 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
 
     const FTransform& ToWorld = GetComponentTransform();
     const FVector Pivot = ToWorld.TransformPosition(Pose[PivotIndex].GetLocation());
+    const FVector Neck = ToWorld.TransformPosition(Pose[NeckIndex].GetLocation());
     if (bBodySolvePending)
     {
         const FVector Head = ToWorld.TransformPosition(Pose[HeadIndex].GetLocation());
-        const FVector Neck = ToWorld.TransformPosition(Pose[NeckIndex].GetLocation());
         const FVector Chest = ToWorld.TransformPosition(Pose[ChestIndex].GetLocation());
         const FVector Skull = Head + (Head - Neck).GetSafeNormal() * HeadCenterFromJoint;
-        const FPillowBodySphere Spheres[] = {{Skull, SolidHeadRadius}, {Chest, SolidTorsoRadius}};
+        FPillowBodySphere Spheres[] = {{Skull, SolidHeadRadius}, {Chest, SolidTorsoRadius}};
+        if (!bHeadOnly)
+        {
+            TArray<FPillowBodyProbe, TInlineAllocator<4>> Hands;
+            for (int32 Index = 1; Index < BodyProbes.Num(); ++Index)
+            {
+                const FPillowBodyProbe& Hand = BodyProbes[Index];
+                // The sampled hand touched last frame's displayed pose, including the headset's retreat.
+                Hands.Add({Pivot + BodyRotation.UnrotateVector(Hand.Center - BodySlide - Pivot), Hand.Radius});
+            }
+            HandDeflection = HandPressure.Advance(BodyStepSeconds, Pivot, Neck, Spheres[0], Spheres[1], Hands, bBodyLying);
+            const FVector SkullAfterNeck = Neck + HandDeflection.Neck.RotateVector(Skull - Neck);
+            Spheres[0].Center = Pivot + HandDeflection.Spine.RotateVector(SkullAfterNeck - Pivot);
+            Spheres[1].Center = Pivot + HandDeflection.Spine.RotateVector(Chest - Pivot);
+        }
         const TConstArrayView<FPillowBodySphere> SolidParts(Spheres, bHeadOnly ? 1 : UE_ARRAY_COUNT(Spheres));
         const double MaxDegrees = bBodyLying ? 12.0 : (bHeadOnly ? 36.0 : 46.0);
         const FQuat PreviousRotation = BodyRotation;
-        BodyRotation = BodyPhysics.Advance(BodyStepSeconds, Pivot, SolidParts, BodyProbes, bBodyLying, MaxDegrees);
+        BodyRotation = BodyPhysics.Advance(BodyStepSeconds, Pivot, SolidParts, BodyProbes[0], bBodyLying, MaxDegrees);
         UpdateLyingSlide(ToWorld, Pivot, SolidParts);
         bBodySolvePending = false;
 #if !UE_BUILD_SHIPPING
@@ -297,18 +313,23 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
 #endif
     }
 
-    if (!BodyRotation.IsIdentity())
+    const auto ApplyJoint = [&](const FQuat& Rotation, const FVector& Joint, const TArray<int32>& Bones)
     {
-        const FQuat ComponentRotation = ToWorld.GetRotation().Inverse() * BodyRotation * ToWorld.GetRotation();
-        const TArray<int32>& MovedBones = bHeadOnly ? HeadAndNeckBones : UpperBodyBones;
-        for (const int32 Index : MovedBones)
+        if (Rotation.IsIdentity())
+        {
+            return;
+        }
+        const FQuat ComponentRotation = ToWorld.GetRotation().Inverse() * Rotation * ToWorld.GetRotation();
+        for (const int32 Index : Bones)
         {
             FTransform& Bone = Pose[Index];
             const FVector WorldLocation = ToWorld.TransformPosition(Bone.GetLocation());
-            Bone.SetLocation(ToWorld.InverseTransformPosition(Pivot + BodyRotation.RotateVector(WorldLocation - Pivot)));
+            Bone.SetLocation(ToWorld.InverseTransformPosition(Joint + Rotation.RotateVector(WorldLocation - Joint)));
             Bone.SetRotation(ComponentRotation * Bone.GetRotation());
         }
-    }
+    };
+    ApplyJoint(HandDeflection.Neck, Neck, HeadAndNeckBones);
+    ApplyJoint(BodyRotation * HandDeflection.Spine, Pivot, bHeadOnly ? HeadAndNeckBones : UpperBodyBones);
     if (!BodySlide.IsNearlyZero())
     {
         const FVector LocalSlide = ToWorld.InverseTransformVector(BodySlide);
