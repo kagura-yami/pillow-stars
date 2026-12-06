@@ -90,9 +90,21 @@ void Separate(FQuat& Rotation, FVector& AngularVelocity, const FVector& Lever, c
     }
 
     Axis /= MomentArm;
-    const double Angle = FMath::Min(Depth / MomentArm, FMath::DegreesToRadians(15.0));
-    Rotation = LimitRotation(FQuat(Axis, Angle) * Rotation, bYawOnly, MaxAngle);
-    AngularVelocity -= Axis * FMath::Min(AngularVelocity | Axis, 0.0);
+    double Angle = FMath::Min(Depth / MomentArm, FMath::DegreesToRadians(15.0));
+    const FVector LocalLever = Rotation.UnrotateVector(Lever);
+    for (int32 Attempt = 0; Attempt < 4; ++Attempt)
+    {
+        const FQuat Candidate = LimitRotation(FQuat(Axis, Angle) * Rotation, bYawOnly, MaxAngle);
+        const double Separation = (Candidate.RotateVector(LocalLever) - Lever) | Away;
+        if (Separation > 0.0 && (Separation <= 1.25 * Depth || Attempt == 3))
+        {
+            Rotation = Candidate;
+            AngularVelocity -= Axis * FMath::Min(AngularVelocity | Axis, 0.0);
+            return;
+        }
+        // The linearized correction can overstep near a joint's singular direction.
+        Angle *= Separation > Depth ? Depth / Separation : 0.5;
+    }
 }
 
 double RemainingOverlap(const FQuat& Rotation, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
@@ -144,8 +156,9 @@ FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, con
 }
 
 FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
-    const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees)
+    const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees, bool bUseFallback)
 {
+    const FQuat FrameStart = Rotation;
     const double MaxAngle = FMath::DegreesToRadians(MaxDegrees);
     if (DeltaSeconds > 0.0)
     {
@@ -163,14 +176,15 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
 
     if (Viewer.Radius <= 0.0 || Viewer.Center.ContainsNaN())
     {
-        PreviousView.Reset();
-        ViewNormals.Reset();
-        PreviousCenters.Reset();
+        ResetViewHistory();
         return Rotation;
     }
 
+    const double ViewTravel = PreviousView.IsSet() ? FVector::Distance(*PreviousView, Viewer.Center) : 0.0;
+    const double FrameSeconds = FMath::Clamp(DeltaSeconds, 1.0 / 120.0, 0.06);
+    const bool bHardCorrection = !PreviousView.IsSet() || ViewTravel >= FMath::Max(7.0, 390.0 * FrameSeconds);
     const bool bCanSweep = PreviousView.IsSet() && PreviousCenters.Num() == Spheres.Num()
-        && FVector::DistSquared(*PreviousView, Viewer.Center) < FMath::Square(100.0);
+        && ViewTravel < 100.0;
     if (!bCanSweep)
     {
         ViewNormals.Init(FVector::ZeroVector, Spheres.Num());
@@ -223,11 +237,13 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
     }
 
     // If a head-on lever has no usable moment arm, look for a feasible retreat about the same joint.
-    const double BestOverlap = RemainingOverlap(Rotation, Pivot, Spheres, Viewer);
-    if (BestOverlap > 0.5)
+    const double RemainingDepth = bUseFallback ? RemainingOverlap(Rotation, Pivot, Spheres, Viewer) : 0.0;
+    if (RemainingDepth > 0.5)
     {
         const FQuat Attempt = Rotation;
-        double BestCost = BestOverlap * 8.0;
+        const double HistoryWeight = bHardCorrection ? 3.0 : 12.0;
+        const double MinimumGain = bHardCorrection ? 0.01 : 0.12;
+        double BestCost = RemainingDepth * 8.0 + FrameStart.AngularDistance(Attempt) * HistoryWeight;
         const int32 DirectionCount = bYawOnly ? 2 : 12;
         for (int32 Direction = 0; Direction < DirectionCount; ++Direction)
         {
@@ -238,8 +254,9 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
             {
                 const FQuat Candidate(Axis, Fraction * MaxAngle);
                 const double Overlap = RemainingOverlap(Candidate, Pivot, Spheres, Viewer);
-                const double Cost = Overlap * 8.0 + Attempt.AngularDistance(Candidate) * 4.0;
-                if (Cost < BestCost)
+                const double Cost = Overlap * 8.0 + Attempt.AngularDistance(Candidate) * 4.0
+                    + FrameStart.AngularDistance(Candidate) * HistoryWeight;
+                if (RemainingDepth - Overlap >= MinimumGain && Cost < BestCost)
                 {
                     Rotation = Candidate;
                     BestCost = Cost;
@@ -248,6 +265,16 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
         }
     }
 
+    if (!bHardCorrection)
+    {
+        const double AllowedDegrees = FMath::Min(8.0, 95.0 * FrameSeconds + ViewTravel * 1.8);
+        const double AllowedAngle = FMath::DegreesToRadians(AllowedDegrees);
+        const double Correction = FrameStart.AngularDistance(Rotation);
+        if (Correction > AllowedAngle)
+        {
+            Rotation = FQuat::Slerp(FrameStart, Rotation, AllowedAngle / Correction);
+        }
+    }
     PreviousView = Viewer.Center;
     PreviousCenters.Reset(Spheres.Num());
     for (const FPillowBodySphere& Sphere : Spheres)
@@ -255,4 +282,11 @@ FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot
         PreviousCenters.Add(Pivot + Rotation.RotateVector(Sphere.Center - Pivot));
     }
     return Rotation;
+}
+
+void FPillowStarsBodyPhysics::ResetViewHistory()
+{
+    PreviousView.Reset();
+    PreviousCenters.Reset();
+    ViewNormals.Reset();
 }

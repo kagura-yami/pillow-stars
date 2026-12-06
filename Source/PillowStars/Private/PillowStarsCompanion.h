@@ -23,6 +23,7 @@ public:
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
         bool bTransitioning, bool bLying);
+    void HoldBodyCollision();
     void ResetBodyCollision();
     virtual void FinalizeBoneTransform() override;
 
@@ -117,6 +118,8 @@ private:
 
     bool bPlaced = false;
     bool bViewerTracked = false;
+    bool bViewRenderable = false;
+    float MissingViewSeconds = 0.0f;
     bool bShowPreview = false;
     bool bResting = false;
     bool bAuthoredEyesClosed = false;

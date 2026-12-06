@@ -59,6 +59,7 @@ constexpr double PalmRadius = 3.2;
 constexpr float RestVisibilityThreshold = 0.90f;
 constexpr float AuthoredFadeStart = 0.82f;
 constexpr float MaxPoseStepSeconds = 1.0f / 15.0f;
+constexpr float TrackingHoldSeconds = 0.16f;
 
 FRotator FaceViewer(const FVector& FacingDirection)
 {
@@ -203,6 +204,12 @@ void UPillowStarsCompanionRig::ResetBodyCollision()
     bBodySolvePending = false;
 }
 
+void UPillowStarsCompanionRig::HoldBodyCollision()
+{
+    // Cancel the pending update and keep both the published pose and the last valid contact history.
+    bBodySolvePending = false;
+}
+
 void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
 {
     const bool bHeadOnly = bProtectSupport || !Pose.IsValidIndex(SpineIndex);
@@ -243,7 +250,7 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
                 // A shallow encounter needs only the neck. Let the spine resolve deeper or chest contact.
                 const FVector NeckAfterHand = Pivot + HandDeflection.Spine.RotateVector(Neck - Pivot);
                 NeckRotation = NeckPhysics.Advance(BodyStepSeconds, NeckAfterHand, TConstArrayView<FPillowBodySphere>(Spheres, 1),
-                    BodyProbes[0], false, SeatedNeckTravelDegrees);
+                    BodyProbes[0], false, SeatedNeckTravelDegrees, false);
                 Spheres[0].Center = NeckAfterHand + NeckRotation.RotateVector(Spheres[0].Center - NeckAfterHand);
             }
         }
@@ -487,6 +494,8 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     }
     ResetHandReaction();
     bViewerTracked = false;
+    bViewRenderable = false;
+    MissingViewSeconds = 0.0f;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
     bResting = false;
@@ -593,6 +602,8 @@ void UPillowStarsCompanion::Clear()
     bPlaced = false;
     RequestedPose = CurrentPose = StepPose = EPillowCompanionPose::Seated;
     bViewerTracked = false;
+    bViewRenderable = false;
+    MissingViewSeconds = 0.0f;
     ResetHandReaction();
     if (MotionRig)
     {
@@ -838,7 +849,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         return;
     }
 
-    AdvancePoseTransition(DeltaSeconds);
+    const bool bWasTracked = bViewerTracked;
     bViewerTracked = bViewValid && !ViewOrigin.ContainsNaN();
 #if !UE_BUILD_SHIPPING
     if (UsesAuthoredModel())
@@ -846,7 +857,22 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         UpdateBedOcclusion();
     }
 #endif
-    if (!bViewerTracked || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
+    if (bViewerTracked)
+    {
+        bViewRenderable = true;
+        MissingViewSeconds = 0.0f;
+    }
+    else if (bViewRenderable)
+    {
+        if (bWasTracked && MotionRig)
+        {
+            MotionRig->HoldBodyCollision();
+        }
+        MissingViewSeconds += FMath::Max(0.0f, DeltaSeconds);
+        bViewRenderable = MissingViewSeconds < TrackingHoldSeconds;
+    }
+
+    if (!bViewRenderable || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
     {
         ResetHandReaction();
         if (MotionRig)
@@ -856,7 +882,13 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         UpdateVisibility();
         return;
     }
+    if (!bViewerTracked)
+    {
+        UpdateVisibility();
+        return;
+    }
 
+    AdvancePoseTransition(DeltaSeconds);
     ElapsedSeconds += DeltaSeconds;
     const float BlinkTime = FMath::Fmod(ElapsedSeconds, 7.3f);
     const float Blink = 1.0f - FMath::SmoothStep(0.0f, 0.14f, FMath::Abs(BlinkTime - 6.85f));
@@ -897,7 +929,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
 
 void UPillowStarsCompanion::UpdateVisibility()
 {
-    const bool bShowFigure = bPlaced && bViewerTracked && SessionVisibility > UE_KINDA_SMALL_NUMBER;
+    const bool bShowFigure = bPlaced && bViewRenderable && SessionVisibility > UE_KINDA_SMALL_NUMBER;
     if (Figure && Figure->IsVisible() != bShowFigure)
     {
         Figure->SetVisibility(bShowFigure, !UsesAuthoredModel());
@@ -925,12 +957,12 @@ void UPillowStarsCompanion::UpdateVisibility()
         if (MotionRig)
         {
             MotionRig->SetVisibility(bShowFigure);
-            MotionRig->SetComponentTickEnabled(bShowFigure);
+            MotionRig->SetComponentTickEnabled(bShowFigure && bViewerTracked);
         }
     }
     if (PreviewBed)
     {
-        const bool bShowBed = bPlaced && bViewerTracked && bShowPreview;
+        const bool bShowBed = bPlaced && bViewRenderable && bShowPreview;
         if (PreviewBed->IsVisible() != bShowBed)
         {
             PreviewBed->SetVisibility(bShowBed);

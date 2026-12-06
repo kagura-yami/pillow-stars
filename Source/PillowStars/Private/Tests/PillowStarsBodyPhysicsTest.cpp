@@ -51,6 +51,12 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
     TestTrue(FString::Printf(TEXT("A stationary nearby headset maintains %.2f cm of separation"), MinimumClearance),
         MinimumClearance >= Clearance - 0.4);
 
+    // Leaving tracking briefly should discard the sweep, while preserving the rendered pose on the return frame.
+    Physics.ResetViewHistory();
+    const FPillowBodyProbe ClearEye{FVector(65.0, 0.0, 60.0), EyeRadius};
+    TestTrue(TEXT("Discarding old tracking samples leaves the current physical pose intact"),
+        Physics.Advance(0.0, Pivot, Seated, ClearEye, false, SeatedLimit).Equals(Held, 0.0001));
+
     Eye.Center.X = 65.0;
     FQuat Returning = AdvanceSeat();
     TestTrue(TEXT("After the viewer backs away the head eases out of its contact pose"),
@@ -88,6 +94,40 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
     Physics.Reset();
     Eye.Center.X = 38.0;
     TestTrue(TEXT("Resetting after tracking loss consumes no stale probe sweep or pressure"), AdvanceSeat().IsIdentity());
+
+    FPillowStarsBodyPhysics GrazingPhysics;
+    FQuat PreviousGrazing = FQuat::Identity;
+    FVector PreviousRetreat = FVector::ZeroVector;
+    double MaxGrazingStep = 0.0;
+    double MinRetreatAlignment = 1.0;
+    FPillowBodyProbe GrazingEye{FVector::ZeroVector, EyeRadius};
+    for (int32 Frame = 0; Frame <= 90; ++Frame)
+    {
+        // Nearly collinear with the head lever. Sub-centimeter changes can move the
+        // cheapest discrete escape direction to either side of the head.
+        GrazingEye.Center = FVector(Frame % 2 == 0 ? 0.11 : -0.11,
+            0.17 * FMath::Sin(0.19 * Frame), FMath::Lerp(90.0, 79.0, FMath::Min(Frame / 50.0, 1.0)));
+        const double Step = Frame % 3 == 0 ? 0.011 : (Frame % 3 == 1 ? 0.024 : 0.016);
+        const FQuat Pose = GrazingPhysics.Advance(Step, Pivot, Seated, GrazingEye, false, SeatedLimit);
+        const FVector Retreat = RotateCenter(Head, Pose) - Head.Center;
+        MaxGrazingStep = FMath::Max(MaxGrazingStep, FMath::RadiansToDegrees(PreviousGrazing.AngularDistance(Pose)));
+        if (Retreat.SizeSquared2D() > 9.0 && PreviousRetreat.SizeSquared2D() > 9.0)
+        {
+            MinRetreatAlignment = FMath::Min(MinRetreatAlignment,
+                Retreat.GetSafeNormal2D() | PreviousRetreat.GetSafeNormal2D());
+        }
+        PreviousGrazing = Pose;
+        PreviousRetreat = Retreat;
+    }
+    TestTrue(FString::Printf(TEXT("Slow irregular grazing moves at most %.2f degrees per frame with no side flip"), MaxGrazingStep),
+        MaxGrazingStep < 3.0 && MinRetreatAlignment > 0.85);
+    TestTrue(TEXT("Smoothing a grazing encounter still clears the viewer at rest"),
+        FVector::Dist(RotateCenter(Head, PreviousGrazing), GrazingEye.Center) >= Clearance - 0.5);
+
+    FPillowStarsBodyPhysics NeckOnly;
+    const FPillowBodyProbe CenteredAbove{Head.Center + FVector(0.0, 0.0, Clearance - 4.0), EyeRadius};
+    TestTrue(TEXT("An optional neck solve can leave a singular contact for the outer body constraint"),
+        NeckOnly.Advance(FrameTime, FVector(0.0, 0.0, 47.0), Seated, CenteredAbove, false, 14.0, false).IsIdentity());
 
     const FPillowBodySphere Resting[] = {{FVector(44.0, 0.0, 18.0), Head.Radius}};
     Physics.Reset();

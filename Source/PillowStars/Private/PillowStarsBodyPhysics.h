@@ -40,7 +40,8 @@ class FPillowStarsBodyPhysics
 public:
     // Apply the swept hard headset constraint after the compliant hand solve.
     FQuat Advance(double DeltaSeconds, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
-        const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees);
+        const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees, bool bUseFallback = true);
+    void ResetViewHistory();
     void Reset() { *this = {}; }
 
 private:

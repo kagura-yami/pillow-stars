@@ -67,12 +67,12 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     const FVector Seat(15.0, -30.0, 60.0);
     Companion->Place(Seat, FVector::RightVector);
     const FBox& Bounds = Companion->GetSeatedBounds();
-    const auto LookFrom = [&](double Gap, bool bTracked = true)
+    const auto LookFrom = [&](double Gap, bool bTracked = true, float DeltaSeconds = 0.0f)
     {
         FVector EyeInPose = Bounds.GetCenter();
         EyeInPose.X = Bounds.Max.X + Gap;
         const FVector Eye = Awake->GetComponentTransform().TransformPosition(EyeInPose);
-        Companion->Advance(0.0f, Eye, bTracked);
+        Companion->Advance(DeltaSeconds, Eye, bTracked);
     };
     const auto Opacity = [&] { return Material->K2_GetScalarParameterValue(TEXT("CompanionFade")); };
     const auto AwakeVisible = [&] { return MotionRig ? MotionRig->IsVisible() : Awake->IsVisible(); };
@@ -146,10 +146,25 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Backing away preserves the same seat and full opacity"),
         Companion->GetComponentLocation().Equals(Seat) && AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
 
-    LookFrom(70.0, false);
-    TestTrue(TEXT("Tracking loss hides the mesh immediately"), !AwakeVisible() && FMath::IsNearlyZero(Opacity()));
+    bool bSteadyDuringGaps = true;
+    for (int32 Gap = 0; Gap < 4; ++Gap)
+    {
+        LookFrom(26.0, false, 0.085f);
+        bSteadyDuringGaps &= AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f);
+        LookFrom(70.0, true, 1.0f / 72.0f);
+        bSteadyDuringGaps &= AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f);
+    }
+    TestTrue(TEXT("Scattered tracking gaps keep the companion steadily visible"), bSteadyDuringGaps);
+
+    for (int32 Frame = 0; Frame < 4; ++Frame)
+    {
+        LookFrom(70.0, false, 0.05f);
+    }
+    TestTrue(TEXT("Sustained tracking loss hides the mesh while preserving the seat"),
+        !AwakeVisible() && FMath::IsNearlyZero(Opacity()) && Companion->GetComponentLocation().Equals(Seat));
     LookFrom(70.0);
-    TestTrue(TEXT("A valid viewer restores the awake pose"), AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
+    TestTrue(TEXT("Valid tracking restores the awake pose at the same seat"),
+        AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f) && Companion->GetComponentLocation().Equals(Seat));
 
     Companion->SetSessionFade(0.41f);
     LookFrom(26.0);
@@ -158,9 +173,12 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         && FMath::IsNearlyEqual(Opacity(), 0.5f, 0.001f));
     LookFrom(70.0);
     TestTrue(TEXT("Backing away preserves the goodnight fade"), RestVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+    LookFrom(10.0, false, 0.035f);
+    TestTrue(TEXT("A brief tracking gap preserves the current goodnight opacity"),
+        RestVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
     Companion->SetSessionFade(0.0f);
-    LookFrom(10.0);
-    TestTrue(TEXT("The completed goodnight fade hides the companion at close range"),
+    LookFrom(10.0, false, 0.035f);
+    TestTrue(TEXT("The completed goodnight fade hides the close companion during a tracking gap"),
         !AwakeVisible() && !RestVisible() && FMath::IsNearlyZero(Opacity()));
 
     if (TestTrue(TEXT("The shipped companion includes the motion rig"), MotionRig != nullptr))
@@ -238,7 +256,26 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
                     && FVector::Dist(YieldingHead, CloserEye) >= 28.6
                     && ChestRotation.AngularDistance(BoneRotation(ChestBone)) > FMath::DegreesToRadians(1.0));
             }
-            ApplyView(FarEye, false);
+            const FQuat ContactHead = BoneRotation(HeadBone);
+            const FQuat ContactChest = BoneRotation(ChestBone);
+            const FVector ContactHeadLocation = MotionRig->GetBoneLocation(HeadBone);
+            bool bHeldContact = true;
+            bool bHandsSuspended = true;
+            for (int32 Frame = 0; Frame < 3; ++Frame)
+            {
+                ApplyView(FarEye, false);
+                bHeldContact &= AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f) && SupportIsFixed()
+                    && ContactHead.Equals(BoneRotation(HeadBone), 0.0001) && ContactChest.Equals(BoneRotation(ChestBone), 0.0001)
+                    && MotionRig->GetBoneLocation(HeadBone).Equals(ContactHeadLocation, 0.02);
+                bHandsSuspended &= !Companion->GetHandContactTargets(YieldingHead, YieldingChest);
+            }
+            TestTrue(TEXT("Brief tracking loss holds the rendered head and chest contact pose"), bHeldContact);
+            TestTrue(TEXT("Hand targeting stops from the first invalid tracking sample"), bHandsSuspended);
+            ApplyView(CloserEye);
+            TestTrue(TEXT("Tracking reacquisition resumes hand targeting without resetting the current contact pose"),
+                AwakeVisible() && SupportIsFixed() && Companion->GetHandContactTargets(YieldingHead, YieldingChest)
+                && ContactHead.AngularDistance(BoneRotation(HeadBone)) < FMath::DegreesToRadians(1.0)
+                && ContactChest.AngularDistance(BoneRotation(ChestBone)) < FMath::DegreesToRadians(1.0));
             ApplyView(Viewer);
         };
         const auto VerifyReaction = [&](const FVector& Head, bool bPetting, bool bLying)
@@ -302,6 +339,11 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             && !Companion->GetComponentLocation().Equals(Seat) && !Companion->GetComponentLocation().Equals(Mattress.GetLocation()));
         const float TimeBeforeHitch = MotionRig->GetPosition();
         const FVector ShiftBeforeHitch = Companion->GetComponentLocation();
+        Companion->Advance(0.10f, Viewer, false);
+        MotionRig->RefreshBoneTransforms();
+        TestTrue(TEXT("A tracking gap holds the bed transition at its last rendered frame and position"),
+            AwakeVisible() && FMath::IsNearlyEqual(MotionRig->GetPosition(), TimeBeforeHitch)
+            && Companion->GetComponentLocation().Equals(ShiftBeforeHitch, 0.01));
         Companion->Advance(0.4f, Viewer);
         const float MotionStep = MotionRig->GetPosition() - TimeBeforeHitch;
         const double WorldStep = FVector::Dist(Companion->GetComponentLocation(), ShiftBeforeHitch);

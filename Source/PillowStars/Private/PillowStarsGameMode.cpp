@@ -245,14 +245,16 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr;
     const bool bHasXR = Hmd && Hmd->IsRunning();
     const bool bXRHasFocus = bHasXR && (!FApp::UseVRFocus() || FApp::HasVRFocus());
-    bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition();
-    bBedsideViewValid = bViewValid;
     FQuat TrackingOrientation;
     FVector TrackingPosition;
-    if (bViewValid && GEngine->XRSystem->GetCurrentPose(IXRTrackingSystem::HMDDeviceId, TrackingOrientation, TrackingPosition))
+    bViewValid = bXRHasFocus && GEngine->XRSystem->HasValidTrackingPosition()
+        && GEngine->XRSystem->GetCurrentPose(IXRTrackingSystem::HMDDeviceId, TrackingOrientation, TrackingPosition);
+    if (bViewValid)
     {
         ViewerPosition = GEngine->XRSystem->GetTrackingToWorldTransform().TransformPosition(TrackingPosition);
+        bViewValid = !ViewerPosition.ContainsNaN();
     }
+    bBedsideViewValid = bViewValid;
     if (bViewValid && (IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
         && PillowStarsBedsidePlacement::HasTrackingReferenceChanged(BedsideTrackingReference, GetPlacementTrackingReference(*Hmd)))
     {
