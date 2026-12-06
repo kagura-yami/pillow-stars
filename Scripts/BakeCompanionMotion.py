@@ -19,6 +19,8 @@ FPS = 30
 BED_EDGE = .13
 # Reference bed in the seated character's Blender axes (lateral, forward, up).
 SEAT_TO_MATTRESS = Vector((-.065, -.585, 0.0))
+# This is the center of the quarter-turn from the seated origin to SEAT_TO_MATTRESS.
+SEAT_PIVOT = Vector((-.325, -.260, 0.0))
 EXPORT_ROTATION = Matrix.Rotation(radians(-90), 4, "Z")
 SIDES = (("left", -1), ("right", 1))
 # Render frames at 30 Hz for the existing action beats. The largest weight shifts get the most time.
@@ -338,12 +340,12 @@ def travel_progress(start, stop, time):
 
 def seat_progress(frame, last_frame):
     time = (frame - 1) / (last_frame - 1)
-    return travel_progress(.23, .84, time), travel_progress(.13, .83, time)
+    return travel_progress(.25, .68, time)
 
 
 def seat_world_transform(frame, last_frame):
-    shift, turn = seat_progress(frame, last_frame)
-    return SEAT_TO_MATTRESS * shift, axis_angle((0, 0, 1), -90 * turn)
+    rotation = axis_angle((0, 0, 1), -90 * seat_progress(frame, last_frame))
+    return SEAT_PIVOT - rotation @ SEAT_PIVOT, rotation
 
 
 def settle_seat_body(rig, body, indices, frame, frame_count, baseline_lift, initial_clearance):
@@ -354,6 +356,8 @@ def settle_seat_body(rig, body, indices, frame, frame_count, baseline_lift, init
     if initial_clearance is None:
         initial_clearance = support + baseline_lift
     seat_clearance = .009 + (initial_clearance - .009) * (1 - smooth_step(1, 18, frame))
+    # Lift the loaded hip clear of the edge during the sweep, then put its weight back on the bed.
+    seat_clearance += .058 * smooth_step(23, 38, frame) * (1 - smooth_step(62, 77, frame))
     final_blend = smooth_step(83, 104, frame)
     lift = (seat_clearance - support) * (1 - final_blend) + baseline_lift * final_blend
     # The pelvis and back can support the body. A dangling shoe or moving sleeve must not lift it.
@@ -370,9 +374,11 @@ def plant_seat_hands(rig, humanoid, frame, frame_count):
     active = smooth_step(5, 19, frame) * (1 - smooth_step(88, 105, frame))
     if active <= 0:
         return
+    palm_direction = Vector((-.78, -.63, 0)).normalized()
+    pivot_wrist = SEAT_PIVOT - palm_direction * .018 + Vector((0, 0, .029))
     contacts = (
-        ("left", (10, 26, 55, 74), (-.201, -.312, .028), (-.78, -.63, 0)),
-        ("right", (37, 52, 72, 90), (-.225, -.646, .030), (-.94, -.34, 0)),
+        ("left", (9, 25, 75, 87), pivot_wrist, palm_direction),
+        ("right", (49, 68, 80, 96), (-.285, -.649, .032), (-.94, -.34, 0)),
     )
     for label, (reach, plant, release, rest), point, direction in contacts:
         weight = smooth_step(reach, plant, frame) * (1 - smooth_step(release, rest, frame))
@@ -401,9 +407,11 @@ def plant_seat_hands(rig, humanoid, frame, frame_count):
         bpy.context.view_layer.update()
 
 
-def clear_seat_shoes(rig, humanoid, body, shoe_indices, frame, frame_count):
-    weight = smooth_step(10, 22, frame) * (1 - smooth_step(84, 103, frame))
-    if weight <= 0:
+def guide_seat_legs(rig, humanoid, body, shoe_indices, frame, frame_count, tilt):
+    swing_weight = smooth_step(10, 22, frame) * (1 - smooth_step(76, 90, frame))
+    back_weight = smooth_step(69, 86, tilt)
+    bend_weight = smooth_step(43, 54, frame) * (1 - smooth_step(84, 97, frame))
+    if max(swing_weight, back_weight, bend_weight) <= 0.0:
         return
     offset, rotation = seat_world_transform(frame, frame_count)
     points = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices
@@ -412,15 +420,21 @@ def clear_seat_shoes(rig, humanoid, body, shoe_indices, frame, frame_count):
     for label, indices in shoe_indices.items():
         samples = [offset + rotation @ points[index].co for index in indices]
         shoes[label] = min(point.z for point in samples), min(point.y for point in samples)
-    for label, (sole, near_edge) in shoes.items():
+    for label, side in SIDES:
+        sole, near_edge = shoes[label]
         start, end = (26, 46) if label == "right" else (34, 52)
         entering = 1 - smooth_step(BED_EDGE - .025, BED_EDGE + .40, near_edge)
-        shift = weight * smooth_step(start, end, frame) * entering * max(0.0, .026 - sole)
-        if shift <= .002:
+        swing_lift = swing_weight * smooth_step(start, end, frame) * entering * max(0.0, .026 - sole)
+        shift = swing_lift * (1 - back_weight) + (.039 - sole) * back_weight
+        shift *= smooth_step(0, .008, abs(shift))
+        if abs(shift) < .00001 and bend_weight <= 0.0:
             continue
         thigh, shin, foot = (rig.pose.bones[humanoid[label + part]] for part in ("UpperLeg", "LowerLeg", "Foot"))
         orientation = foot.matrix.copy()
-        aim_arm(thigh, shin, foot, foot.head + Vector((0, 0, shift)), shin.head - thigh.head)
+        # Once the legs cross the edge, keep the knee on the upper side of its bending plane.
+        knee_direction = (shin.head - thigh.head).normalized()
+        knee_pole = knee_direction.lerp(Vector((side * .20, 0.0, 1.0)).normalized(), bend_weight)
+        aim_arm(thigh, shin, foot, foot.head + Vector((0, 0, shift)), knee_pole, reach_slack=.0002)
         orientation.translation = foot.head
         foot.matrix = orientation
         bpy.context.view_layer.update()
@@ -696,11 +710,11 @@ def write_clip(name, keyposes, poses, rig, meshes, humanoid, body, support_indic
             initial_clearance = settle_seat_body(rig, body, torso_indices, phase, source_frames[-1], lift, initial_clearance)
         else:
             initial_clearance = settle_roll_body(name, phase, rig, humanoid, body, torso_indices, lift, initial_clearance)
-        settle_feet(rig, humanoid, body, shoe_indices, tilt, roll)
         if name == "SeatToBack":
-            clear_seat_shoes(rig, humanoid, body, shoe_indices, phase, source_frames[-1])
+            guide_seat_legs(rig, humanoid, body, shoe_indices, phase, source_frames[-1], tilt)
             plant_seat_hands(rig, humanoid, phase, source_frames[-1])
         else:
+            settle_feet(rig, humanoid, body, shoe_indices, tilt, roll)
             settle_roll_contacts(name, phase, rig, humanoid, body, shoe_indices)
             settle_roll_hem(name, phase, body, hem_regions)
         for bone in rig.pose.bones:
@@ -747,9 +761,9 @@ def main():
     poses.update({name: pose_roll(rig, humanoid, name) for name in
                   ("gather", "drive", "side", "reach", "turn", "lower", "prone")})
     clips = {
-        "SeatToBack": [(1, "seat", 0, 0, 0), (14, "seat_reach", 5, 1, -.022),
-                       (26, "seat_plant", 15, 7, -.045), (44, "seat_swing", 38, 16, -.077),
-                       (63, "seat_lower", 67, 14, -.125), (85, "back", 88, 5, -.149),
+        "SeatToBack": [(1, "seat", 0, 0, 0), (14, "seat_reach", 8, -8, 0),
+                       (26, "seat_plant", 22, -18, 0), (44, "seat_swing", 34, -25, 0),
+                       (63, "seat_lower", 51, -19, 0), (85, "back", 86, -7, -.127),
                        (109, "back", 90, 0, -.145)],
         "BackToSide": [(1, "back", 90, 0, -.145, 0), (17, "gather", 90, -1, -.145, -.004),
                        (34, "drive", 90, -29, -.145, -.042), (57, "side", 90, -83, -.145, -.105),
@@ -759,12 +773,12 @@ def main():
                         (88, "prone", 90, -180, -.145, -.170)],
     }
     readings = []
-    seat_placement = []
+    seat_pivot = []
     for name, keyposes in clips.items():
         samples, placement = write_clip(name, keyposes, poses, rig, meshes, humanoid, body, support_indices, shoe_indices, output)
         readings.extend(samples)
         if placement:
-            seat_placement = placement
+            seat_pivot = placement
     (output / "motion.json").write_text(json.dumps({"fps": FPS, "samples": readings}, indent=2), encoding="utf-8")
     endpoints = {"Seated": ("SeatToBack", 1), "Back": ("SeatToBack", CLIP_BEAT_FRAMES["SeatToBack"][-1]),
                  "Side": ("BackToSide", CLIP_BEAT_FRAMES["BackToSide"][-1]),
@@ -772,7 +786,7 @@ def main():
     manifest = {"fps": FPS, "rig_bounds_cm": rig_bounds,
                 "clips": {name: {"start_frame": frames[0], "end_frame": frames[-1]}
                           for name, frames in CLIP_BEAT_FRAMES.items()},
-                "seat_placement": seat_placement,
+                "seat_pivot": seat_pivot,
                 "pose_bounds_cm": {pose: bounds_cm(next(row["forward_lateral_height_m"] for row in readings
                                                         if (row["clip"], row["frame"]) == endpoint))
                                    for pose, endpoint in endpoints.items()}}

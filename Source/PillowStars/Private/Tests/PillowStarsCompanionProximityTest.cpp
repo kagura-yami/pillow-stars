@@ -125,9 +125,10 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         const float TimeBeforeHitch = MotionRig->GetPosition();
         const FVector ShiftBeforeHitch = Companion->GetComponentLocation();
         Companion->Advance(0.4f, Viewer);
-        TestTrue(TEXT("A long frame does not skip the supported bone or placement samples"),
-            FMath::IsNearlyEqual(MotionRig->GetPosition() - TimeBeforeHitch, 1.0f / 15.0f, 0.001f)
-            && FVector::Dist(Companion->GetComponentLocation(), ShiftBeforeHitch) < 2.0);
+        const float MotionStep = MotionRig->GetPosition() - TimeBeforeHitch;
+        const double WorldStep = FVector::Dist(Companion->GetComponentLocation(), ShiftBeforeHitch);
+        TestTrue(FString::Printf(TEXT("The long frame advances %.3f s and shifts %.2f cm"), MotionStep, WorldStep),
+            FMath::IsNearlyEqual(MotionStep, 1.0f / 15.0f, 0.001f) && WorldStep < 3.0);
         AdvanceInFrames(114);
         TestTrue(TEXT("The back pose settles on the mattress and closes the eyes"), !Companion->IsTransitioningPose()
             && Companion->GetComponentLocation().Equals(Mattress.GetLocation())
@@ -148,40 +149,51 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         const FVector FixtureSeat(290.0, 70.5, -82.4);
         const FVector FixtureBack(296.5, 12.0, -82.4);
         const FVector FixtureView(220.0, 192.0, -8.0);
+        const FVector LocalPalmPivot(-26.0, -32.5, 0.0);
+        const FVector PalmPivot(322.5, 44.5, -82.4);
         Companion->SetSessionFade(1.0f);
         Companion->Place(FixtureSeat, FVector::RightVector);
         Companion->Advance(0.0f, FixtureView);
         Companion->TransitionTo(FTransform(FRotator(0, 180, 0), FixtureBack), EPillowCompanionPose::Supine, {});
-        FVector LeftPlant = FVector::ZeroVector;
-        FVector RightPlant = FVector::ZeroVector;
-        double LeftSlide = 0.0;
-        double RightSlide = 0.0;
-        // These intervals are fully weighted palm contacts in the 30 Hz seated clip.
-        constexpr int32 LeftPlantFrame = 44;
-        constexpr int32 LeftReleaseFrame = 83;
-        constexpr int32 RightPlantFrame = 88;
-        constexpr int32 RightReleaseFrame = 115;
-        for (int32 Frame = 2; Frame <= RightReleaseFrame; ++Frame)
+        FVector Midpoint = FixtureSeat;
+        double PivotDrift = 0.0;
+        double PelvisRadiusError = 0.0;
+        double PalmOffset = 0.0;
+        double LiftedPelvis = 0.0;
+        int32 ArcSamples = 0;
+        for (int32 Frame = 2; Frame <= 162; ++Frame)
         {
             Companion->Advance(1.0f / 30.0f, FixtureView);
+            if (Frame == 79)
+            {
+                Midpoint = Companion->GetComponentLocation();
+            }
+            const double Turn = FMath::FindDeltaAngleDegrees(90.0, Companion->GetComponentRotation().Yaw);
+            if (Turn < 15.0 || Turn > 75.0)
+            {
+                continue;
+            }
+
+            ++ArcSamples;
             MotionRig->RefreshBoneTransforms();
+            const FVector RootPivot = Companion->GetComponentTransform().TransformPosition(LocalPalmPivot);
+            const FVector Hips = MotionRig->GetBoneLocation(TEXT("J_Bip_C_Hips"));
             const FVector LeftWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_L_Hand"));
-            const FVector RightWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_R_Hand"));
-            if (Frame == LeftPlantFrame) { LeftPlant = LeftWrist; }
-            if (Frame == RightPlantFrame) { RightPlant = RightWrist; }
-            if (Frame >= LeftPlantFrame && Frame <= LeftReleaseFrame)
-            {
-                LeftSlide = FMath::Max(LeftSlide, FVector::Dist2D(LeftPlant, LeftWrist));
-            }
-            if (Frame >= RightPlantFrame)
-            {
-                RightSlide = FMath::Max(RightSlide, FVector::Dist2D(RightPlant, RightWrist));
-            }
+            PivotDrift = FMath::Max(PivotDrift, FVector::Dist2D(RootPivot, PalmPivot));
+            PelvisRadiusError = FMath::Max(PelvisRadiusError, FMath::Abs(FVector::Dist2D(Hips, PalmPivot) - LocalPalmPivot.Size2D()));
+            PalmOffset = FMath::Max(PalmOffset, FVector::Dist2D(LeftWrist, PalmPivot));
+            LiftedPelvis = FMath::Max(LiftedPelvis, Hips.Z - FixtureSeat.Z);
         }
-        TestTrue(FString::Printf(TEXT("Both wrists stay planted on the test mattress, left slide %.2f cm, right %.2f cm"),
-            LeftSlide, RightSlide), LeftSlide < 2.0 && RightSlide < 1.0
-            && FMath::IsNearlyEqual(LeftPlant.Z, FixtureBack.Z + 2.8, 3.0)
-            && FMath::IsNearlyEqual(RightPlant.Z, FixtureBack.Z + 3.0, 1.0));
+        TestTrue(TEXT("The planted palm is the same center as the pivot of the body"),
+            ArcSamples > 20 && PivotDrift < 0.25 && PelvisRadiusError < 1.0 && PalmOffset < 3.0);
+        TestTrue(TEXT("The pelvis lifts while the legs swing around the palm"), LiftedPelvis > 17.0 && LiftedPelvis < 24.0);
+
+        Companion->TransitionTo(FTransform(FRotator(0, 90, 0), FixtureSeat), EPillowCompanionPose::Seated, {});
+        for (int32 Frame = 0; Frame < 78; ++Frame)
+        {
+            Companion->Advance(1.0f / 30.0f, FixtureView);
+        }
+        TestTrue(TEXT("Sitting up follows the same arc in reverse"), Companion->GetComponentLocation().Equals(Midpoint, 0.1));
     }
     else if (TestTrue(TEXT("Both lying poses load on the normal companion component"),
         Companion->CanLieDown() && LyingAwake && LyingResting))

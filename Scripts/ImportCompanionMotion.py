@@ -137,19 +137,20 @@ def import_clip(name, skeleton, first_frame, last_frame, fps):
                   "first_seconds": 0.0, "last_seconds": length, "sampled_keys": frame_count + 1}
 
 
-def import_seat_placement(clip, samples, fps):
+def import_seat_pivot(clip, samples, fps):
     library = unreal.AnimationLibrary
     if len(samples) != library.get_num_frames(clip) + 1:
         raise RuntimeError("Bed placement must supply one sample per seat animation key")
+    if samples[0] != 0.0 or samples[-1] != 1.0 or any(a > b for a, b in zip(samples, samples[1:])):
+        raise RuntimeError("Bed pivot must increase monotonically from zero to one")
     times = [frame / fps for frame in range(len(samples))]
     curve_type = unreal.RawCurveTrackTypes.RCT_FLOAT
-    for name, values in zip(("PillowBedShift", "PillowBedTurn"), zip(*samples, strict=True), strict=True):
-        if values[0] != 0.0 or values[-1] != 1.0 or any(a > b for a, b in zip(values, values[1:])):
-            raise RuntimeError(f"{name} must increase monotonically from zero to one")
+    pivot_name = "PillowBedPivot"
+    for name in (pivot_name, "PillowBedShift", "PillowBedTurn"):
         if library.does_curve_exist(clip, name, curve_type):
             library.remove_curve(clip, name)
-        library.add_curve(clip, name, curve_type)
-        library.add_float_curve_keys(clip, name, times, values)
+    library.add_curve(clip, pivot_name, curve_type)
+    library.add_float_curve_keys(clip, pivot_name, times, samples)
 
 
 def validate_pose_bounds(pose_bounds):
@@ -237,7 +238,7 @@ def main():
         clips.append(clip)
 
     validate_imported_poses(clip_reports, pose_bounds)
-    import_seat_placement(clips[0], manifest["seat_placement"], fps)
+    import_seat_pivot(clips[0], manifest["seat_pivot"], fps)
     configure_motion_material()
     for asset in (skeleton, mesh, *clips):
         save(asset)

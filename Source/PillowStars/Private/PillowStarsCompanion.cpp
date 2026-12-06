@@ -22,6 +22,7 @@ const FName BedEnabled(TEXT("CompanionBedEnabled"));
 const FName BlinkMorph(TEXT("Blink"));
 const FName BedShiftCurve(TEXT("PillowBedShift"));
 const FName BedTurnCurve(TEXT("PillowBedTurn"));
+const FName BedPivotCurve(TEXT("PillowBedPivot"));
 #if !UE_BUILD_SHIPPING
 TAutoConsoleVariable<int32> CVarBedOcclusion(TEXT("pillowstars.BedOcclusion"), 1,
     TEXT("Enable the calibrated companion mattress mask. Set to 0 for a comparison capture."));
@@ -53,6 +54,41 @@ const FVector FigureCenter(0.0, 0.0, 26.0);
 FRotator FaceViewer(const FVector& FacingDirection)
 {
     return FRotator(0.0, FacingDirection.GetSafeNormal2D().Rotation().Yaw, 0.0);
+}
+
+FVector BedPivotLocation(const FTransform& Seat, const FTransform& Rest, double Turn)
+{
+    if (Turn <= 0.0)
+    {
+        return Seat.GetLocation();
+    }
+    if (Turn >= 1.0)
+    {
+        return Rest.GetLocation();
+    }
+
+    const FVector Travel = Rest.GetLocation() - Seat.GetLocation();
+    const double Yaw = FMath::FindDeltaAngleDegrees(Seat.Rotator().Yaw, Rest.Rotator().Yaw);
+    // The loaded hand is authored for a quarter-turn in one direction. Manual
+    // placements with unrelated headings still use the same animation phase.
+    if (FMath::Abs(Yaw - 90.0) > 20.0 || Travel.SizeSquared2D() <= UE_KINDA_SMALL_NUMBER)
+    {
+        return FMath::Lerp(Seat.GetLocation(), Rest.GetLocation(), Turn);
+    }
+
+    // In seated local coordinates, P - Rotate(P, Yaw) must equal the full planar travel.
+    const FVector LocalTravel = Seat.GetRotation().UnrotateVector(Travel);
+    const double Radians = FMath::DegreesToRadians(Yaw);
+    const double OneMinusCos = 1.0 - FMath::Cos(Radians);
+    const double Sin = FMath::Sin(Radians);
+    const double Determinant = 2.0 * OneMinusCos;
+    const FVector Pivot(
+        (OneMinusCos * LocalTravel.X - Sin * LocalTravel.Y) / Determinant,
+        (Sin * LocalTravel.X + OneMinusCos * LocalTravel.Y) / Determinant,
+        0.0);
+    const FQuat Sweep(FVector::UpVector, Turn * Radians);
+    const FVector LocalOffset = Pivot - Sweep.RotateVector(Pivot) + FVector(0.0, 0.0, LocalTravel.Z * Turn);
+    return Seat.GetLocation() + Seat.GetRotation().RotateVector(LocalOffset);
 }
 
 USceneComponent* AddPivot(AActor* Owner, USceneComponent* Parent, const FVector& Location)
@@ -331,13 +367,25 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
 
     // The bones and placement share the authored clip time so the loaded hand stays on the mattress.
     const FAnimExtractContext Context(static_cast<double>(ClipTime));
-    const float Shift = ActiveClip->HasCurveData(BedShiftCurve, false)
-        ? ActiveClip->EvaluateCurveData(BedShiftCurve, Context) : FMath::SmoothStep(0.22f, 0.79f, ClipAlpha);
-    const float Turn = ActiveClip->HasCurveData(BedTurnCurve, false)
-        ? ActiveClip->EvaluateCurveData(BedTurnCurve, Context) : FMath::SmoothStep(0.15f, 0.76f, ClipAlpha);
-    SetWorldLocationAndRotation(
-        FMath::Lerp(SegmentStart.GetLocation(), SegmentEnd.GetLocation(), bForward ? Shift : 1.0f - Shift),
-        FQuat::Slerp(SegmentStart.GetRotation(), SegmentEnd.GetRotation(), bForward ? Turn : 1.0f - Turn));
+    if (ActiveClip == PoseClips[0] && ActiveClip->HasCurveData(BedPivotCurve, false))
+    {
+        // Play the same arc in reverse when sitting up.
+        const FTransform& Seat = bForward ? SegmentStart : SegmentEnd;
+        const FTransform& Rest = bForward ? SegmentEnd : SegmentStart;
+        const double Turn = FMath::Clamp(ActiveClip->EvaluateCurveData(BedPivotCurve, Context), 0.0f, 1.0f);
+        SetWorldLocationAndRotation(BedPivotLocation(Seat, Rest, Turn),
+            FQuat::Slerp(Seat.GetRotation(), Rest.GetRotation(), Turn));
+    }
+    else
+    {
+        const float Shift = ActiveClip->HasCurveData(BedShiftCurve, false)
+            ? ActiveClip->EvaluateCurveData(BedShiftCurve, Context) : FMath::SmoothStep(0.22f, 0.79f, ClipAlpha);
+        const float Turn = ActiveClip->HasCurveData(BedTurnCurve, false)
+            ? ActiveClip->EvaluateCurveData(BedTurnCurve, Context) : FMath::SmoothStep(0.15f, 0.76f, ClipAlpha);
+        SetWorldLocationAndRotation(
+            FMath::Lerp(SegmentStart.GetLocation(), SegmentEnd.GetLocation(), bForward ? Shift : 1.0f - Shift),
+            FQuat::Slerp(SegmentStart.GetRotation(), SegmentEnd.GetRotation(), bForward ? Turn : 1.0f - Turn));
+    }
 
     if (SegmentElapsed >= Duration)
     {
