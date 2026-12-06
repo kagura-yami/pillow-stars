@@ -77,16 +77,17 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     const auto RestVisible = [&] { return MotionRig ? MotionRig->IsVisible() : Resting->IsVisible(); };
 
     LookFrom(70.0);
-    TestTrue(TEXT("Leaning within the old cutoff leaves the awake pose fully visible"),
+    TestTrue(TEXT("The awake pose is fully visible at a normal viewing distance"),
         AwakeVisible() && (MotionRig || !Resting->IsVisible()) && FMath::IsNearlyEqual(Opacity(), 1.0f));
     LookFrom(26.0);
-    TestTrue(TEXT("Close approach softens the visible pose without starting goodnight"),
-        AwakeVisible() && !Companion->IsResting() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+    TestTrue(TEXT("The awake pose stays fully opaque at hand interaction distance"),
+        AwakeVisible() && !Companion->IsResting() && FMath::IsNearlyEqual(Opacity(), 1.0f));
     LookFrom(10.0);
-    TestTrue(TEXT("Near clipping hides the mesh while retaining the seat"),
-        !AwakeVisible() && !RestVisible() && Companion->IsPlaced() && FMath::IsNearlyZero(Opacity()));
+    TestTrue(TEXT("The close viewer can still see the character in its original seat"),
+        AwakeVisible() && Companion->IsPlaced() && Companion->GetComponentLocation().Equals(Seat)
+        && FMath::IsNearlyEqual(Opacity(), 1.0f));
     LookFrom(70.0);
-    TestTrue(TEXT("Backing away restores the original seat and full opacity"),
+    TestTrue(TEXT("Backing away preserves the same seat and full opacity"),
         Companion->GetComponentLocation().Equals(Seat) && AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
 
     LookFrom(70.0, false);
@@ -96,11 +97,15 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
 
     Companion->SetSessionFade(0.41f);
     LookFrom(26.0);
-    TestTrue(TEXT("Goodnight and proximity multiply while the closed pose is visible"),
+    TestTrue(TEXT("The closed pose displays only the goodnight fade at close range"),
         Companion->IsResting() && RestVisible() && (MotionRig || !Awake->IsVisible())
-        && FMath::IsNearlyEqual(Opacity(), 0.25f, 0.001f));
+        && FMath::IsNearlyEqual(Opacity(), 0.5f, 0.001f));
     LookFrom(70.0);
-    TestTrue(TEXT("Backing away does not undo a goodnight fade"), RestVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+    TestTrue(TEXT("Backing away preserves the goodnight fade"), RestVisible() && FMath::IsNearlyEqual(Opacity(), 0.5f));
+    Companion->SetSessionFade(0.0f);
+    LookFrom(10.0);
+    TestTrue(TEXT("The completed goodnight fade hides the companion at close range"),
+        !AwakeVisible() && !RestVisible() && FMath::IsNearlyZero(Opacity()));
 
     if (TestTrue(TEXT("The shipped companion includes the motion rig"), MotionRig != nullptr))
     {
@@ -116,8 +121,64 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
                 Companion->Advance(1.0f / 30.0f, Viewer);
             }
         };
+
+        const FName HeadBone(TEXT("J_Bip_C_Head"));
+        const FName ChestBone(TEXT("J_Bip_C_Chest"));
+        const auto BoneRotation = [&](FName Bone)
+        {
+            return MotionRig->GetBoneQuaternion(Bone, EBoneSpaces::ComponentSpace);
+        };
+        const auto VerifyReaction = [&](const FVector& Head, bool bPetting, bool bLying)
+        {
+            const FQuat InitialHead = BoneRotation(HeadBone);
+            const FQuat InitialChest = BoneRotation(ChestBone);
+            const FVector InitialAnchor = Companion->GetComponentLocation();
+            float PeakBlink = 0.0f;
+            double PeakHeadAngle = 0.0;
+            double PeakChestAngle = 0.0;
+            Companion->ReactToHandContact(bPetting, Head + Companion->GetRightVector() * 12.0);
+            for (int32 Frame = 0; Frame < 12; ++Frame)
+            {
+                AdvanceInFrames(1);
+                MotionRig->RefreshBoneTransforms();
+                PeakHeadAngle = FMath::Max(PeakHeadAngle, InitialHead.AngularDistance(BoneRotation(HeadBone)));
+                PeakChestAngle = FMath::Max(PeakChestAngle, InitialChest.AngularDistance(BoneRotation(ChestBone)));
+                PeakBlink = FMath::Max(PeakBlink, MotionRig->GetMorphTarget(TEXT("Blink")));
+            }
+            const TCHAR* Gesture = bPetting ? TEXT("Petting") : TEXT("Poking");
+            TestTrue(FString::Printf(TEXT("%s moves only the head and leaves the bed anchor in place"), Gesture),
+                PeakHeadAngle > FMath::DegreesToRadians(0.5) && PeakChestAngle < FMath::DegreesToRadians(0.1)
+                && Companion->GetComponentLocation().Equals(InitialAnchor));
+            TestTrue(FString::Printf(TEXT("%s respects the current pose's eye state"), Gesture),
+                bLying ? FMath::IsNearlyEqual(PeakBlink, 1.0f) : PeakBlink > 0.2f);
+            AdvanceInFrames(60);
+            MotionRig->RefreshBoneTransforms();
+            TestTrue(FString::Printf(TEXT("The head returns to rest after %s"), Gesture),
+                InitialHead.Equals(BoneRotation(HeadBone), 0.001));
+        };
+
+        AdvanceInFrames(1);
+        MotionRig->RefreshBoneTransforms();
+        FVector SeatedHead = FVector::ZeroVector;
+        FVector SeatedChest = FVector::ZeroVector;
+        if (TestTrue(TEXT("The visible seated character has separate head and chest contact targets"),
+            Companion->GetHandContactTargets(SeatedHead, SeatedChest)
+            && FVector::Dist(SeatedHead, MotionRig->GetBoneLocation(HeadBone)) < 20.0
+            && FVector::Dist(SeatedChest, MotionRig->GetBoneLocation(ChestBone)) < 20.0
+            && FVector::Dist(SeatedHead, SeatedChest) > 20.0))
+        {
+            VerifyReaction(SeatedHead, true, false);
+            VerifyReaction(SeatedHead, false, false);
+        }
+        LookFrom(10.0, false);
+        FVector RestHead = FVector::ZeroVector;
+        FVector RestChest = FVector::ZeroVector;
+        TestFalse(TEXT("Tracking loss disables the contact targets"), Companion->GetHandContactTargets(RestHead, RestChest));
+        LookFrom(10.0);
+
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Supine, {});
         TestTrue(TEXT("The seated companion starts a timed animation"), Companion->IsTransitioningPose());
+        TestFalse(TEXT("A bed transition disables the contact targets"), Companion->GetHandContactTargets(RestHead, RestChest));
         AdvanceInFrames(54);
         TestTrue(TEXT("The moving pose samples the clip and transfers onto the mattress"),
             Companion->IsTransitioningPose() && FMath::IsNearlyEqual(MotionRig->GetPosition(), 1.8f, 0.01f)
@@ -133,6 +194,15 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("The back pose settles on the mattress and closes the eyes"), !Companion->IsTransitioningPose()
             && Companion->GetComponentLocation().Equals(Mattress.GetLocation())
             && FMath::IsNearlyEqual(MotionRig->GetMorphTarget(TEXT("Blink")), 1.0f));
+        MotionRig->RefreshBoneTransforms();
+        if (TestTrue(TEXT("The settled contact zones follow the new head and chest positions"),
+            Companion->GetHandContactTargets(RestHead, RestChest)
+            && FVector::Dist(RestHead, MotionRig->GetBoneLocation(HeadBone)) < 20.0
+            && FVector::Dist(RestChest, MotionRig->GetBoneLocation(ChestBone)) < 20.0
+            && FVector::Dist(RestHead, SeatedHead) > 35.0))
+        {
+            VerifyReaction(RestHead, true, true);
+        }
 
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Prone, {});
         AdvanceInFrames(122);

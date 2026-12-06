@@ -11,6 +11,7 @@
 #include "PillowStarsScannedBedPlacement.h"
 #include "PillowStarsSceneScan.h"
 #include "PillowStarsSky.h"
+#include "PillowStarsTrackedHand.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/InputComponent.h"
@@ -30,6 +31,7 @@
 #include "Sound/SoundWave.h"
 
 #if PLATFORM_ANDROID
+#include "Android/AndroidPlatformMisc.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "HeadMountedDisplayFunctionLibrary.h"
@@ -217,6 +219,7 @@ void APillowStarsPawn::BeginPlay()
         Player->SetInputMode(InputMode);
     }
 #else
+    bSimulatorRoom = bOS6Preview && FAndroidMisc::GetDeviceModel() == TEXT("swan_x86_64");
     FCoreDelegates::VRHeadsetRecenter.AddUObject(this, &APillowStarsPawn::InvalidateBedsideReferenceSpace);
 #endif
 
@@ -367,6 +370,8 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
         HandInputs[0] = {};
         HandInputs[1] = {};
         ActiveHand = INDEX_NONE;
+        if (LeftTrackedHand) { LeftTrackedHand->HideTrackedPose(); }
+        if (RightTrackedHand) { RightTrackedHand->HideTrackedPose(); }
         CancelPanelPointer();
         return;
     }
@@ -392,6 +397,31 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
     FHandRay Rays[2];
     const float UnitsPerCentimeter = GetWorldSettings()->WorldToMeters * 0.01f;
     const bool bPanelVisible = Panel->IsVisible();
+    // Keep the real hands visible on MR hardware. The simulator room has no real camera layer.
+    const bool bShowTrackedHands = bBedsideViewValid
+        && (bSimulatorRoom || Brightness <= UE_KINDA_SMALL_NUMBER || (!PassthroughLayer && !bCanPassthrough));
+    if (bShowTrackedHands && !bTriedTrackedHandAssets)
+    {
+        bTriedTrackedHandAssets = true;
+        const auto AddTrackedHand = [this](EControllerHand Side) -> UPillowStarsTrackedHand*
+        {
+            UPillowStarsTrackedHand* Hand = NewObject<UPillowStarsTrackedHand>(this);
+            if (!Hand->SetTrackedSide(Side))
+            {
+                return nullptr;
+            }
+            Hand->SetupAttachment(GetRootComponent());
+            Hand->RegisterComponent();
+            return Hand;
+        };
+        LeftTrackedHand = AddTrackedHand(EControllerHand::Left);
+        RightTrackedHand = AddTrackedHand(EControllerHand::Right);
+    }
+    UPillowStarsTrackedHand* TrackedHands[] = {LeftTrackedHand.Get(), RightTrackedHand.Get()};
+    FPillowHandContactTargets ContactTargets;
+    const bool bCanTouchCompanion = bCompanion && bBedsideViewValid && !bEnding && !IsPlacingCompanion()
+        && Companion->GetHandContactTargets(ContactTargets.Head, ContactTargets.Chest);
+    FPillowHandContactEvent Contact;
     int32 SelectingHand = INDEX_NONE;
     bool bRevealPanel = false;
     bool bRecenterPanel = false;
@@ -418,7 +448,8 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
         const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
         const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
         const bool bHandTracked = Tracking.bValid && Tracking.TrackingStatus == ETrackingStatus::Tracked
-            && Tracking.HandKeyLocations.Num() == EHandKeypointCount;
+            && Tracking.HandKeyLocations.Num() == EHandKeypointCount
+            && !Tracking.HandKeyLocations[Thumb].ContainsNaN() && !Tracking.HandKeyLocations[Finger].ContainsNaN();
         if (bHandTracked)
         {
             const double Gap = FVector::Distance(Tracking.HandKeyLocations[Thumb], Tracking.HandKeyLocations[Finger]);
@@ -444,6 +475,17 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
 
         const bool bUsingHand = CapturedHand == Index ? CapturedPress == EPanelPress::Pinch
             : bHandTracked && !HandInput.Trigger.bDown && !HandInput.Grip.bDown;
+        if (UPillowStarsTrackedHand* Hand = TrackedHands[Index])
+        {
+            if (bShowTrackedHands && bUsingHand)
+            {
+                Hand->UpdateTrackedPose(Tracking);
+            }
+            else
+            {
+                Hand->HideTrackedPose();
+            }
+        }
         if (bUsingHand && bHandTracked)
         {
             const FVector Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
@@ -466,6 +508,32 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
                 Ray.bTracked = true;
                 Ray.bFromControllerAim = bUseAim;
             }
+        }
+
+        if (bCanTouchCompanion && bHandTracked && bUsingHand && !HandInput.bPinchDown && CapturedHand != Index)
+        {
+            FPillowHandContactSample Sample;
+            Sample.IndexTip = Tracking.HandKeyLocations[Finger];
+            Sample.IndexDistal = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::IndexDistal)];
+            Sample.IndexKnuckle = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::IndexProximal)];
+            Sample.Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
+            Sample.bTipExposed = !Companion->IsHandContactInsideBed(Sample.IndexTip);
+            Sample.bPalmExposed = !Companion->IsHandContactInsideBed(Sample.Palm);
+            const FPillowHandContactEvent HandContact = HandInput.CompanionContact.Update(Sample, ContactTargets,
+                UnitsPerCentimeter, Now);
+            if (Contact.Type == EPillowHandContact::None || HandContact.Type == EPillowHandContact::Poke)
+            {
+                Contact = HandContact;
+            }
+            if (bPanelVisible && FPillowHandContact::IsNearCompanion(Sample, ContactTargets, UnitsPerCentimeter))
+            {
+                // An open hand next to the companion does not draw a panel ray across the face.
+                Ray.bTracked = false;
+            }
+        }
+        else
+        {
+            HandInput.CompanionContact = {};
         }
 
         if (!bPanelVisible && (bTriggerPressed || (HandInput.RevealAt > 0.0 && Now >= HandInput.RevealAt)))
@@ -496,6 +564,10 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
         }
     }
 
+    if (Contact.Type != EPillowHandContact::None)
+    {
+        Companion->ReactToHandContact(Contact.Type == EPillowHandContact::Stroke, Contact.Position);
+    }
     const bool bRecenterRequested = bRecenterPanel && SelectingHand == INDEX_NONE && CapturedHand == INDEX_NONE;
     if (bRecenterRequested)
     {
@@ -1545,6 +1617,8 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
 
 void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCompanionPose Pose, bool bImmediatePlacement)
 {
+    HandInputs[0].CompanionContact = {};
+    HandInputs[1].CompanionContact = {};
     BedsidePlaneZ.Reset();
     bCompanion = true;
     if (bImmediatePlacement)
@@ -1563,6 +1637,8 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
 
 void APillowStarsPawn::ClearCompanion()
 {
+    HandInputs[0].CompanionContact = {};
+    HandInputs[1].CompanionContact = {};
     bCompanion = false;
     bUsingXRBedSeat = false;
     if (!ConfirmedBedsideSeat.IsSet())

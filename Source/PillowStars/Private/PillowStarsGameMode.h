@@ -5,6 +5,7 @@
 #include "GameFramework/Pawn.h"
 #include "PillowStarsBedOcclusion.h"
 #include "PillowStarsCompanionPose.h"
+#include "PillowStarsHandContact.h"
 #include "PillowStarsPanelLayout.h"
 #include "PillowStarsGameMode.generated.h"
 
@@ -20,6 +21,7 @@ class UPillowStarsAtmosphere;
 class UPillowStarsCompanion;
 class UPillowStarsGoodnight;
 class UPillowStarsSceneScan;
+class UPillowStarsTrackedHand;
 class USceneComponent;
 class USoundWave;
 class UStaticMesh;
@@ -161,6 +163,8 @@ private:
     UPROPERTY() TObjectPtr<UMotionControllerComponent> RightAim;
     UPROPERTY() TObjectPtr<UMotionControllerComponent> LeftGrip;
     UPROPERTY() TObjectPtr<UMotionControllerComponent> RightGrip;
+    UPROPERTY() TObjectPtr<UPillowStarsTrackedHand> LeftTrackedHand;
+    UPROPERTY() TObjectPtr<UPillowStarsTrackedHand> RightTrackedHand;
     UPROPERTY() TObjectPtr<UInputAction> LeftSelect;
     UPROPERTY() TObjectPtr<UInputAction> RightSelect;
     UPROPERTY() TObjectPtr<UInputAction> LeftSqueeze;
@@ -200,6 +204,7 @@ private:
     {
         FAnalogPanelButton Trigger;
         FAnalogPanelButton Grip;
+        FPillowHandContact CompanionContact;
         bool bPinchArmed = false;
         bool bPinchDown = false;
         double RevealAt = 0.0;
@@ -227,6 +232,8 @@ private:
     bool bDeviceXR = false;
     bool bCanPassthrough = false;
     bool bOS6Preview = false;
+    bool bSimulatorRoom = false;
+    bool bTriedTrackedHandAssets = false;
     EPillowScene Scene = EPillowScene::Stars;
     EPillowControl ActiveRecording = EPillowControl::None;
     bool bConstellations = false;

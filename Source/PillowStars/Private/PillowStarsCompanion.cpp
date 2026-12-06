@@ -8,6 +8,7 @@
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "ReferenceSkeleton.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPillowStarsCompanion, Log, All);
 
@@ -20,6 +21,9 @@ const FName BedOutward(TEXT("CompanionBedOutward"));
 const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
 const FName BedEnabled(TEXT("CompanionBedEnabled"));
 const FName BlinkMorph(TEXT("Blink"));
+const FName HeadBone(TEXT("J_Bip_C_Head"));
+const FName NeckBone(TEXT("J_Bip_C_Neck"));
+const FName ChestBone(TEXT("J_Bip_C_Chest"));
 const FName BedShiftCurve(TEXT("PillowBedShift"));
 const FName BedTurnCurve(TEXT("PillowBedTurn"));
 const FName BedPivotCurve(TEXT("PillowBedPivot"));
@@ -42,14 +46,11 @@ const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
 const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
 const FLinearColor BedColor(0.036f, 0.039f, 0.052f);
 
-constexpr double CloudViewerClearance = 95.0;
-constexpr double FigureRadius = 43.0;
-constexpr double AuthoredHideDistance = 12.0;
-constexpr double AuthoredFadeDistance = 40.0;
+constexpr double PlacementClearance = 40.0;
+constexpr double HeadCenterFromJoint = 10.0;
 constexpr float RestVisibilityThreshold = 0.90f;
 constexpr float AuthoredFadeStart = 0.82f;
 constexpr float MaxPoseStepSeconds = 1.0f / 15.0f;
-const FVector FigureCenter(0.0, 0.0, 26.0);
 
 FRotator FaceViewer(const FVector& FacingDirection)
 {
@@ -119,6 +120,62 @@ UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMes
     Part->RegisterComponent();
     return Part;
 }
+}
+
+void UPillowStarsCompanionRig::FindContactBones()
+{
+    HeadIndex = GetBoneIndex(HeadBone);
+    NeckIndex = GetBoneIndex(NeckBone);
+    ChestIndex = GetBoneIndex(ChestBone);
+    if (HeadIndex != INDEX_NONE)
+    {
+        const FReferenceSkeleton& Skeleton = GetSkeletalMeshAsset()->GetRefSkeleton();
+        for (int32 Index = HeadIndex + 1; Index < Skeleton.GetNum(); ++Index)
+        {
+            if (Skeleton.BoneIsChildOf(Index, HeadIndex))
+            {
+                HeadChildren.Add(Index);
+            }
+        }
+    }
+}
+
+bool UPillowStarsCompanionRig::GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const
+{
+    const TArray<FTransform>& Pose = GetComponentSpaceTransforms();
+    if (!Pose.IsValidIndex(HeadIndex) || !Pose.IsValidIndex(NeckIndex) || !Pose.IsValidIndex(ChestIndex))
+    {
+        return false;
+    }
+
+    const FTransform& ToWorld = GetComponentTransform();
+    Head = ToWorld.TransformPosition(Pose[HeadIndex].GetLocation());
+    Neck = ToWorld.TransformPosition(Pose[NeckIndex].GetLocation());
+    Chest = ToWorld.TransformPosition(Pose[ChestIndex].GetLocation());
+    return !Head.ContainsNaN() && !Neck.ContainsNaN() && !Chest.ContainsNaN() && !Head.Equals(Neck);
+}
+
+void UPillowStarsCompanionRig::FinalizeBoneTransform()
+{
+    // The single-node animation has just filled this buffer. Apply the reaction once
+    // before publishing it, leaving the baked body and its support contacts intact.
+    if (bNeedToFlipSpaceBaseBuffers && !HeadReaction.IsIdentity())
+    {
+        TArray<FTransform>& Pose = GetEditableComponentSpaceTransforms();
+        if (Pose.IsValidIndex(HeadIndex))
+        {
+            FTransform& Head = Pose[HeadIndex];
+            const FVector Joint = Head.GetLocation();
+            Head.SetRotation(HeadReaction * Head.GetRotation());
+            for (int32 Index : HeadChildren)
+            {
+                FTransform& Child = Pose[Index];
+                Child.SetLocation(Joint + HeadReaction.RotateVector(Child.GetLocation() - Joint));
+                Child.SetRotation(HeadReaction * Child.GetRotation());
+            }
+        }
+    }
+    Super::FinalizeBoneTransform();
 }
 
 void UPillowStarsCompanion::Build()
@@ -235,12 +292,14 @@ void UPillowStarsCompanion::BuildMotionRig()
         }
         PoseClips.Add(Clip);
     }
-    MotionRig = NewObject<USkeletalMeshComponent>(GetOwner());
+    MotionRig = NewObject<UPillowStarsCompanionRig>(GetOwner());
     MotionRig->SetupAttachment(AuthoredPivot);
     MotionRig->SetSkeletalMeshAsset(Mesh);
+    MotionRig->FindContactBones();
     MotionRig->AddTickPrerequisiteActor(GetOwner());
     MotionRig->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     MotionRig->SetCastShadow(false);
+    MotionRig->bEnableUpdateRateOptimizations = false;
     MotionRig->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
     MotionRig->SetVisibility(false);
     MotionRig->RegisterComponent();
@@ -294,7 +353,8 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
         ClosedEyes = bLieDown ? 1.0f : 0.0f;
         MotionRig->SetMorphTarget(BlinkMorph, ClosedEyes);
     }
-    bViewerClear = false;
+    ResetHandReaction();
+    bViewerTracked = false;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
     bResting = false;
@@ -339,6 +399,7 @@ void UPillowStarsCompanion::StartPoseTransition()
     {
         return;
     }
+    ResetHandReaction();
     const int32 From = static_cast<int32>(CurrentPose);
     const int32 To = static_cast<int32>(RequestedPose);
     const bool bForward = From < To;
@@ -399,7 +460,8 @@ void UPillowStarsCompanion::Clear()
     SetBedOccluder({});
     bPlaced = false;
     RequestedPose = CurrentPose = StepPose = EPillowCompanionPose::Seated;
-    bViewerClear = false;
+    bViewerTracked = false;
+    ResetHandReaction();
     bResting = false;
     bAuthoredEyesClosed = false;
     UpdateVisibility();
@@ -449,7 +511,104 @@ bool UPillowStarsCompanion::HasPlacementClearance(const FVector& Seat, const FVe
     const FVector FromSeat = ViewOrigin - Seat;
     const FVector ViewerInPose = FaceViewer(FacingDirection).UnrotateVector(FromSeat);
     const FBox& PoseBounds = bLieDown ? LyingBounds : SeatedBounds;
-    return PoseBounds.IsValid && PoseBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(AuthoredFadeDistance);
+    return PoseBounds.IsValid && PoseBounds.ComputeSquaredDistanceToPoint(ViewerInPose) >= FMath::Square(PlacementClearance);
+}
+
+bool UPillowStarsCompanion::GetHandContactTargets(FVector& OutHead, FVector& OutChest) const
+{
+    if (!MotionRig || !bPlaced || !bViewerTracked || IsTransitioningPose() || SessionVisibility <= RestVisibilityThreshold)
+    {
+        return false;
+    }
+
+    FVector Head, Neck, Chest;
+    if (!MotionRig->GetContactPose(Head, Neck, Chest))
+    {
+        return false;
+    }
+    OutHead = Head + (Head - Neck).GetSafeNormal() * HeadCenterFromJoint;
+    OutChest = FMath::Lerp(Chest, Neck, 0.20);
+    return true;
+}
+
+bool UPillowStarsCompanion::IsHandContactInsideBed(const FVector& WorldPoint) const
+{
+    if (!BedOccluder.IsValid() || WorldPoint.ContainsNaN())
+    {
+        return false;
+    }
+    const FVector Offset = WorldPoint - BedOccluder.Center;
+    const FVector Along = BedOccluder.Outward;
+    const FVector Across = FVector::UpVector.Cross(Along);
+    const FVector& Extent = BedOccluder.HalfExtents;
+    return FMath::Abs(Offset.Dot(Along)) <= Extent.X
+        && FMath::Abs(Offset.Dot(Across)) <= Extent.Y
+        && FMath::Abs(Offset.Z) <= Extent.Z;
+}
+
+void UPillowStarsCompanion::ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition)
+{
+    FVector HeadCenter, ChestCenter;
+    if (ContactWorldPosition.ContainsNaN() || IsHandContactInsideBed(ContactWorldPosition)
+        || !GetHandContactTargets(HeadCenter, ChestCenter))
+    {
+        return;
+    }
+    // Let an in-progress stroke settle before another gentle reaction. A tap
+    // can interrupt it, but it starts from the head's current orientation.
+    if (bPetting && HandReactionAge < 0.68f)
+    {
+        return;
+    }
+
+    FVector Head, Neck, Chest;
+    if (!MotionRig->GetContactPose(Head, Neck, Chest))
+    {
+        return;
+    }
+    const FVector HeadUp = (Head - Neck).GetSafeNormal();
+    const FVector TouchDirection = (ContactWorldPosition - HeadCenter).GetSafeNormal();
+    FVector Axis = HeadUp.Cross(TouchDirection).GetSafeNormal();
+    if (CurrentPose != EPillowCompanionPose::Seated)
+    {
+        // A resting head turns parallel to the mattress and keeps its pillow support.
+        Axis = FVector::UpVector * (Axis.Z < 0.0 ? -1.0 : 1.0);
+    }
+    else if (Axis.IsNearlyZero())
+    {
+        Axis = HeadUp.Cross(MotionRig->GetForwardVector()).GetSafeNormal();
+    }
+    HandReactionAxis = MotionRig->GetComponentTransform().InverseTransformVectorNoScale(Axis * (bPetting ? 1.0 : -1.0));
+    InitialHeadReaction = MotionRig->HeadReaction;
+    bPettingReaction = bPetting;
+    HandReactionAge = 0.0f;
+}
+
+float UPillowStarsCompanion::AdvanceHandReaction(float DeltaSeconds)
+{
+    const float Duration = bPettingReaction ? 0.90f : 0.34f;
+    if (HandReactionAge >= Duration)
+    {
+        return 0.0f;
+    }
+
+    HandReactionAge = FMath::Min(HandReactionAge + FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), Duration);
+    const float Attack = FMath::SmoothStep(0.0f, bPettingReaction ? 0.24f : 0.075f, HandReactionAge);
+    const float Release = 1.0f - FMath::SmoothStep(bPettingReaction ? 0.37f : 0.11f, Duration, HandReactionAge);
+    const bool bSeated = CurrentPose == EPillowCompanionPose::Seated;
+    const float Degrees = bPettingReaction ? (bSeated ? 5.0f : 3.0f) : (bSeated ? 8.0f : 4.0f);
+    const FQuat Target(HandReactionAxis, FMath::DegreesToRadians(Degrees * Release));
+    MotionRig->HeadReaction = FQuat::Slerp(InitialHeadReaction, Target, Attack);
+    return (bPettingReaction ? 0.70f : 1.0f) * Attack * Release;
+}
+
+void UPillowStarsCompanion::ResetHandReaction()
+{
+    HandReactionAge = 1.0f;
+    if (MotionRig)
+    {
+        MotionRig->HeadReaction = FQuat::Identity;
+    }
 }
 
 void UPillowStarsCompanion::SetSessionFade(float Visibility)
@@ -468,6 +627,7 @@ void UPillowStarsCompanion::SetSessionFade(float Visibility)
         bAuthoredEyesClosed = bResting;
         if (bResting)
         {
+            ResetHandReaction();
             UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion entered its resting pose before fade completion."));
         }
     }
@@ -491,31 +651,16 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     }
 
     AdvancePoseTransition(DeltaSeconds);
-    const bool bValidViewer = bViewValid && !ViewOrigin.ContainsNaN();
+    bViewerTracked = bViewValid && !ViewOrigin.ContainsNaN();
+#if !UE_BUILD_SHIPPING
     if (UsesAuthoredModel())
     {
-#if !UE_BUILD_SHIPPING
         UpdateBedOcclusion();
+    }
 #endif
-        ProximityVisibility = 0.0f;
-        if (bValidViewer)
-        {
-            const FVector ViewerInPose = AuthoredPivot->GetComponentTransform().InverseTransformPosition(ViewOrigin);
-            const FBox& PoseBounds = CurrentPose != EPillowCompanionPose::Seated || StepPose != EPillowCompanionPose::Seated
-                ? LyingBounds : SeatedBounds;
-            const double Distance = FMath::Sqrt(PoseBounds.ComputeSquaredDistanceToPoint(ViewerInPose));
-            ProximityVisibility = static_cast<float>(FMath::SmoothStep(AuthoredHideDistance, AuthoredFadeDistance, Distance));
-        }
-        bViewerClear = ProximityVisibility > UE_KINDA_SMALL_NUMBER;
-    }
-    else
+    if (!bViewerTracked || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
     {
-        const double Clearance = CloudViewerClearance + FigureRadius + (bViewerClear ? 0.0 : 8.0);
-        bViewerClear = bValidViewer
-            && FVector::DistSquared(ViewOrigin, GetComponentLocation() + FigureCenter) >= FMath::Square(Clearance);
-    }
-    if (!bViewerClear || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
-    {
+        ResetHandReaction();
         UpdateVisibility();
         return;
     }
@@ -534,7 +679,8 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
             const bool bSettledOnBed = CurrentPose != EPillowCompanionPose::Seated && StepPose != EPillowCompanionPose::Seated;
             const float Target = bResting || bSettledOnBed ? 1.0f : Blink;
             ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, Target, DeltaSeconds, 3.8f);
-            MotionRig->SetMorphTarget(BlinkMorph, ClosedEyes);
+            const float TouchBlink = AdvanceHandReaction(DeltaSeconds);
+            MotionRig->SetMorphTarget(BlinkMorph, FMath::Max(ClosedEyes, TouchBlink));
         }
         UpdateVisibility();
         return;
@@ -552,14 +698,14 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
 
 void UPillowStarsCompanion::UpdateVisibility()
 {
-    const bool bShowFigure = bPlaced && bViewerClear && SessionVisibility > UE_KINDA_SMALL_NUMBER;
+    const bool bShowFigure = bPlaced && bViewerTracked && SessionVisibility > UE_KINDA_SMALL_NUMBER;
     if (Figure && Figure->IsVisible() != bShowFigure)
     {
         Figure->SetVisibility(bShowFigure, !UsesAuthoredModel());
     }
     if (UsesAuthoredModel())
     {
-        const float Opacity = bShowFigure ? FMath::Min(SessionVisibility / AuthoredFadeStart, 1.0f) * ProximityVisibility : 0.0f;
+        const float Opacity = bShowFigure ? FMath::Min(SessionVisibility / AuthoredFadeStart, 1.0f) : 0.0f;
         if (!FMath::IsNearlyEqual(AppliedAuthoredOpacity, Opacity))
         {
             AppliedAuthoredOpacity = Opacity;
@@ -585,7 +731,7 @@ void UPillowStarsCompanion::UpdateVisibility()
     }
     if (PreviewBed)
     {
-        const bool bShowBed = bPlaced && bViewerClear && bShowPreview;
+        const bool bShowBed = bPlaced && bViewerTracked && bShowPreview;
         if (PreviewBed->IsVisible() != bShowBed)
         {
             PreviewBed->SetVisibility(bShowBed);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Math/Box.h"
 #include "PillowStarsBedOcclusion.h"
 #include "PillowStarsCompanionPose.h"
@@ -8,9 +9,27 @@
 
 class UMaterialInstanceDynamic;
 class UAnimSequence;
-class USkeletalMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+
+UCLASS()
+class UPillowStarsCompanionRig : public USkeletalMeshComponent
+{
+    GENERATED_BODY()
+
+public:
+    void FindContactBones();
+    bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
+    virtual void FinalizeBoneTransform() override;
+
+    FQuat HeadReaction = FQuat::Identity;
+
+private:
+    int32 HeadIndex = INDEX_NONE;
+    int32 NeckIndex = INDEX_NONE;
+    int32 ChestIndex = INDEX_NONE;
+    TArray<int32> HeadChildren;
+};
 
 UCLASS()
 class UPillowStarsCompanion : public USceneComponent
@@ -36,6 +55,9 @@ public:
     bool IsResting() const { return bPlaced && bResting; }
     bool HasPlacementClearance(const FVector& Seat, const FVector& FacingDirection, const FVector& ViewOrigin,
         bool bLieDown = false) const;
+    bool GetHandContactTargets(FVector& OutHead, FVector& OutChest) const;
+    bool IsHandContactInsideBed(const FVector& WorldPoint) const;
+    void ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition);
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
 
@@ -45,6 +67,8 @@ private:
     void SetMotionFrame(UAnimSequence* Clip, float Time);
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
+    float AdvanceHandReaction(float DeltaSeconds);
+    void ResetHandReaction();
     void UpdateVisibility();
     void UpdateBedOcclusion();
 
@@ -54,7 +78,7 @@ private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> RestPose;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingAwakePose;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingRestPose;
-    UPROPERTY() TObjectPtr<USkeletalMeshComponent> MotionRig;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanionRig> MotionRig;
     UPROPERTY() TArray<TObjectPtr<UAnimSequence>> PoseClips;
     UPROPERTY() TObjectPtr<UAnimSequence> ActiveClip;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> AuthoredMaterials;
@@ -68,7 +92,7 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> EyeMaterial;
 
     bool bPlaced = false;
-    bool bViewerClear = false;
+    bool bViewerTracked = false;
     bool bShowPreview = false;
     bool bResting = false;
     bool bAuthoredEyesClosed = false;
@@ -86,7 +110,10 @@ private:
     FPillowStarsBedOccluder BedOccluder;
     bool bAppliedBedOcclusion = false;
     float SessionVisibility = 1.0f;
-    float ProximityVisibility = 0.0f;
     float AppliedAuthoredOpacity = 1.0f;
     float ElapsedSeconds = 0.0f;
+    bool bPettingReaction = false;
+    float HandReactionAge = 1.0f;
+    FVector HandReactionAxis = FVector::UpVector;
+    FQuat InitialHeadReaction = FQuat::Identity;
 };
