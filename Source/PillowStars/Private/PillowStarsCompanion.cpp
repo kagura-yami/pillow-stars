@@ -20,6 +20,8 @@ const FName BedOutward(TEXT("CompanionBedOutward"));
 const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
 const FName BedEnabled(TEXT("CompanionBedEnabled"));
 const FName BlinkMorph(TEXT("Blink"));
+const FName BedShiftCurve(TEXT("PillowBedShift"));
+const FName BedTurnCurve(TEXT("PillowBedTurn"));
 #if !UE_BUILD_SHIPPING
 TAutoConsoleVariable<int32> CVarBedOcclusion(TEXT("pillowstars.BedOcclusion"), 1,
     TEXT("Enable the calibrated companion mattress mask. Set to 0 for a comparison capture."));
@@ -45,6 +47,7 @@ constexpr double AuthoredHideDistance = 12.0;
 constexpr double AuthoredFadeDistance = 40.0;
 constexpr float RestVisibilityThreshold = 0.90f;
 constexpr float AuthoredFadeStart = 0.82f;
+constexpr float MaxPoseStepSeconds = 1.0f / 15.0f;
 const FVector FigureCenter(0.0, 0.0, 26.0);
 
 FRotator FaceViewer(const FVector& FacingDirection)
@@ -318,16 +321,20 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
         return;
     }
     const float Duration = ActiveClip->GetPlayLength();
-    SegmentElapsed = FMath::Min(SegmentElapsed + DeltaSeconds, Duration);
+    // A stalled frame should not skip several contact poses at once.
+    SegmentElapsed = FMath::Min(SegmentElapsed + FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), Duration);
     const float Alpha = SegmentElapsed / Duration;
     const bool bForward = CurrentPose < StepPose;
     const float ClipAlpha = bForward ? Alpha : 1.0f - Alpha;
-    SetMotionFrame(ActiveClip, Duration * ClipAlpha);
+    const float ClipTime = Duration * ClipAlpha;
+    SetMotionFrame(ActiveClip, ClipTime);
 
-    // Match the palm contacts baked by BakeCompanionMotion.py. The torso starts turning
-    // before the planted hand takes weight and the pelvis moves across the edge.
-    const float Shift = FMath::SmoothStep(0.22f, 0.79f, ClipAlpha);
-    const float Turn = FMath::SmoothStep(0.15f, 0.76f, ClipAlpha);
+    // The bones and placement share the authored clip time so the loaded hand stays on the mattress.
+    const FAnimExtractContext Context(static_cast<double>(ClipTime));
+    const float Shift = ActiveClip->HasCurveData(BedShiftCurve, false)
+        ? ActiveClip->EvaluateCurveData(BedShiftCurve, Context) : FMath::SmoothStep(0.22f, 0.79f, ClipAlpha);
+    const float Turn = ActiveClip->HasCurveData(BedTurnCurve, false)
+        ? ActiveClip->EvaluateCurveData(BedTurnCurve, Context) : FMath::SmoothStep(0.15f, 0.76f, ClipAlpha);
     SetWorldLocationAndRotation(
         FMath::Lerp(SegmentStart.GetLocation(), SegmentEnd.GetLocation(), bForward ? Shift : 1.0f - Shift),
         FQuat::Slerp(SegmentStart.GetRotation(), SegmentEnd.GetRotation(), bForward ? Turn : 1.0f - Turn));

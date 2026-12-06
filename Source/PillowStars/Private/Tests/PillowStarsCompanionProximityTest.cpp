@@ -109,29 +109,39 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         Companion->Place(Seat, FVector::RightVector);
         const FTransform Mattress(FRotator::ZeroRotator, FVector(60.0, 25.0, 60.0));
         const FVector Viewer(120.0, -190.0, 180.0);
+        const auto AdvanceInFrames = [&](int32 FrameCount)
+        {
+            for (int32 Frame = 0; Frame < FrameCount; ++Frame)
+            {
+                Companion->Advance(1.0f / 30.0f, Viewer);
+            }
+        };
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Supine, {});
         TestTrue(TEXT("The seated companion starts a timed animation"), Companion->IsTransitioningPose());
-        Companion->Advance(1.1f, Viewer);
+        AdvanceInFrames(54);
         TestTrue(TEXT("The moving pose samples the clip and transfers onto the mattress"),
-            Companion->IsTransitioningPose() && MotionRig->GetPosition() > 0.5f
+            Companion->IsTransitioningPose() && FMath::IsNearlyEqual(MotionRig->GetPosition(), 1.8f, 0.01f)
             && !Companion->GetComponentLocation().Equals(Seat) && !Companion->GetComponentLocation().Equals(Mattress.GetLocation()));
-        Companion->Advance(4.0f, Viewer);
+        const float TimeBeforeHitch = MotionRig->GetPosition();
+        const FVector ShiftBeforeHitch = Companion->GetComponentLocation();
+        Companion->Advance(0.4f, Viewer);
+        TestTrue(TEXT("A long frame does not skip the supported bone or placement samples"),
+            FMath::IsNearlyEqual(MotionRig->GetPosition() - TimeBeforeHitch, 1.0f / 15.0f, 0.001f)
+            && FVector::Dist(Companion->GetComponentLocation(), ShiftBeforeHitch) < 2.0);
+        AdvanceInFrames(114);
         TestTrue(TEXT("The back pose settles on the mattress and closes the eyes"), !Companion->IsTransitioningPose()
             && Companion->GetComponentLocation().Equals(Mattress.GetLocation())
             && FMath::IsNearlyEqual(MotionRig->GetMorphTarget(TEXT("Blink")), 1.0f));
 
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Prone, {});
-        Companion->Advance(4.0f, Viewer);
+        AdvanceInFrames(122);
         TestTrue(TEXT("A turn to prone passes through the side clip"), Companion->IsTransitioningPose());
-        Companion->Advance(4.0f, Viewer);
+        AdvanceInFrames(125);
         TestTrue(TEXT("The prone turn finishes on the original mattress anchor"), !Companion->IsTransitioningPose()
             && Companion->GetCompanionPose() == EPillowCompanionPose::Prone
             && Companion->GetComponentLocation().Equals(Mattress.GetLocation()));
         Companion->TransitionTo(FTransform(FVector::RightVector.Rotation(), Seat), EPillowCompanionPose::Seated, {});
-        for (int32 Segment = 0; Segment < 3; ++Segment)
-        {
-            Companion->Advance(4.0f, Viewer);
-        }
+        AdvanceInFrames(380);
         TestTrue(TEXT("The clips reverse to restore the original seat"), !Companion->IsTransitioningPose()
             && Companion->GetComponentLocation().Equals(Seat) && !Companion->IsLyingDown());
 
@@ -146,19 +156,24 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         FVector RightPlant = FVector::ZeroVector;
         double LeftSlide = 0.0;
         double RightSlide = 0.0;
-        for (int32 Frame = 2; Frame <= 72; ++Frame)
+        // These intervals are fully weighted palm contacts in the 30 Hz seated clip.
+        constexpr int32 LeftPlantFrame = 44;
+        constexpr int32 LeftReleaseFrame = 83;
+        constexpr int32 RightPlantFrame = 88;
+        constexpr int32 RightReleaseFrame = 115;
+        for (int32 Frame = 2; Frame <= RightReleaseFrame; ++Frame)
         {
             Companion->Advance(1.0f / 30.0f, FixtureView);
             MotionRig->RefreshBoneTransforms();
             const FVector LeftWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_L_Hand"));
             const FVector RightWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_R_Hand"));
-            if (Frame == 26) { LeftPlant = LeftWrist; }
-            if (Frame == 52) { RightPlant = RightWrist; }
-            if (Frame >= 26 && Frame <= 54)
+            if (Frame == LeftPlantFrame) { LeftPlant = LeftWrist; }
+            if (Frame == RightPlantFrame) { RightPlant = RightWrist; }
+            if (Frame >= LeftPlantFrame && Frame <= LeftReleaseFrame)
             {
                 LeftSlide = FMath::Max(LeftSlide, FVector::Dist2D(LeftPlant, LeftWrist));
             }
-            if (Frame >= 52)
+            if (Frame >= RightPlantFrame)
             {
                 RightSlide = FMath::Max(RightSlide, FVector::Dist2D(RightPlant, RightWrist));
             }
