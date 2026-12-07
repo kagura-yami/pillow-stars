@@ -120,6 +120,7 @@ private:
     FPanelHit TracePanel(const FVector& Origin, const FVector& Direction) const;
     FCompanionHit TraceCompanion(const FVector& Origin, const FVector& Direction, double MaxDistance) const;
     void AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid);
+    void DeferCompanionRest();
     void ReceiveCompanionDirective(EPillowCompanionDirective Directive);
     bool TryStartDoorArrival();
     void AdvanceDoorArrival(float DeltaSeconds, const FVector& Viewer);
@@ -304,6 +305,7 @@ private:
         bool bShowDoor = false;
     } DoorArrival;
     double RestOpportunityAt = 0.0;
+    bool bCompanionSleepingAudio = false;
     TOptional<uint32> ActiveBedScanGeneration;
     TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;

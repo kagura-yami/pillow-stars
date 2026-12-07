@@ -1,0 +1,186 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionProps.h"
+
+#include "Components/AudioComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsCompanionActivityTest, "PillowStars.Companion.Activity",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = nullptr;
+    for (const FWorldContext& Context : GEngine->GetWorldContexts())
+    {
+        if (Context.World() && Context.World()->IsGameWorld())
+        {
+            World = Context.World();
+            break;
+        }
+    }
+    if (!TestNotNull(TEXT("The activity test has a game world"), World))
+    {
+        return false;
+    }
+
+    AActor* Owner = World->SpawnActor<AActor>();
+    UPillowStarsCompanion* Companion = NewObject<UPillowStarsCompanion>(Owner);
+    Owner->SetRootComponent(Companion);
+    Companion->RegisterComponent();
+    Companion->Build();
+
+    UPillowStarsCompanionRig* Rig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
+    UPillowStarsCompanionProps* Props = Owner->FindComponentByClass<UPillowStarsCompanionProps>();
+    UStaticMeshComponent* Book = nullptr;
+    UWidgetComponent* SleepBubble = nullptr;
+    UAudioComponent* SleepVoice = nullptr;
+    if (Props)
+    {
+        for (USceneComponent* Child : Props->GetAttachChildren())
+        {
+            if (UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Child)) { Book = Mesh; }
+            if (UWidgetComponent* Bubble = Cast<UWidgetComponent>(Child)) { SleepBubble = Bubble; }
+            if (UAudioComponent* Voice = Cast<UAudioComponent>(Child)) { SleepVoice = Voice; }
+        }
+    }
+    if (!TestTrue(TEXT("The rig, reading book and sleep cues are registered"), Rig && Rig->GetSkeletalMeshAsset()
+        && Book && Book->GetStaticMesh() && SleepBubble && SleepVoice && SleepVoice->GetSound()))
+    {
+        Owner->Destroy();
+        return false;
+    }
+
+    const FName Smile(TEXT("CompanionSmile"));
+    const FName Excited(TEXT("CompanionExcited"));
+    const FName Blink(TEXT("Blink"));
+    for (const FName Morph : {Smile, Excited, Blink})
+    {
+        TestNotNull(FString::Printf(TEXT("The skeletal asset has the %s morph"), *Morph.ToString()),
+            Rig->GetSkeletalMeshAsset()->FindMorphTarget(Morph));
+    }
+
+    const FVector Seat(0.0, 0.0, 50.0);
+    const FVector Viewer(147.0, 26.0, 137.0);
+    const FPillowStarsBedOccluder Mattress{FVector(-55.0, 0.0, 39.0), FVector::ForwardVector, FVector(85.0, 92.0, 11.0)};
+    const auto Tick = [&]
+    {
+        Companion->Advance(0.05f, Viewer);
+        Rig->RefreshBoneTransforms();
+    };
+
+    Companion->Place(Seat, FVector::ForwardVector);
+    Companion->SetAutonomous(true);
+    Companion->SetActivityContext(Mattress, false, 0.55f);
+    const FName LeftFoot(TEXT("J_Bip_L_Foot"));
+    Tick();
+    const FVector FirstShoe = Rig->GetBoneLocation(LeftFoot);
+    float PeakSmile = 0.0f;
+    float PeakExcited = 0.0f;
+    double PeakWave = 0.0;
+    double PeakInvitation = 0.0;
+    double ShoeTravel = 0.0;
+    double PatHeight = TNumericLimits<double>::Max();
+    FVector Head, LeftHand, RightHand;
+    bool bInvited = false;
+    for (int32 Frame = 0; Frame < 320; ++Frame)
+    {
+        Tick();
+        PeakWave = FMath::Max(PeakWave, Rig->GestureWave);
+        if (Rig->GestureWave > 0.2)
+        {
+            PeakSmile = FMath::Max(PeakSmile, Rig->GetMorphTarget(Smile));
+            PeakExcited = FMath::Max(PeakExcited, Rig->GetMorphTarget(Excited));
+        }
+        bInvited |= Companion->ConsumeSeatInvitation();
+        PeakInvitation = FMath::Max(PeakInvitation, Rig->ActivityPose.Invite);
+        ShoeTravel = FMath::Max(ShoeTravel, FVector::Distance(FirstShoe, Rig->GetBoneLocation(LeftFoot)));
+        if (Rig->ActivityPose.Invite > 0.9 && Rig->GetActivityAnchors(Head, LeftHand, RightHand))
+        {
+            const FVector& PatHand = Rig->ActivityPose.InvitePoint.Y > Seat.Y ? RightHand : LeftHand;
+            PatHeight = FMath::Min(PatHeight, FMath::Abs(PatHand.Z - (Mattress.Center.Z + Mattress.HalfExtents.Z)));
+        }
+    }
+    TestTrue(FString::Printf(TEXT("She starts a smiling, excited wave herself (wave %.2f, smile %.2f, excited %.2f)"),
+        PeakWave, PeakSmile, PeakExcited), PeakWave > 0.8 && PeakSmile > 0.12f && PeakExcited > 0.8f);
+    TestTrue(FString::Printf(TEXT("She dangles a leg and pats an available spot (wrist %.1f cm from the mattress)"), PatHeight),
+        ShoeTravel > 0.5 && bInvited && PeakInvitation > 0.7 && PatHeight < 6.0
+        && Companion->GetComponentLocation().Equals(Seat, 0.01));
+
+    if (TestTrue(TEXT("Her world-space head and hands are available for a nearby greeting"),
+        Rig->GetActivityAnchors(Head, LeftHand, RightHand)))
+    {
+        const FVector NearViewer = Head + FVector(45.0, 11.0, 0.0);
+        const double InitialDistance = FMath::Min(FVector::Distance(LeftHand, NearViewer), FVector::Distance(RightHand, NearViewer));
+        double ClosestHand = InitialDistance;
+        double ReachWeight = 0.0;
+        for (int32 Frame = 0; Frame < 76; ++Frame)
+        {
+            Companion->Advance(0.05f, NearViewer);
+            Rig->RefreshBoneTransforms();
+            if (Rig->ActivityPose.Reach > 0.0 && Rig->GetActivityAnchors(Head, LeftHand, RightHand))
+            {
+                ReachWeight = FMath::Max(ReachWeight, Rig->ActivityPose.Reach);
+                ClosestHand = FMath::Min(ClosestHand, FMath::Min(FVector::Distance(LeftHand, NearViewer), FVector::Distance(RightHand, NearViewer)));
+            }
+        }
+        TestTrue(FString::Printf(TEXT("She offers a close-range greeting without reaching into the viewer (%.1f to %.1f cm)"),
+            InitialDistance, ClosestHand), ReachWeight > 0.7 && ClosestHand > 8.0 && ClosestHand < InitialDistance - 8.0);
+    }
+
+    Companion->Place(Seat, FVector::ForwardVector);
+    Companion->SetAutonomous(true);
+    Companion->SetActivityContext(Mattress, false, 0.55f);
+    Tick();
+    FVector Chest;
+    if (TestTrue(TEXT("The seated companion exposes her head to touch"), Companion->GetHandContactTargets(Head, Chest)))
+    {
+        Companion->ReactToHandContact(true, Head + FVector(0.0, 0.0, 6.0));
+        for (int32 Frame = 0; Frame < 7; ++Frame) { Tick(); }
+        TestTrue(TEXT("A stroke on the head produces a warm happy expression"),
+            Rig->GetMorphTarget(Smile) > 0.1f && Rig->GetMorphTarget(Excited) > 0.55f);
+    }
+
+    Companion->SetRoomBrightness(0.5f);
+    Companion->SetActivityContext(Mattress, false, 0.55f);
+    Companion->TransitionTo(FTransform(FVector(-55.0, 0.0, 50.0)), EPillowCompanionPose::Prone, Mattress);
+    for (int32 Frame = 0; Frame < 400 && !Book->IsVisible(); ++Frame) { Tick(); }
+    TestTrue(TEXT("She reaches the prone pose and brings out an open book in usable light"),
+        !Companion->IsTransitioningPose() && Companion->GetCompanionPose() == EPillowCompanionPose::Prone
+        && Companion->GetBedAction() == EPillowCompanionBedAction::Read && Book->IsVisible());
+
+    Companion->SetRoomBrightness(0.0f);
+    Tick();
+    TestTrue(TEXT("A fully dark room puts the book away and returns her to awake rest"),
+        Companion->GetBedAction() == EPillowCompanionBedAction::Daydream && !Book->IsVisible()
+        && !SleepBubble->IsVisible() && Rig->GetMorphTarget(Blink) < 0.95f);
+    for (int32 Frame = 0; Frame < 400 && !SleepBubble->IsVisible(); ++Frame) { Tick(); }
+    TestTrue(TEXT("Idle rest becomes sleep with closed eyes, a ZZZ bubble and sound at her head"),
+        Companion->GetBedAction() == EPillowCompanionBedAction::Sleep && Rig->GetMorphTarget(Blink) > 0.8f
+        && SleepBubble->IsVisible() && !Book->IsVisible() && Rig->GetActivityAnchors(Head, LeftHand, RightHand)
+        && FVector::Distance(Head, SleepVoice->GetComponentLocation()) < 6.0);
+
+    if (World->GetAudioDevice().IsValid())
+    {
+        TestTrue(TEXT("Sleeping starts the looping breath on the audio device"), SleepVoice->IsPlaying());
+    }
+    Companion->SetActivityContext(Mattress, false, 0.0f);
+    Tick();
+    TestTrue(TEXT("Muting the session keeps the sleep bubble and stops the breath"),
+        SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
+
+    Companion->Clear();
+    TestTrue(TEXT("Removing the companion clears the book and both sleep cues"),
+        !Book->IsVisible() && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
+    Owner->Destroy();
+    return true;
+}
+
+#endif

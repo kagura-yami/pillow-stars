@@ -4,11 +4,12 @@ Run in Blender with --python BakeCompanionMotion.py -- <Victoria_Rubin.vrm> <out
 The rig and clips share one bind pose. Hold SeatToBack's first sample for seated idle.
 """
 
+import argparse
 from bisect import bisect_right
 import json
 import struct
 import sys
-from math import radians, sqrt
+from math import exp, radians, sqrt
 from pathlib import Path
 
 import bpy
@@ -50,25 +51,51 @@ def load_avatar(source, output):
     for index, material in enumerate(document["materials"]):
         bpy.data.materials[material["name"]].name = f"Surface_{index:02}"
 
-    blink = next(group for group in vrm["blendShapeMaster"]["blendShapeGroups"] if group["presetName"] == "blink")
+    groups = vrm["blendShapeMaster"]["blendShapeGroups"]
+    by_preset = {group["presetName"]: group for group in groups}
+    extra_eyes = next(group for group in groups if group["name"] == "Extra")["binds"]
+    face_index = extra_eyes[0]["mesh"]
+    target_names = document["meshes"][face_index]["primitives"][0]["extras"]["targetNames"]
+    happy_shapes = {"BRW_Joy": .25, "MTH_Fun": .86, "MTH_U": .14}
+    happy_binds = [
+        {"mesh": face_index, "index": next(i for i, name in enumerate(target_names) if name.endswith("_" + shape)),
+         "weight": weight * 100.0}
+        for shape, weight in happy_shapes.items()
+    ]
+    expressions = {
+        "Blink": by_preset["blink"]["binds"],
+        "CompanionSmile": by_preset["fun"]["binds"],
+        "CompanionExcited": extra_eyes + happy_binds,
+    }
     for mesh in meshes:
         if not mesh.data.shape_keys:
             continue
         node = next(node for node in document["nodes"] if node["name"] == mesh.name and "mesh" in node)
         keys = mesh.data.shape_keys.key_blocks
         basis = [vertex.co.copy() for vertex in keys[0].data]
-        closed = [point.copy() for point in basis]
-        bindings = [entry for entry in blink["binds"] if entry["mesh"] == node["mesh"]]
-        for entry in bindings:
-            for i, vertex in enumerate(keys[entry["index"] + 1].data):
-                closed[i] += (vertex.co - basis[i]) * (entry["weight"] / 100.0)
+        targets = {}
+        for expression, entries in expressions.items():
+            bindings = [entry for entry in entries if entry["mesh"] == node["mesh"]]
+            if not bindings:
+                continue
+            positions = [point.copy() for point in basis]
+            for entry in bindings:
+                for i, vertex in enumerate(keys[entry["index"] + 1].data):
+                    positions[i] += (vertex.co - basis[i]) * (entry["weight"] / 100.0)
+            if expression == "CompanionExcited" and node["mesh"] == face_index:
+                # Raise the center of the small smile to form the doubled curve of a w mouth.
+                for point, (x, y, z) in zip(positions, basis, strict=True):
+                    if y > .018 and 1.487 < z < 1.519:
+                        point.z += .005 * exp(-((x - .00048) / .0064) ** 2 - ((z - 1.503) / .0062) ** 2)
+            targets[expression] = positions
         for shape in reversed(list(keys)):
             mesh.shape_key_remove(shape)
-        if bindings:
+        if targets:
             mesh.shape_key_add(name="Basis")
-            lid = mesh.shape_key_add(name="Blink")
-            for point, target in zip(lid.data, closed, strict=True):
-                point.co = target
+            for expression, positions in targets.items():
+                shape = mesh.shape_key_add(name=expression)
+                for point, target in zip(shape.data, positions, strict=True):
+                    point.co = target
 
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH" and obj not in meshes:
@@ -742,7 +769,12 @@ def write_clip(name, keyposes, poses, rig, meshes, humanoid, body, support_indic
 
 
 def main():
-    source, output = (Path(value).resolve() for value in sys.argv[sys.argv.index("--") + 1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--rig-only", action="store_true")
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    source, output = args.source.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     rig, meshes, humanoid = load_avatar(source, output)
     scene = bpy.context.scene
@@ -755,6 +787,8 @@ def main():
     reset(rig)
     rig_bounds = bounds_cm(probe_pose(rig, meshes, humanoid, 1, "Bind")["forward_lateral_height_m"])
     export_fbx(rig, meshes, output / "CompanionRig.fbx", False)
+    if args.rig_only:
+        return
     poses = {name: pose_model(rig, humanoid, name) for name in ("seat", "back")}
     poses.update({"seat_" + name: pose_seat_transfer(rig, humanoid, name) for name in
                   ("reach", "plant", "swing", "lower")})

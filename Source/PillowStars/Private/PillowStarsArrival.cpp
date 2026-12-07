@@ -26,7 +26,7 @@ constexpr double WalkSpeed = 84.0;
 constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
 constexpr double TurnStepSeconds = 0.60;
-constexpr double RestDelay = 74.0;
+constexpr double RestDelay = 46.0;
 constexpr double RayReach = 420.0;
 }
 
@@ -224,7 +224,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 Companion->BeginArrivalSit(Arrival.Seat.GetValue(), CurrentBedOccluder);
                 Purr->SetWorldLocation(Arrival.Seat->GetLocation());
                 StartTrack(Purr, true);
-                RestOpportunityAt = GetWorld()->GetTimeSeconds() + RestDelay;
+                DeferCompanionRest();
             }
             else
             {
@@ -380,6 +380,12 @@ void APillowStarsPawn::CancelDoorArrival()
     EntranceDoor->Hide();
     bAwaitingDoorSummon = false;
     RestOpportunityAt = 0.0;
+    bCompanionSleepingAudio = false;
+}
+
+void APillowStarsPawn::DeferCompanionRest()
+{
+    RestOpportunityAt = GetWorld()->GetTimeSeconds() + RestDelay;
 }
 
 void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid)
@@ -388,16 +394,31 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     {
         AdvanceDoorArrival(DeltaSeconds, Viewer);
     }
+    const bool bUserInteracting = bEnding || IsPlacingCompanion() || CompanionDialogue->HasChoices();
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting, Volume);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !IsPlacingCompanion() && Companion->GetActionAnchor(Head);
+    if (Companion->ConsumeSeatInvitation() && bDialogueTarget)
+    {
+        CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "SeatInvitation", "坐我旁边吧"));
+    }
     CompanionDialogue->Advance(DeltaSeconds, bDialogueTarget ? Head : FVector::ZeroVector, Viewer, bDialogueTarget);
+    if (bCompanion && !bEnding)
+    {
+        const bool bSleeping = Companion->GetBedAction() == EPillowCompanionBedAction::Sleep;
+        if (bSleeping != bCompanionSleepingAudio)
+        {
+            bCompanionSleepingAudio = bSleeping;
+            StartTrack(Purr, !bSleeping);
+        }
+    }
     if (RestOpportunityAt > 0.0 && GetWorld()->GetTimeSeconds() >= RestOpportunityAt && bDialogueTarget
         && CurrentMattress.IsValid() && !Companion->IsStanding() && !Companion->IsLyingDown()
-        && !Companion->IsTransitioningPose() && !CompanionDialogue->HasChoices())
+        && !Companion->IsTransitioningPose() && !bUserInteracting)
     {
         RestOpportunityAt = 0.0;
-        RequestCompanionPose(EPillowCompanionPose::Side);
+        RequestCompanionPose(Brightness > UE_KINDA_SMALL_NUMBER ? EPillowCompanionPose::Prone : EPillowCompanionPose::Side);
     }
 }
 
@@ -431,7 +452,7 @@ void APillowStarsPawn::ReceiveCompanionDirective(EPillowCompanionDirective Direc
         CompanionDialogue->Dismiss();
         return;
     }
-    RestOpportunityAt = GetWorld()->GetTimeSeconds() + RestDelay;
+    DeferCompanionRest();
     if (Directive == EPillowCompanionDirective::Greet)
     {
         Companion->RequestGesture(EPillowCompanionGesture::Greet);

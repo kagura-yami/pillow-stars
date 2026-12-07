@@ -12,12 +12,40 @@ class UMaterialInstanceDynamic;
 class UAnimSequence;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UPillowStarsCompanionProps;
 
 enum class EPillowCompanionGesture : uint8
 {
     Greet,
     Look,
-    Stretch
+    Stretch,
+    Invite,
+    LeanIn,
+    ReachOut,
+};
+
+enum class EPillowCompanionBedAction : uint8
+{
+    None,
+    Daydream,
+    Read,
+    Sleep,
+};
+
+struct FPillowCompanionActivityPose
+{
+    FVector Viewer = FVector::ZeroVector;
+    FVector InvitePoint = FVector::ZeroVector;
+    double Clock = 0.0;
+    double CueTime = 0.0;
+    double Look = 0.0;
+    double Dangle = 0.0;
+    double Invite = 0.0;
+    double Lean = 0.0;
+    double Reach = 0.0;
+    double Daydream = 0.0;
+    double Reading = 0.0;
+    double Sleeping = 0.0;
 };
 
 struct FPillowCompanionEntrancePose
@@ -47,6 +75,7 @@ class UPillowStarsCompanionRig : public USkeletalMeshComponent
 public:
     void FindContactBones();
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
+    bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
         bool bTransitioning, bool bLying);
     void HoldBodyCollision();
@@ -65,6 +94,7 @@ public:
     double GestureStretch = 0.0;
     double GesturePhase = 0.0;
     float ChestBreath = 0.0f;
+    FPillowCompanionActivityPose ActivityPose;
     TOptional<FPillowCompanionEntrancePose> Entrance;
 
 private:
@@ -93,6 +123,7 @@ private:
     void ApplyEntrance(TArray<FTransform>& Pose);
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyGesture(TArray<FTransform>& Pose) const;
+    void ApplyActivityPose(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
@@ -148,6 +179,9 @@ public:
     bool IsEntering() const { return bEntering; }
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
+    void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume);
+    bool ConsumeSeatInvitation();
+    EPillowCompanionBedAction GetBedAction() const { return BedAction; }
     void RequestGesture(EPillowCompanionGesture Gesture);
     bool GetActionAnchor(FVector& OutHead) const;
     bool RayHit(const FVector& Origin, const FVector& Direction, double& Distance) const;
@@ -182,6 +216,10 @@ private:
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    void AdvanceBedActivity(float DeltaSeconds);
+    void UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink);
+    void ResetActivity();
+    TOptional<FVector> FindInvitationPoint(const FVector& Viewer) const;
     void SettleWalkFeet();
     void ResetEntrance();
     float AdvanceHandReaction(float DeltaSeconds);
@@ -197,6 +235,7 @@ private:
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingAwakePose;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LyingRestPose;
     UPROPERTY() TObjectPtr<UPillowStarsCompanionRig> MotionRig;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanionProps> ActivityProps;
     UPROPERTY() TArray<TObjectPtr<UAnimSequence>> PoseClips;
     UPROPERTY() TObjectPtr<UAnimSequence> NaturalWalk;
     UPROPERTY() TObjectPtr<UAnimSequence> ActiveClip;
@@ -238,6 +277,21 @@ private:
     float GestureTime = 0.0f;
     float GestureCooldown = 4.0f;
     double GestureYaw = 0.0;
+    float NearbyGestureCooldown = 0.0f;
+    float InvitationCooldown = 0.0f;
+    float ActivityVolume = 1.0f;
+    float BedActivityTime = 0.0f;
+    float SmileWeight = 0.0f;
+    float ExcitedWeight = 0.0f;
+    float SmileTarget = 0.0f;
+    float ExcitedTarget = 0.0f;
+    EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;
+    FPillowStarsBedOccluder ActivityMattress;
+    FVector InvitationPoint = FVector::ZeroVector;
+    bool bUserInteracting = false;
+    bool bWelcomedUser = false;
+    bool bUserNearby = false;
+    bool bAnnounceSeatInvitation = false;
     EPillowCompanionPose CurrentPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose StepPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose RequestedPose = EPillowCompanionPose::Seated;

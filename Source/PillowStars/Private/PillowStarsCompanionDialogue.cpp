@@ -183,6 +183,17 @@ void UPillowStarsCompanionDialogue::Respond(EPillowCompanionDirective Command, b
     RequestRenderUpdate();
 }
 
+void UPillowStarsCompanionDialogue::Say(const FText& Message)
+{
+    if (Display == EDisplay::Hidden && !Message.IsEmpty())
+    {
+        Reply = Message;
+        ReplySeconds = 3.4f;
+        Display = EDisplay::Reply;
+        RequestRenderUpdate();
+    }
+}
+
 bool UPillowStarsCompanionDialogue::HasChoices() const
 {
     return Display == EDisplay::Choices;

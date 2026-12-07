@@ -25,6 +25,7 @@ public:
     void Open();
     void Dismiss();
     void Respond(EPillowCompanionDirective Command, bool bAccepted = true);
+    void Say(const FText& Message);
     void Advance(float DeltaSeconds, const FVector& WorldHead, const FVector& Viewer, bool bTrackingValid);
     bool HasChoices() const;
     EPillowCompanionDirective HitTest(const FVector& RayOrigin, const FVector& RayDirection, FVector& OutPoint) const;

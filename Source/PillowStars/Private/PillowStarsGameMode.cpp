@@ -594,6 +594,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
     if (Contact.Type != EPillowHandContact::None)
     {
         Companion->ReactToHandContact(Contact.Type == EPillowHandContact::Stroke, Contact.Position);
+        DeferCompanionRest();
     }
     const bool bRecenterRequested = bRecenterPanel && SelectingHand == INDEX_NONE && CapturedHand == INDEX_NONE;
     if (bRecenterRequested)
@@ -1749,6 +1750,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
         Companion->Place(Placement.GetLocation(), Placement.GetUnitAxis(EAxis::X));
         Companion->SetBedOccluder(CurrentBedOccluder);
         Companion->SetAutonomous(true);
+        DeferCompanionRest();
     }
     else
     {

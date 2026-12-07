@@ -1,4 +1,5 @@
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionProps.h"
 
 #include "Animation/AnimSequence.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -658,6 +659,20 @@ bool UPillowStarsCompanionRig::GetContactPose(FVector& Head, FVector& Neck, FVec
     return !Head.ContainsNaN() && !Neck.ContainsNaN() && !Chest.ContainsNaN() && !Head.Equals(Neck);
 }
 
+bool UPillowStarsCompanionRig::GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const
+{
+    FVector Neck, Chest;
+    const TArray<FTransform>& Pose = GetComponentSpaceTransforms();
+    if (!GetContactPose(Head, Neck, Chest) || !Pose.IsValidIndex(Arms[0].End) || !Pose.IsValidIndex(Arms[1].End))
+    {
+        return false;
+    }
+    Head += (Head - Neck).GetSafeNormal() * HeadCenterFromJoint;
+    LeftHand = GetComponentTransform().TransformPosition(Pose[Arms[0].End].GetLocation());
+    RightHand = GetComponentTransform().TransformPosition(Pose[Arms[1].End].GetLocation());
+    return !LeftHand.ContainsNaN() && !RightHand.ContainsNaN();
+}
+
 void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer,
     TConstArrayView<FPillowBodyProbe> Hands, bool bTransitioning, bool bLying)
 {
@@ -789,6 +804,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
             ApplyWalkContacts(Pose, *Entrance);
         }
         ApplyGesture(Pose);
+        ApplyActivityPose(Pose);
         if (Pose.IsValidIndex(ChestIndex))
         {
             FTransform& Chest = Pose[ChestIndex];
@@ -941,6 +957,10 @@ void UPillowStarsCompanion::BuildMotionRig()
     MotionRig->SetVisibility(false);
     MotionRig->RegisterComponent();
     MotionRig->SetComponentTickEnabled(false);
+    ActivityProps = NewObject<UPillowStarsCompanionProps>(GetOwner());
+    ActivityProps->SetupAttachment(AuthoredPivot);
+    ActivityProps->RegisterComponent();
+    ActivityProps->Build();
     // Bed fit uses the measured endpoint envelope and the body support plane.
     SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
     LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
@@ -972,6 +992,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     }
 
     ResetEntrance();
+    ResetActivity();
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
     SetBedOccluder({});
     bPlaced = true;
@@ -1533,6 +1554,7 @@ void UPillowStarsCompanion::SetAutonomous(bool bEnabled)
 {
     bAutonomous = bEnabled;
     GestureCooldown = 4.0f;
+    ResetActivity();
     if (!bEnabled)
     {
         ActiveGesture.Reset();
@@ -1557,58 +1579,6 @@ void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion gesture %d started."), static_cast<int32>(Gesture));
 }
 
-void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& Viewer)
-{
-    MotionRig->GestureHead = FQuat::Identity;
-    MotionRig->GestureWave = 0.0;
-    MotionRig->GestureStretch = 0.0;
-    if (bEntering || bResting || IsTransitioningPose())
-    {
-        return;
-    }
-
-    const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds);
-    const bool bSeated = CurrentPose == EPillowCompanionPose::Seated;
-    if (!ActiveGesture && bAutonomous)
-    {
-        GestureCooldown -= Step;
-        if (GestureCooldown <= 0.0f)
-        {
-            const float Choice = GestureRandom.GetFraction();
-            RequestGesture(!bSeated || Choice < 0.57f ? EPillowCompanionGesture::Look
-                : (Choice < 0.86f ? EPillowCompanionGesture::Stretch : EPillowCompanionGesture::Greet));
-        }
-    }
-    if (!ActiveGesture)
-    {
-        return;
-    }
-    if (GestureTime == 0.0f)
-    {
-        const FVector LocalView = GetComponentTransform().InverseTransformPosition(Viewer);
-        GestureYaw = FMath::Clamp(LocalView.Rotation().Yaw, -24.0, 24.0);
-    }
-    GestureTime += Step;
-    const float Duration = *ActiveGesture == EPillowCompanionGesture::Look ? 2.6f : 2.2f;
-    if (GestureTime >= Duration)
-    {
-        ActiveGesture.Reset();
-        return;
-    }
-
-    const double Envelope = FMath::SmoothStep(0.0f, 0.56f, GestureTime)
-        * (1.0 - FMath::SmoothStep(Duration - 0.78f, Duration, GestureTime));
-    const bool bGreeting = *ActiveGesture == EPillowCompanionGesture::Greet;
-    const bool bStretching = *ActiveGesture == EPillowCompanionGesture::Stretch;
-    const double Tilt = Envelope * (bGreeting ? 7.0 : (bStretching ? -5.0 : 3.0));
-    const double Yaw = Envelope * (bStretching ? GestureYaw * 0.25 : GestureYaw);
-    const double Range = bSeated ? 1.0 : 0.16;
-    MotionRig->GestureHead = FRotator(Tilt * Range, Yaw * Range, -1.5 * Envelope * Range).Quaternion();
-    MotionRig->GestureWave = bSeated && bGreeting ? Envelope : 0.0;
-    MotionRig->GestureStretch = bSeated && bStretching ? Envelope * 0.76 : 0.0;
-    MotionRig->GesturePhase = GestureTime;
-}
-
 void UPillowStarsCompanion::SetRoomBrightness(float Brightness)
 {
     const float NewBrightness = FMath::Clamp(Brightness, 0.0f, 1.0f);
@@ -1617,6 +1587,11 @@ void UPillowStarsCompanion::SetRoomBrightness(float Brightness)
         return;
     }
     RoomBrightness = NewBrightness;
+    if (ActivityProps && BedAction == EPillowCompanionBedAction::Read && RoomBrightness <= UE_KINDA_SMALL_NUMBER)
+    {
+        BedAction = EPillowCompanionBedAction::Daydream;
+        ActivityProps->Clear();
+    }
     ApplyRoomLighting();
 }
 
@@ -1717,6 +1692,10 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     if (!bViewRenderable || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
     {
         ResetHandReaction();
+        if (ActivityProps)
+        {
+            ActivityProps->Clear();
+        }
         if (MotionRig)
         {
             MotionRig->ResetBodyCollision();
@@ -1726,6 +1705,10 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     }
     if (!bViewerTracked)
     {
+        if (ActivityProps)
+        {
+            ActivityProps->Clear();
+        }
         UpdateVisibility();
         return;
     }
@@ -1779,11 +1762,8 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
             const bool bTransitioning = IsTransitioningPose() || bEntering;
             MotionRig->SetBodyCollisionFrame(DeltaSeconds, ViewOrigin, Hands, bTransitioning,
                 !bTransitioning && CurrentPose != EPillowCompanionPose::Seated);
-            const bool bSettledOnBed = CurrentPose != EPillowCompanionPose::Seated && StepPose != EPillowCompanionPose::Seated;
-            const float Target = bResting || bSettledOnBed ? 1.0f : Blink;
-            ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, Target, DeltaSeconds, 3.8f);
             const float TouchBlink = AdvanceHandReaction(DeltaSeconds);
-            MotionRig->SetMorphTarget(BlinkMorph, FMath::Max(ClosedEyes, TouchBlink));
+            UpdateActivityPresentation(DeltaSeconds, ViewOrigin, Blink, TouchBlink);
         }
         else
         {
