@@ -67,6 +67,8 @@ constexpr double MinimumFootLane = 11.0;
 constexpr double ArrivalSitSeconds = 1.28;
 constexpr double WalkClipFrames = 39.0;
 constexpr double SoleClearance = 0.38;
+constexpr double HipRecoveryCmPerSecond = 16.0;
+constexpr double FloorCorrectionBlendCm = 0.55;
 
 struct FWalkFootTiming
 {
@@ -76,8 +78,8 @@ struct FWalkFootTiming
     double Release;
 };
 
-// Shoe contacts measured on the 30 Hz NaturalWalk bake. The left stance spans the loop seam.
-constexpr FWalkFootTiming WalkFootTiming[2]{{-1.4, 13.0, 17.0, 21.6}, {17.0, 32.0, 37.0, 42.0}};
+// NaturalWalk samples where the incoming shoe reaches its horizontal foothold.
+constexpr FWalkFootTiming WalkFootTiming[2]{{0.65, 13.0, 19.1, 23.1}, {20.35, 32.0, 38.5, 43.2}};
 
 FTransform PlantShoe(const FTransform& Foot, const FVector& Pivot, const FVector& Anchor, double Heading)
 {
@@ -250,6 +252,8 @@ bool UPillowStarsCompanionRig::SupportsEntrance() const
 
 void UPillowStarsCompanionRig::ResetWalkContacts()
 {
+    WalkHipDrop = 0.0;
+    LastWalkSolveTime = -1.0;
     for (FWalkFootPlant& Plant : WalkPlants)
     {
         Plant = {};
@@ -361,7 +365,8 @@ void UPillowStarsCompanionRig::SolveLimb(TArray<FTransform>& Pose, const FLimb& 
 
 void UPillowStarsCompanionRig::ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step)
 {
-    if (!Step.bWalking && Step.WalkBlend <= UE_KINDA_SMALL_NUMBER)
+    const bool bHasWalkPose = Step.bWalking || Step.WalkBlend > UE_KINDA_SMALL_NUMBER;
+    if (!bHasWalkPose && WalkHipDrop > -0.015)
     {
         ResetWalkContacts();
         return;
@@ -369,6 +374,7 @@ void UPillowStarsCompanionRig::ApplyWalkContacts(TArray<FTransform>& Pose, const
 
     const FTransform& ToWorld = GetComponentTransform();
     const double FloorHeight = Step.Floor.GetLocation().Z;
+    const FQuat HipFacing = Pose[HipsIndex].GetRotation() * ReferencePose[HipsIndex].GetRotation().Inverse();
     FTransform SolvedFeet[2];
     FVector BendDirections[2];
     double HipDrop = 0.0;
@@ -379,6 +385,7 @@ void UPillowStarsCompanionRig::ApplyWalkContacts(TArray<FTransform>& Pose, const
         const FTransform Foot = Pose[Leg.End] * ToWorld;
         const FVector Forefoot = (Pose[Leg.Extension] * ToWorld).TransformPosition(ShoeOffsets[Side][1]);
         const FVector Pivots[2]{ShoeOffsets[Side][0], Foot.InverseTransformPosition(Forefoot)};
+        double FlightClearance = 0.0;
 
         if (Step.bWalking)
         {
@@ -399,12 +406,17 @@ void UPillowStarsCompanionRig::ApplyWalkContacts(TArray<FTransform>& Pose, const
                     Plant = {ContactFoot.TransformPosition(Pivots[Pivot]), ContactFoot.Rotator().Yaw, 0.0, Stride, Pivot};
                     Plant.Anchor.Z = FloorHeight + SoleClearance;
                 }
-                Plant.Weight = FMath::SmoothStep(Timing.Touch, Timing.Touch + 1.15, Phase)
+                Plant.Weight = FMath::SmoothStep(Timing.Touch, Timing.Touch + 1.55, Phase)
                     * (1.0 - FMath::SmoothStep(Timing.Lift, Timing.Release, Phase));
             }
             else
             {
                 Plant = {};
+                // The retargeted shoe reaches floor height before it finishes moving forward.
+                // Keep it clear while it approaches its foothold, then finish the descent there.
+                const double FramesToTouch = Timing.Touch + WalkClipFrames - Phase;
+                FlightClearance = 2.8 * FMath::SmoothStep(0.0, 4.2, FramesToTouch)
+                    * (1.0 - FMath::SmoothStep(4.5, 6.5, FramesToTouch));
             }
         }
         else
@@ -417,13 +429,28 @@ void UPillowStarsCompanionRig::ApplyWalkContacts(TArray<FTransform>& Pose, const
         {
             Target.Blend(Foot, PlantShoe(Foot, Pivots[Plant.Pivot], Plant.Anchor, Plant.Heading), Plant.Weight);
         }
-        const double Lowest = FMath::Min(Target.TransformPosition(Pivots[0]).Z, Target.TransformPosition(Pivots[1]).Z);
-        Target.AddToTranslation(FVector(0.0, 0.0, FMath::Max(0.0, FloorHeight - Lowest)));
+        if (bHasWalkPose)
+        {
+            const double Lowest = FMath::Min(Target.TransformPosition(Pivots[0]).Z, Target.TransformPosition(Pivots[1]).Z);
+            const double Gap = FloorHeight + FlightClearance - Lowest;
+            // A smooth maximum takes up the last fraction of a centimeter without a vertical velocity step.
+            const double Lift = FMath::Abs(Gap) < FloorCorrectionBlendCm
+                ? FMath::Square(Gap + FloorCorrectionBlendCm) / (4.0 * FloorCorrectionBlendCm) : FMath::Max(0.0, Gap);
+            Target.AddToTranslation(FVector(0.0, 0.0, Lift));
+        }
         SolvedFeet[Side] = Target.GetRelativeTransform(ToWorld);
 
         const FVector Hip = Pose[Leg.Upper].GetLocation();
         const FVector Knee = Pose[Leg.Lower].GetLocation();
-        BendDirections[Side] = Knee - Hip;
+        const FVector RawLegAxis = (Pose[Leg.End].GetLocation() - Hip).GetSafeNormal();
+        const FVector Forward = HipFacing.RotateVector(FVector(1.0, Side == 0 ? -0.1 : 0.1, 0.0));
+        const FVector AnatomicPole = FVector::VectorPlaneProject(Forward, RawLegAxis).GetSafeNormal(UE_SMALL_NUMBER, Forward);
+        const FVector RawPole = FVector::VectorPlaneProject(Knee - Hip, RawLegAxis);
+        const FVector MeasuredPole = RawPole.GetSafeNormal(UE_SMALL_NUMBER, AnatomicPole);
+        // Near extension, small retargeting changes can flip the measured bend plane across the leg axis.
+        const double PoleWeight = FMath::SmoothStep(0.35, 1.65, RawPole.Length())
+            * FMath::SmoothStep(0.0, 0.7, AnatomicPole | MeasuredPole);
+        BendDirections[Side] = FMath::Lerp(AnatomicPole, MeasuredPole, PoleWeight);
         if (Plant.Weight > UE_SMALL_NUMBER)
         {
             const double Reach = FVector::Distance(Hip, Knee) + FVector::Distance(Knee, Pose[Leg.End].GetLocation()) - 0.30;
@@ -433,7 +460,14 @@ void UPillowStarsCompanionRig::ApplyWalkContacts(TArray<FTransform>& Pose, const
         }
     }
 
-    const FVector SupportCompression(0.0, 0.0, FMath::Max(HipDrop, -7.0));
+    const double Delta = FMath::Clamp(Step.Elapsed - LastWalkSolveTime, 0.0, static_cast<double>(MaxPoseStepSeconds));
+    LastWalkSolveTime = Step.Elapsed;
+    const double RequiredDrop = FMath::Max(HipDrop, -7.0);
+    // Follow a planted leg's reach immediately. Releasing that constraint can't kick the pelvis up.
+    const double Recovery = FMath::FInterpTo(WalkHipDrop, RequiredDrop, Delta, 8.0);
+    WalkHipDrop = FMath::Min(Recovery, WalkHipDrop + HipRecoveryCmPerSecond * Delta);
+    WalkHipDrop = FMath::Min(WalkHipDrop, RequiredDrop);
+    const FVector SupportCompression(0.0, 0.0, WalkHipDrop);
     if (!SupportCompression.IsNearlyZero())
     {
         for (FTransform& Bone : Pose)
@@ -747,8 +781,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
 {
     if (bNeedToFlipSpaceBaseBuffers)
     {
-        // Overlay the local expression and the world-space contact response before
-        // publishing the animated pose. The hip and authored placement stay fixed.
+        // Apply local expressions and world-space contacts before publishing the animated pose.
         TArray<FTransform>& Pose = GetEditableComponentSpaceTransforms();
         ApplyEntrance(Pose);
         if (Entrance && Pose.Num() == ReferencePose.Num())

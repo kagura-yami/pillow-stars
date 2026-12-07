@@ -110,6 +110,8 @@ private:
     FLimb Arms[2];
     FVector ShoeOffsets[2][2]{};
     FWalkFootPlant WalkPlants[2];
+    double WalkHipDrop = 0.0;
+    double LastWalkSolveTime = -1.0;
     TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
     FPillowStarsBodyPhysics BodyPhysics;
     FPillowStarsBodyPhysics NeckPhysics;

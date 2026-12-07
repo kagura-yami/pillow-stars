@@ -307,6 +307,8 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
 
     constexpr double TickSeconds = 1.0 / 60.0;
     const FName AnkleBones[] = {TEXT("J_Bip_L_Foot"), TEXT("J_Bip_R_Foot")};
+    const FName KneeBones[] = {TEXT("J_Bip_L_LowerLeg"), TEXT("J_Bip_R_LowerLeg")};
+    const FName ThighBones[] = {TEXT("J_Bip_L_UpperLeg"), TEXT("J_Bip_R_UpperLeg")};
     const FName Hips(TEXT("J_Bip_C_Hips"));
     const auto Tick = [&]
     {
@@ -315,13 +317,17 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
     };
     Tick();
     FVector PriorAnkles[] = {Rig->GetBoneLocation(AnkleBones[0]), Rig->GetBoneLocation(AnkleBones[1])};
+    FVector PriorKnees[] = {Rig->GetBoneLocation(KneeBones[0]), Rig->GetBoneLocation(KneeBones[1])};
     FVector PriorHips = Rig->GetBoneLocation(Hips);
     double MaxAnkleProgress = 0.0;
     double MaxPelvisProgress = 0.0;
+    double MaxKneeProgress = 0.0;
     FVector PeakAnkleStart = FVector::ZeroVector;
     FVector PeakAnkleEnd = FVector::ZeroVector;
     double PeakAnkleAt = 0.0;
     double PeakPelvisAt = 0.0;
+    double PeakKneeAt = 0.0;
+    int32 PeakKneeSide = 0;
     double Distance = 0.0;
     const auto SampleBody = [&]
     {
@@ -337,6 +343,16 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
                 PeakAnkleAt = Distance;
             }
             PriorAnkles[Side] = Ankle;
+
+            const FVector Knee = Rig->GetBoneLocation(KneeBones[Side]);
+            const double KneeProgress = FVector::Distance(Knee, PriorKnees[Side]);
+            if (KneeProgress > MaxKneeProgress)
+            {
+                MaxKneeProgress = KneeProgress;
+                PeakKneeAt = Distance;
+                PeakKneeSide = Side;
+            }
+            PriorKnees[Side] = Knee;
         }
         const FVector Pelvis = Rig->GetBoneLocation(Hips);
         const double Progress = FVector::Distance(Pelvis, PriorHips);
@@ -346,6 +362,88 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
             PeakPelvisAt = Distance;
         }
         PriorHips = Pelvis;
+    };
+
+    constexpr int32 LandingWindowFrames = 7;
+    struct FLandingStats
+    {
+        bool bAwaitingHeelStrike = false;
+        int32 FramesRemaining = 0;
+        int32 CompletedWindows = 0;
+        FVector HeelAtLanding = FVector::ZeroVector;
+        double LowestHeel = 0.0;
+        double LowestPelvis = 0.0;
+        double PreviousKneeFlexion = 0.0;
+        double PreviousKneeStep = 0.0;
+        double MaxHeelDrift = 0.0;
+        double MaxHeelRise = 0.0;
+        double MaxPelvisRise = 0.0;
+        double MaxPelvisKick = 0.0;
+        double MaxKneeKick = 0.0;
+    };
+    FLandingStats Landings[2];
+    const auto KneeFlexion = [Rig, &ThighBones, &KneeBones, &AnkleBones](int32 Side)
+    {
+        const FVector Knee = Rig->GetBoneLocation(KneeBones[Side]);
+        const FVector Thigh = (Knee - Rig->GetBoneLocation(ThighBones[Side])).GetSafeNormal();
+        const FVector Calf = (Rig->GetBoneLocation(AnkleBones[Side]) - Knee).GetSafeNormal();
+        return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Thigh | Calf, -1.0, 1.0)));
+    };
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        Landings[Side].PreviousKneeFlexion = KneeFlexion(Side);
+    }
+    double PreviousPelvisHeight = PriorHips.Z;
+    double PreviousPelvisStep = 0.0;
+    const auto SampleLandings = [&]
+    {
+        const double PelvisStep = PriorHips.Z - PreviousPelvisHeight;
+        const double PelvisKick = PelvisStep - PreviousPelvisStep;
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            FLandingStats& Stats = Landings[Side];
+            const double Flexion = KneeFlexion(Side);
+            const double KneeStep = Flexion - Stats.PreviousKneeFlexion;
+            const double KneeKick = FMath::Abs(KneeStep - Stats.PreviousKneeStep);
+            Stats.PreviousKneeFlexion = Flexion;
+            Stats.PreviousKneeStep = KneeStep;
+
+            FVector Sole;
+            FVector Anchor;
+            int32 Pivot = INDEX_NONE;
+            double Weight = 0.0;
+            const bool bHasContact = Rig->GetWalkFootContact(Side, Sole, Anchor, Pivot, Weight);
+            if (!bHasContact || Pivot != 0)
+            {
+                Stats.bAwaitingHeelStrike = !bHasContact;
+                Stats.FramesRemaining = 0;
+                continue;
+            }
+            if (Stats.bAwaitingHeelStrike && Sole.Z <= FloorHeight + 1.0)
+            {
+                Stats.bAwaitingHeelStrike = false;
+                Stats.FramesRemaining = LandingWindowFrames;
+                Stats.HeelAtLanding = Sole;
+                Stats.LowestHeel = Sole.Z;
+                Stats.LowestPelvis = PriorHips.Z;
+            }
+            if (Stats.FramesRemaining > 0)
+            {
+                if (--Stats.FramesRemaining == 0)
+                {
+                    ++Stats.CompletedWindows;
+                }
+                Stats.LowestHeel = FMath::Min(Stats.LowestHeel, Sole.Z);
+                Stats.LowestPelvis = FMath::Min(Stats.LowestPelvis, PriorHips.Z);
+                Stats.MaxHeelDrift = FMath::Max(Stats.MaxHeelDrift, FVector::Dist2D(Sole, Stats.HeelAtLanding));
+                Stats.MaxHeelRise = FMath::Max(Stats.MaxHeelRise, Sole.Z - Stats.LowestHeel);
+                Stats.MaxPelvisRise = FMath::Max(Stats.MaxPelvisRise, PriorHips.Z - Stats.LowestPelvis);
+                Stats.MaxPelvisKick = FMath::Max(Stats.MaxPelvisKick, PelvisKick);
+                Stats.MaxKneeKick = FMath::Max(Stats.MaxKneeKick, KneeKick);
+            }
+        }
+        PreviousPelvisHeight = PriorHips.Z;
+        PreviousPelvisStep = PelvisStep;
     };
 
     double Speed = 0.0;
@@ -360,6 +458,7 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
         Companion->SetDoorWalkFrame(FloorAt(Distance), Distance, Speed / CornerSpeed);
         Tick();
         SampleBody();
+        SampleLandings();
         if (Distance < StraightLength)
         {
             SampleContacts(Straight);
@@ -389,6 +488,17 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("At least one shoe still holds the floor as the gait brakes"),
         FMath::Max(Contacts[Braking][0].LongestStance, Contacts[Braking][1].LongestStance) >= MinimumSamples[Braking]);
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        const FLandingStats& Stats = Landings[Side];
+        AddInfo(FString::Printf(TEXT("Shoe %d landing diagnostics (%d complete strikes, %.3f cm heel drift, %.3f cm heel rise, %.3f cm pelvis rise, %.3f cm/tick^2 pelvis kick, %.2f deg/tick^2 knee kick)"),
+            Side, Stats.CompletedWindows, Stats.MaxHeelDrift, Stats.MaxHeelRise, Stats.MaxPelvisRise, Stats.MaxPelvisKick, Stats.MaxKneeKick));
+        TestTrue(FString::Printf(TEXT("Shoe %d hits the floor repeatedly with a full landing window"), Side), Stats.CompletedWindows >= 2);
+        TestTrue(FString::Printf(TEXT("Shoe %d heel stays near its landing point while it takes weight"), Side),
+            Stats.MaxHeelDrift <= 1.5 && Stats.MaxHeelRise <= 0.25);
+        TestTrue(FString::Printf(TEXT("Shoe %d settles into support without a pelvis rebound or knee snap"), Side),
+            Stats.MaxPelvisRise <= 0.75 && Stats.MaxPelvisKick <= 0.30 && Stats.MaxKneeKick <= 3.0);
+    }
 
     const FTransform End = FloorAt(RouteLength);
     for (int32 Frame = 0; Frame < 30; ++Frame)
@@ -400,6 +510,8 @@ bool FPillowStarsGroundedGaitTest::RunTest(const FString& Parameters)
     TestTrue(FString::Printf(TEXT("Walking and braking keep the hips and shoes continuous (hips %.2f cm at %.2f, ankle %.2f cm at %.2f from %s to %s)"),
         MaxPelvisProgress, PeakPelvisAt, MaxAnkleProgress, PeakAnkleAt, *PeakAnkleStart.ToCompactString(), *PeakAnkleEnd.ToCompactString()),
         Distance == RouteLength && MaxPelvisProgress < 4.0 && MaxAnkleProgress < 8.0);
+    TestTrue(FString::Printf(TEXT("The knees travel continuously through loading and toe-off (knee %d moves at most %.2f cm/tick at %.2f cm traveled)"),
+        PeakKneeSide, MaxKneeProgress, PeakKneeAt), MaxKneeProgress < 6.0);
     TestTrue(TEXT("The stopped character reaches the floor-space destination"), Companion->GetComponentLocation().Equals(End.GetLocation(), 0.01));
     Owner->Destroy();
     return true;
