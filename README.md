@@ -69,6 +69,25 @@ PICO 4 Pro 的 APK 输出到 `Artifacts/Android/<版本>/PillowStars-arm64.apk`�
 
 PICO 4 Pro 的历史验证环境为 PICO OS 5.13.7、Android 10（API 29）。0.1.15 的 PICO 4 Pro 构建配置沿用该 Android 安装门槛。OS 6 模拟器包从 API 36 起装，PICO 4 Pro 调试应从第一行构建。
 
+### GitHub Releases
+
+每次交付新版 APK 时，将通过本轮验证的 PICO 4 Pro 和 OS 6 模拟器包一起发布到 [GitHub Releases](https://github.com/kagura-yami/pillow-stars/releases/latest)。发布前核对两个 APK 的签名、包名和版本号。用 `v<版本>` 标记该版 APK 对应的源码提交，并将本次验证范围写入发布说明。
+
+用 GitHub CLI 发布时，从仓库根目录执行以下步骤。将 `$Commit` 设为已推送、实际用于构建这两个 APK 的提交，`$NotesFile` 设为本次发布说明的路径。
+
+```powershell
+$Version = ((Select-String '^ProjectVersion=' Config/DefaultGame.ini).Line -split '=', 2)[1].Trim()
+$ReleaseDir = New-Item -ItemType Directory -Path "Artifacts/Release/$Version" -Force
+$Pico4 = Join-Path $ReleaseDir.FullName "PillowStars-$Version-PICO4Pro-arm64.apk"
+$OS6 = Join-Path $ReleaseDir.FullName "PillowStars-$Version-OS6-arm64.apk"
+Copy-Item -LiteralPath "Artifacts/Android/$Version/PillowStars-arm64.apk" -Destination $Pico4
+Copy-Item -LiteralPath "Artifacts/Android/SpacePro/$Version/PillowStars-arm64.apk" -Destination $OS6
+gh release create "v$Version" $Pico4 $OS6 --target $Commit --title "枕边星窗 v$Version" --notes-file $NotesFile --latest
+gh release view "v$Version" --json url,isDraft,assets
+```
+
+确认发行页已发布且两个安装包都可下载。升级交付使用新版本号和新标签，保留已发布版本的安装包供回退。
+
 ### PICO OS 6 模拟器
 
 脚本在 `Intermediate/SpacePro/arm64` 创建独立的构建输入，并应用 [OS 6 配置](Config/Variants/SpacePro/AndroidEngine.ini)。应用名显示为 `Pillow Stars Space Pro`。
