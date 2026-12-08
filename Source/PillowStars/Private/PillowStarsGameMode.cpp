@@ -1881,7 +1881,6 @@ void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
         DoorArrival.FloorPose *= Delta;
         const double Yaw = Delta.Rotator().Yaw;
         DoorArrival.Turn.StartYaw = FRotator::NormalizeAxis(DoorArrival.Turn.StartYaw + Yaw);
-        DoorArrival.StandingTargetYaw = FRotator::NormalizeAxis(DoorArrival.StandingTargetYaw + Yaw);
     }
     if (DoorArrival.Door)
     {

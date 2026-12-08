@@ -28,11 +28,14 @@ public:
     void Say(const FText& Message);
     void Advance(float DeltaSeconds, const FVector& WorldHead, const FVector& Viewer, bool bTrackingValid);
     bool HasChoices() const;
+    bool IsConversing() const;
     EPillowCompanionDirective HitTest(const FVector& RayOrigin, const FVector& RayDirection, FVector& OutPoint) const;
     void SetHovered(EPillowCompanionDirective Directive);
 
 private:
-    enum class EDisplay : uint8 { Hidden, Choices, Reply };
+    enum class EDisplay : uint8 { Hidden, Choices, Reply, Ambient };
+
+    bool HasMessage() const;
 
     EDisplay Display = EDisplay::Hidden;
     EPillowCompanionDirective Hovered = EPillowCompanionDirective::None;

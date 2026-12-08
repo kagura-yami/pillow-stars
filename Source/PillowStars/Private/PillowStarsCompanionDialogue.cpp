@@ -138,7 +138,7 @@ void UPillowStarsCompanionDialogue::Build()
         SNew(SBorder)
         .Visibility_Lambda([WeakThis]
         {
-            return WeakThis.IsValid() && WeakThis->Display == EDisplay::Reply ? EVisibility::HitTestInvisible : EVisibility::Hidden;
+            return WeakThis.IsValid() && WeakThis->HasMessage() ? EVisibility::HitTestInvisible : EVisibility::Hidden;
         })
         .BorderImage(&ReplyBubble)
         .Padding(0)
@@ -189,7 +189,7 @@ void UPillowStarsCompanionDialogue::Say(const FText& Message)
     {
         Reply = Message;
         ReplySeconds = 3.4f;
-        Display = EDisplay::Reply;
+        Display = EDisplay::Ambient;
         RequestRenderUpdate();
     }
 }
@@ -197,6 +197,16 @@ void UPillowStarsCompanionDialogue::Say(const FText& Message)
 bool UPillowStarsCompanionDialogue::HasChoices() const
 {
     return Display == EDisplay::Choices;
+}
+
+bool UPillowStarsCompanionDialogue::IsConversing() const
+{
+    return HasChoices() || Display == EDisplay::Reply;
+}
+
+bool UPillowStarsCompanionDialogue::HasMessage() const
+{
+    return Display == EDisplay::Reply || Display == EDisplay::Ambient;
 }
 
 void UPillowStarsCompanionDialogue::Advance(float DeltaSeconds, const FVector& WorldHead, const FVector& Viewer, bool bTrackingValid)
@@ -213,7 +223,7 @@ void UPillowStarsCompanionDialogue::Advance(float DeltaSeconds, const FVector& W
         bAnchored = false;
         return;
     }
-    if (Display == EDisplay::Reply)
+    if (HasMessage())
     {
         ReplySeconds -= DeltaSeconds;
         if (ReplySeconds <= 0.0f)

@@ -278,6 +278,8 @@ UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMes
 void UPillowStarsCompanionRig::FindContactBones()
 {
     HeadIndex = GetBoneIndex(HeadBone);
+    EyeIndices[0] = GetBoneIndex(TEXT("J_Adj_L_FaceEye"));
+    EyeIndices[1] = GetBoneIndex(TEXT("J_Adj_R_FaceEye"));
     HipsIndex = GetBoneIndex(HipsBone);
     NeckIndex = GetBoneIndex(NeckBone);
     ChestIndex = GetBoneIndex(ChestBone);
@@ -875,14 +877,11 @@ void UPillowStarsCompanionRig::HoldBodyCollision()
 void UPillowStarsCompanionRig::RebaseWorldContacts(const FTransform& Delta)
 {
     ResetBodyCollision();
-    ActivityPose.Viewer = Delta.TransformPosition(ActivityPose.Viewer);
     ActivityPose.InvitePoint = Delta.TransformPosition(ActivityPose.InvitePoint);
-    for (int32 Side = 0; Side < 2; ++Side)
+    for (FWalkFootPlant& Plant : WalkPlants)
     {
-        FWalkFootPlant& Plant = WalkPlants[Side];
         Plant.Anchor = Delta.TransformPosition(Plant.Anchor);
         Plant.Heading = FRotator::NormalizeAxis(Plant.Heading + Delta.Rotator().Yaw);
-        SeatedTurn.Feet[Side] *= Delta;
     }
 }
 
@@ -1004,7 +1003,6 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         }
         ApplyGesture(Pose);
         ApplyActivityPose(Pose);
-        ApplySeatedTurn(Pose);
         if (Pose.IsValidIndex(ChestIndex))
         {
             FTransform& Chest = Pose[ChestIndex];
@@ -1215,7 +1213,6 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
 
     ResetEntrance();
     ResetActivity();
-    ResetSeatedFacing();
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
     PillowOccluder = {};
     SetBedOccluder({});
@@ -1242,7 +1239,6 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     bViewRenderable = false;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
-    GestureCooldown = 4.0f;
     ActiveGesture.Reset();
     bResting = false;
     bAuthoredEyesClosed = false;
@@ -1445,7 +1441,6 @@ void UPillowStarsCompanion::BeginArrivalSit(const FTransform& Seat, const FPillo
     bEntering = true;
     bStanding = false;
     bArrivalSitting = true;
-    ResetSeatedFacing();
     EntrancePose.WalkBlend = TargetWalkWeight = 0.0;
     SegmentElapsed = 0.0f;
     SeatedPlacement = Seat;
@@ -1471,7 +1466,6 @@ void UPillowStarsCompanion::FinishEntranceStanding()
     {
         TargetFootLift[Side] = 0.0;
     }
-    GestureCooldown = 3.0f;
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion finished arrival and stayed standing."));
 }
 
@@ -1528,12 +1522,6 @@ void UPillowStarsCompanion::TransitionTo(const FTransform& Placement, EPillowCom
 void UPillowStarsCompanion::StartPoseTransition()
 {
     if (RequestedPose == CurrentPose)
-    {
-        return;
-    }
-    // Return the feet to the seat edge before starting the authored seat-to-bed clip.
-    if (CurrentPose == EPillowCompanionPose::Seated
-        && (SeatedFacing.bStepping || !FMath::IsNearlyZero(SeatedFacing.Yaw, 0.01)))
     {
         return;
     }
@@ -1596,7 +1584,6 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
 void UPillowStarsCompanion::Clear()
 {
     ResetEntrance();
-    ResetSeatedFacing();
     SetAutonomous(false);
     PillowOccluder = {};
     SetBedOccluder({});
@@ -1646,13 +1633,6 @@ void UPillowStarsCompanion::RebaseWorldAnchors(const FTransform& Delta)
     RestPlacement *= Delta;
     SegmentStart *= Delta;
     SegmentEnd *= Delta;
-    SeatedFacing.Anchor *= Delta;
-    for (auto& Foot : SeatedFacing.Feet)
-    {
-        Foot.From *= Delta;
-        Foot.To *= Delta;
-        Foot.TravelHeight = Delta.TransformPosition(FVector(0.0, 0.0, Foot.TravelHeight)).Z;
-    }
     if (bEntering || bStanding)
     {
         EntrancePose.Floor *= Delta;
@@ -1867,7 +1847,6 @@ void UPillowStarsCompanion::ResetHandReaction()
 void UPillowStarsCompanion::SetAutonomous(bool bEnabled)
 {
     bAutonomous = bEnabled;
-    GestureCooldown = 4.0f;
     ResetActivity();
     if (!bEnabled)
     {
@@ -1889,7 +1868,7 @@ void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
     }
     ActiveGesture = Gesture;
     GestureTime = 0.0f;
-    GestureCooldown = GestureRandom.FRandRange(12.0f, 22.0f);
+    GestureCooldown = GestureRandom.FRandRange(14.0f, 24.0f);
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion gesture %d started."), static_cast<int32>(Gesture));
 }
 
@@ -2063,7 +2042,6 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (MotionRig)
         {
             MotionRig->ChestBreath = Breath;
-            AdvanceSeatedFacing(DeltaSeconds, ViewOrigin);
             AdvanceGestures(DeltaSeconds, ViewOrigin);
             const bool bTransitioning = IsTransitioningPose() || bEntering;
             const bool bBedSupported = !bEntering && !bStanding

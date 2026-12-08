@@ -160,26 +160,30 @@ struct FPillowStarsPanelTestAccess
             Point(Pawn, Viewer, Viewer + AtHead * 100.0, false, true);
             Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
             Test.TestTrue(TEXT("Clicking the NPC opens the head bubbles with the main menu closed"),
-                Pawn.CompanionDialogue->HasChoices() && !Pawn.Panel->IsVisible());
+                Pawn.CompanionDialogue->HasChoices() && Pawn.CompanionDialogue->IsConversing() && !Pawn.Panel->IsVisible());
             const FVector Greet = Pawn.CompanionDialogue->GetComponentTransform().TransformPosition(FVector(0.0, -99.0, 129.0));
             FVector Hit;
             Test.TestTrue(TEXT("The greeting bubble has an independent selectable ray target"),
                 Pawn.CompanionDialogue->HitTest(Viewer, (Greet - Viewer).GetSafeNormal(), Hit) == EPillowCompanionDirective::Greet);
             Point(Pawn, Viewer, Greet, true);
             Point(Pawn, Viewer, Greet, false, true);
-            Test.TestFalse(TEXT("Selecting the greeting replaces the choices with a reply"), Pawn.CompanionDialogue->HasChoices());
+            Test.TestTrue(TEXT("Selecting the greeting replaces the choices with a conversational reply"),
+                !Pawn.CompanionDialogue->HasChoices() && Pawn.CompanionDialogue->IsConversing());
+            Pawn.CompanionDialogue->Dismiss();
+            Pawn.CompanionDialogue->Say(FText::FromString(TEXT("Ambient invitation")));
+            Test.TestFalse(TEXT("An ambient invitation does not open a conversation"), Pawn.CompanionDialogue->IsConversing());
         }
         Pawn.ClearCompanion();
         Test.TestFalse(TEXT("Dismissing the companion clears the latched door"), Pawn.EntranceDoor->IsVisible());
     }
 
-    static void CheckStandingFacing(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    static void CheckStandingStance(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
     {
         const FVector Floor = Pawn.GetActorTransform().TransformPosition(FVector(177.0, 56.0, -136.0));
         const FTransform Camera = Pawn.View->GetComponentTransform();
         const FTransform Stance(Pawn.GetActorRotation(), Floor);
         UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
-        if (!Test.TestTrue(TEXT("The standing-facing test can place a grounded rig"), Rig && Pawn.Companion->BeginDoorEntrance(Stance)))
+        if (!Test.TestTrue(TEXT("The standing stance test can place a grounded rig"), Rig && Pawn.Companion->BeginDoorEntrance(Stance)))
         {
             return;
         }
@@ -204,24 +208,18 @@ struct FPillowStarsPanelTestAccess
         {
             Tick(Floor + Right * 32.0 + FVector(0.0, 0.0, 150.0));
         }
-        Test.TestTrue(TEXT("Standing facing ignores unstable side changes and keeps space for a close player"),
-            (Pawn.Companion->GetForwardVector() | Forward) > 0.999 && Pawn.DoorArrival.Turn.Steps == 0);
-
-        bool bOneShoeGrounded = true;
         for (int32 Frame = 0; Frame < 180; ++Frame)
         {
-            Tick(Floor + Right * 180.0 + FVector(0.0, 0.0, 150.0));
-            const double LeftRise = FMath::Abs(Rig->GetBoneLocation(TEXT("J_Bip_L_Foot")).Z - InitialLeft.Z);
-            const double RightRise = FMath::Abs(Rig->GetBoneLocation(TEXT("J_Bip_R_Foot")).Z - InitialRight.Z);
-            bOneShoeGrounded &= FMath::Min(LeftRise, RightRise) < 2.0;
+            const FVector Offset = Frame < 90 ? Right * 180.0 : -Forward * 120.0;
+            Tick(Floor + Offset + FVector(0.0, 0.0, 150.0));
         }
-        Test.TestTrue(TEXT("An idle standing companion shifts both feet and body toward a stable player position"),
+        Test.TestTrue(TEXT("An idle standing companion keeps the grounded stance as the player moves around"),
             Pawn.Companion->IsStanding() && Pawn.DoorArrival.Turn.Steps == 0
-            && (Pawn.Companion->GetForwardVector() | Right) > 0.97
-            && FVector::DistSquared2D(InitialLeft, Rig->GetBoneLocation(TEXT("J_Bip_L_Foot"))) > 1.0
-            && FVector::DistSquared2D(InitialRight, Rig->GetBoneLocation(TEXT("J_Bip_R_Foot"))) > 1.0);
-        Test.TestTrue(TEXT("The standing turn keeps a supporting shoe, its root position and the user camera"),
-            bOneShoeGrounded && Pawn.Companion->GetComponentLocation().Equals(Floor, 0.001)
+            && (Pawn.Companion->GetForwardVector() | Forward) > 0.999
+            && Rig->GetBoneLocation(TEXT("J_Bip_L_Foot")).Equals(InitialLeft, 0.5)
+            && Rig->GetBoneLocation(TEXT("J_Bip_R_Foot")).Equals(InitialRight, 0.5));
+        Test.TestTrue(TEXT("The idle stance keeps its position and the user camera"),
+            Pawn.Companion->GetComponentLocation().Equals(Floor, 0.001)
             && Pawn.View->GetComponentTransform().Equals(Camera, 0.001));
         Pawn.ClearCompanion();
     }
@@ -1141,7 +1139,7 @@ bool FCheckDesktopSession::Update()
         using PanelTest = FPillowStarsPanelTestAccess;
         CapturePreview(*Player, TEXT("Goodnight.png"));
         PanelTest::CheckDoorArrivalAndDialogue(*Check, *Pawn);
-        PanelTest::CheckStandingFacing(*Check, *Pawn);
+        PanelTest::CheckStandingStance(*Check, *Pawn);
         Pawn->ToggleStars();
         Check->TestTrue(TEXT("Selecting a scene starts a new session"), Pawn->IsStarMode() && !Pawn->IsEnding());
         Check->TestFalse(TEXT("A new session hides the headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));

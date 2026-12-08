@@ -70,67 +70,57 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
         }
     }
 
-    const FTransform& ToWorld = GetComponentTransform();
-    const FVector Viewer = ToWorld.InverseTransformPosition(Activity.Viewer);
-    const FVector ToViewer = Viewer - Pose[HeadIndex].GetLocation();
-    const double LookYaw = FMath::Sin(Activity.Clock * 1.32) * 25.0 * Activity.Look;
-    if (Activity.Look > UE_KINDA_SMALL_NUMBER || Activity.Lean > UE_KINDA_SMALL_NUMBER)
+    if (!Activity.Glance.IsNearlyZero(0.02))
     {
-        // Let the shoulders follow a little, keeping the pelvis on the bed.
-        const FVector Toward = ToViewer.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
-        const FVector LeanAxis = FVector::CrossProduct(FVector::UpVector, Toward);
-        const FQuat Tilt(LeanAxis, FMath::DegreesToRadians(Activity.Lean * 6.0));
-        RotateJoint(Pose, ChestIndex, Tilt * FRotator(0.0, 0.18 * LookYaw, 0.0).Quaternion());
-        const double LeanYaw = FMath::Clamp(Toward.Rotation().Yaw, -24.0, 24.0) * Activity.Lean;
-        RotateJoint(Pose, HeadIndex, FRotator(-5.0 * Activity.Lean, LookYaw + LeanYaw, -3.5 * Toward.Y * Activity.Lean).Quaternion());
+        if (Pose.IsValidIndex(NeckIndex))
+        {
+            RotateJoint(Pose, NeckIndex, (Activity.Glance * 0.22).Quaternion());
+        }
+        RotateJoint(Pose, HeadIndex, (Activity.Glance * 0.56).Quaternion());
+        for (const int32 EyeIndex : EyeIndices)
+        {
+            if (Pose.IsValidIndex(EyeIndex))
+            {
+                RotateJoint(Pose, EyeIndex, (Activity.Glance * 0.22).Quaternion());
+            }
+        }
     }
 
     const double RestYaw = Activity.Daydream * FMath::Sin(Activity.Clock * 0.54) * 7.0
         + Activity.Sleeping * FMath::Sin(Activity.Clock * 1.13) * 0.8;
     RotateJoint(Pose, HeadIndex, FRotator(0.0, RestYaw, 0.0).Quaternion());
 
-    if (FMath::Max(Activity.Invite, Activity.Reach) <= UE_KINDA_SMALL_NUMBER)
+    if (Activity.Invite <= UE_KINDA_SMALL_NUMBER)
     {
         return;
     }
 
-    if (Activity.Invite > UE_KINDA_SMALL_NUMBER || Activity.Reach > UE_KINDA_SMALL_NUMBER)
+    const double Weight = Activity.Invite;
+    const FVector Contact = GetComponentTransform().InverseTransformPosition(Activity.InvitePoint);
+    const int32 Side = Contact.Y < 0.0 ? 0 : 1;
+    const double Sign = Side == 0 ? -1.0 : 1.0;
+    const FLimb& Arm = Arms[Side];
+    if (!Arm.IsValid())
     {
-        const bool bInviting = Activity.Invite > UE_KINDA_SMALL_NUMBER;
-        const double Weight = bInviting ? Activity.Invite : Activity.Reach;
-        const FVector Contact = bInviting ? ToWorld.InverseTransformPosition(Activity.InvitePoint) : Viewer;
-        const int32 Side = Contact.Y < 0.0 ? 0 : 1;
-        const double Sign = Side == 0 ? -1.0 : 1.0;
-        const FLimb& Arm = Arms[Side];
-        if (!Arm.IsValid())
-        {
-            return;
-        }
-
-        if (bInviting)
-        {
-            // Bring the shoulder down to the mattress without rolling the pelvis off the seat.
-            const FVector TowardSeat = Contact.GetSafeNormal2D(UE_SMALL_NUMBER, FVector(0.0, Sign, 0.0));
-            const FVector TipAxis = FVector::CrossProduct(FVector::UpVector, TowardSeat);
-            RotateJoint(Pose, SpineIndex, FQuat(TipAxis, FMath::DegreesToRadians(24.0 * Weight)));
-            RotateJoint(Pose, ChestIndex, FQuat(TipAxis, FMath::DegreesToRadians(12.0 * Weight)));
-            RotateJoint(Pose, HeadIndex, FQuat(TipAxis, FMath::DegreesToRadians(-22.0 * Weight)));
-        }
-
-        const FVector Direction = bInviting ? FVector(0.72, Sign * 0.69, 0.0)
-            : (Contact - Pose[Arm.Upper].GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
-        const double PalmReach = Pose.IsValidIndex(Arm.Extension)
-            ? FMath::Clamp(FVector::Distance(Pose[Arm.End].GetLocation(), Pose[Arm.Extension].GetLocation()) * 0.68, 3.5, 5.5)
-            : 4.0;
-        const double Pat = FMath::Max(PatAt(Activity.CueTime, 0.68), PatAt(Activity.CueTime, 1.23));
-        const FVector PalmGoal = bInviting
-            ? Contact + FVector::UpVector * FMath::Lerp(9.0, 1.5, Pat)
-            : Contact - Direction * 12.0 + FVector(0.0, Sign * FMath::Sin(Activity.CueTime * 4.0) * 2.4, 7.0);
-        const FVector WristGoal = PalmGoal - Direction * PalmReach;
-        SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), WristGoal, Weight), FVector(-0.17, Sign, -0.47));
-        AimActivityHand(Pose, Side, Direction, FVector::UpVector, Weight);
+        return;
     }
 
+    // Bring the shoulder down to the mattress without rolling the pelvis off the seat.
+    const FVector TowardSeat = Contact.GetSafeNormal2D(UE_SMALL_NUMBER, FVector(0.0, Sign, 0.0));
+    const FVector TipAxis = FVector::CrossProduct(FVector::UpVector, TowardSeat);
+    RotateJoint(Pose, SpineIndex, FQuat(TipAxis, FMath::DegreesToRadians(24.0 * Weight)));
+    RotateJoint(Pose, ChestIndex, FQuat(TipAxis, FMath::DegreesToRadians(12.0 * Weight)));
+    RotateJoint(Pose, HeadIndex, FQuat(TipAxis, FMath::DegreesToRadians(-22.0 * Weight)));
+
+    const FVector Direction(0.72, Sign * 0.69, 0.0);
+    const double PalmReach = Pose.IsValidIndex(Arm.Extension)
+        ? FMath::Clamp(FVector::Distance(Pose[Arm.End].GetLocation(), Pose[Arm.Extension].GetLocation()) * 0.68, 3.5, 5.5)
+        : 4.0;
+    const double Pat = FMath::Max(PatAt(Activity.CueTime, 0.68), PatAt(Activity.CueTime, 1.23));
+    const FVector PalmGoal = Contact + FVector::UpVector * FMath::Lerp(9.0, 1.5, Pat);
+    const FVector WristGoal = PalmGoal - Direction * PalmReach;
+    SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), WristGoal, Weight), FVector(-0.17, Sign, -0.47));
+    AimActivityHand(Pose, Side, Direction, FVector::UpVector, Weight);
 }
 
 void UPillowStarsCompanionRig::ApplyProneActivityPose(TArray<FTransform>& Pose) const

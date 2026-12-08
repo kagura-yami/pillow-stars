@@ -17,11 +17,8 @@ class UPillowStarsCompanionProps;
 enum class EPillowCompanionGesture : uint8
 {
     Greet,
-    Look,
     Stretch,
     Invite,
-    LeanIn,
-    ReachOut,
 };
 
 enum class EPillowCompanionBedAction : uint8
@@ -35,16 +32,13 @@ enum class EPillowCompanionBedAction : uint8
 
 struct FPillowCompanionActivityPose
 {
-    FVector Viewer = FVector::ZeroVector;
     FVector InvitePoint = FVector::ZeroVector;
     FPillowStarsBedOccluder Pillow;
+    FRotator Glance = FRotator::ZeroRotator;
     double Clock = 0.0;
     double CueTime = 0.0;
-    double Look = 0.0;
     double Dangle = 0.0;
     double Invite = 0.0;
-    double Lean = 0.0;
-    double Reach = 0.0;
     double Daydream = 0.0;
     double Reading = 0.0;
     double Sleeping = 0.0;
@@ -72,15 +66,6 @@ struct FPillowCompanionEntrancePose
     bool bWalking = false;
 };
 
-struct FPillowCompanionSeatedTurnPose
-{
-    FTransform Feet[2]{FTransform::Identity, FTransform::Identity};
-    double WeightShift = 0.0;
-    double Lean = 0.0;
-    double LookPastSeat = 0.0;
-    bool bConstrainFeet = false;
-};
-
 UCLASS()
 class UPillowStarsCompanionRig : public USkeletalMeshComponent
 {
@@ -102,7 +87,6 @@ public:
     int32 GetUnloadedWalkFoot(const FTransform& Floor) const;
     void ResetWalkContacts();
     void CaptureStandingFeet(FPillowCompanionEntrancePose& Step) const;
-    bool CaptureSeatedFoot(int32 Side, FTransform& Foot, FVector (&SolePoints)[2]) const;
 #if WITH_DEV_AUTOMATION_TESTS
     bool GetWalkFootContact(int32 Side, FVector& Sole, FVector& Anchor, int32& Pivot, double& Weight) const;
 #endif
@@ -115,7 +99,6 @@ public:
     float ChestBreath = 0.0f;
     FPillowCompanionActivityPose ActivityPose;
     TOptional<FPillowCompanionEntrancePose> Entrance;
-    FPillowCompanionSeatedTurnPose SeatedTurn;
 
 private:
     FBox AuthoredMotionBounds = FBox(ForceInit);
@@ -149,11 +132,11 @@ private:
     void ApplyProneActivityPose(TArray<FTransform>& Pose) const;
     void AimActivityHand(TArray<FTransform>& Pose, int32 Side, const FVector& FingerDirection, const FVector& Dorsal,
         double Weight) const;
-    void ApplySeatedTurn(TArray<FTransform>& Pose) const;
     int32 BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts, bool bHeadOnly) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
+    int32 EyeIndices[2]{INDEX_NONE, INDEX_NONE};
     int32 HipsIndex = INDEX_NONE;
     int32 NeckIndex = INDEX_NONE;
     int32 ChestIndex = INDEX_NONE;
@@ -206,9 +189,8 @@ public:
     void FinishEntranceStanding();
     bool IsEntering() const { return bEntering; }
     bool IsStanding() const { return bStanding; }
-    bool IsTurningToViewer() const { return SeatedFacing.bPending || SeatedFacing.bStepping; }
     void SetAutonomous(bool bEnabled);
-    void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume);
+    void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume, bool bConversing = false);
     bool ConsumeSeatInvitation();
     EPillowCompanionBedAction GetBedAction() const { return BedAction; }
     void RequestGesture(EPillowCompanionGesture Gesture);
@@ -246,8 +228,6 @@ private:
     void SetMotionFrame(UAnimSequence* Clip, float Time);
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
-    void AdvanceSeatedFacing(float DeltaSeconds, const FVector& Viewer);
-    void ResetSeatedFacing();
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
     void AdvanceBedActivity(float DeltaSeconds);
     void UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink);
@@ -307,10 +287,11 @@ private:
     FRandomStream GestureRandom{60219};
     TOptional<EPillowCompanionGesture> ActiveGesture;
     float GestureTime = 0.0f;
-    float GestureCooldown = 4.0f;
-    double GestureYaw = 0.0;
-    float NearbyGestureCooldown = 0.0f;
+    float GestureCooldown = 14.0f;
+    float ApproachGlanceCooldown = 0.0f;
     float InvitationCooldown = 0.0f;
+    float GlanceRemaining = 0.0f;
+    FRotator GlanceTarget = FRotator::ZeroRotator;
     float ActivityVolume = 1.0f;
     float BedActivityTime = 0.0f;
     float SmileWeight = 0.0f;
@@ -319,37 +300,14 @@ private:
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;
     bool bUserInteracting = false;
-    bool bWelcomedUser = false;
+    bool bConversing = false;
+    bool bWasConversing = false;
     bool bUserNearby = false;
     bool bAnnounceSeatInvitation = false;
     EPillowCompanionPose CurrentPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose StepPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose RequestedPose = EPillowCompanionPose::Seated;
     FTransform SeatedPlacement = FTransform::Identity;
-    struct FSeatedFacingState
-    {
-        struct FFoot
-        {
-            FTransform Neutral = FTransform::Identity;
-            FTransform From = FTransform::Identity;
-            FTransform To = FTransform::Identity;
-            FVector Sole[2]{};
-            double TravelHeight = 0.0;
-            double Duration = 0.0;
-        };
-        FTransform Anchor = FTransform::Identity;
-        FFoot Feet[2];
-        double Yaw = 0.0;
-        double Candidate = 0.0;
-        double FromYaw = 0.0;
-        double ToYaw = 0.0;
-        double Debounce = 0.0;
-        double Time = 0.0;
-        int32 Lead = 0;
-        bool bHasFeet = false;
-        bool bPending = false;
-        bool bStepping = false;
-    } SeatedFacing;
     FTransform RestPlacement = FTransform::Identity;
     FTransform SegmentStart = FTransform::Identity;
     FTransform SegmentEnd = FTransform::Identity;

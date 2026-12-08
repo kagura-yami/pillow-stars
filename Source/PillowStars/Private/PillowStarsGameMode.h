@@ -125,7 +125,6 @@ private:
     void ReceiveCompanionDirective(EPillowCompanionDirective Directive);
     bool TryStartDoorArrival();
     void AdvanceDoorArrival(float DeltaSeconds, const FVector& Viewer);
-    void AdvanceStandingFacing(float DeltaSeconds, const FVector& Viewer, bool bUserInteracting);
     bool AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw, bool bClearToTurn = true);
     void CancelDoorArrival();
     void UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
@@ -312,8 +311,6 @@ private:
         double WalkStartTravel = 0.0;
         double Speed = 0.0;
         double PhaseSeconds = 0.0;
-        double StandingTargetYaw = 0.0;
-        double StandingTargetTime = 0.0;
         EPhase Phase = EPhase::CrossThreshold;
         bool bWalking = false;
         bool bDoorRetired = false;

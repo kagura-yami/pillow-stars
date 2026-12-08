@@ -242,9 +242,17 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     Tick();
     const FQuat NeutralHead = Rig->GetBoneQuaternion(HeadBone);
     Companion->SetAutonomous(true);
-    for (int32 Frame = 0; Frame < 288; ++Frame) { Tick(); }
-    TestTrue(TEXT("The seated companion starts an idle gesture without an input and keeps its bed anchor"),
-        NeutralHead.AngularDistance(Rig->GetBoneQuaternion(HeadBone)) > FMath::DegreesToRadians(0.5)
+    Companion->GetActionAnchor(Head);
+    Viewer = Head + Seat.GetUnitAxis(EAxis::X) * 115.0 + Seat.GetUnitAxis(EAxis::Y) * 42.0;
+    bool bGlanceReachedHead = false;
+    for (int32 Frame = 0; Frame < 7200 && !bGlanceReachedHead; ++Frame)
+    {
+        Tick();
+        bGlanceReachedHead = Rig->ActivityPose.Glance.Yaw > 12.0
+            && NeutralHead.AngularDistance(Rig->GetBoneQuaternion(HeadBone)) > FMath::DegreesToRadians(5.0);
+    }
+    TestTrue(TEXT("An occasional glance moves the actual head without shifting the seat"),
+        bGlanceReachedHead
         && Companion->GetComponentLocation().Equals(Seat.GetLocation(), 0.01));
 
     Owner->Destroy();

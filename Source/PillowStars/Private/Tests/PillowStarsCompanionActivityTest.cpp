@@ -4,22 +4,14 @@
 #include "PillowStarsCompanionProps.h"
 
 #include "Components/AudioComponent.h"
-#include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
-#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "HAL/FileManager.h"
-#include "ImageUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/CommandLine.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Parse.h"
-#include "Misc/Paths.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsCompanionActivityTest, "PillowStars.Companion.Activity",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -104,7 +96,9 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     Companion->Place(Seat, FVector::ForwardVector);
     Companion->SetAutonomous(true);
     Companion->SetActivityContext(Mattress, false, 0.55f);
+    Companion->RequestGesture(EPillowCompanionGesture::Greet);
     const FName LeftFoot(TEXT("J_Bip_L_Foot"));
+    const FName RightFoot(TEXT("J_Bip_R_Foot"));
     Tick();
     const FVector FirstShoe = Rig->GetBoneLocation(LeftFoot);
     float PeakSmile = 0.0f;
@@ -117,7 +111,7 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     double PatHeight = TNumericLimits<double>::Max();
     FVector Head, LeftHand, RightHand;
     bool bInvited = false;
-    for (int32 Frame = 0; Frame < 320; ++Frame)
+    for (int32 Frame = 0; Frame < 4200 && PatHeight >= 6.0; ++Frame)
     {
         Tick();
         const float LidClosure = Rig->GetMorphTarget(Blink);
@@ -144,27 +138,6 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(FString::Printf(TEXT("She dangles a leg and pats an available spot (wrist %.1f cm from the mattress)"), PatHeight),
         ShoeTravel > 0.5 && bInvited && PeakInvitation > 0.7 && PatHeight < 6.0
         && Companion->GetComponentLocation().Equals(Seat, 0.01));
-
-    if (TestTrue(TEXT("Her world-space head and hands are available for a nearby greeting"),
-        Rig->GetActivityAnchors(Head, LeftHand, RightHand)))
-    {
-        const FVector NearViewer = Head + FVector(45.0, 11.0, 0.0);
-        const double InitialDistance = FMath::Min(FVector::Distance(LeftHand, NearViewer), FVector::Distance(RightHand, NearViewer));
-        double ClosestHand = InitialDistance;
-        double ReachWeight = 0.0;
-        for (int32 Frame = 0; Frame < 76; ++Frame)
-        {
-            Companion->Advance(0.05f, NearViewer);
-            Rig->RefreshBoneTransforms();
-            if (Rig->ActivityPose.Reach > 0.0 && Rig->GetActivityAnchors(Head, LeftHand, RightHand))
-            {
-                ReachWeight = FMath::Max(ReachWeight, Rig->ActivityPose.Reach);
-                ClosestHand = FMath::Min(ClosestHand, FMath::Min(FVector::Distance(LeftHand, NearViewer), FVector::Distance(RightHand, NearViewer)));
-            }
-        }
-        TestTrue(FString::Printf(TEXT("She offers a close-range greeting without reaching into the viewer (%.1f to %.1f cm)"),
-            InitialDistance, ClosestHand), ReachWeight > 0.7 && ClosestHand > 8.0 && ClosestHand < InitialDistance - 8.0);
-    }
 
     Companion->Place(Seat, FVector::ForwardVector);
     Companion->SetAutonomous(true);
@@ -270,89 +243,58 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Removing the companion clears the book and both sleep cues"),
         !Book->IsVisible() && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
 
-    const bool bCaptureFacing = FParse::Param(FCommandLine::Get(), TEXT("CaptureCompanionFacing"));
-    Companion->Place(Seat, FVector::ForwardVector, bCaptureFacing);
-    const FPillowStarsBedOccluder TurnMattress{FVector(-75.0, 0.0, 39.0), FVector::ForwardVector, FVector(85.0, 92.0, 11.0)};
-    // The capture uses a solid preview bed. The activity mattress still supplies the same foot support bounds.
-    if (!bCaptureFacing)
-    {
-        Companion->SetBedOccluder(TurnMattress);
-    }
+    Companion->Place(Seat, FVector::ForwardVector);
+    const FPillowStarsBedOccluder EdgeMattress{FVector(-75.0, 0.0, 39.0), FVector::ForwardVector, FVector(85.0, 92.0, 11.0)};
+    Companion->SetBedOccluder(EdgeMattress);
     Companion->SetAutonomous(true);
-    Companion->SetRoomBrightness(0.70f);
-    Companion->SetActivityContext(TurnMattress, false, 0.55f);
-    const FVector RearViewer(-135.0, 40.0, 140.0);
-    const FVector TowardRearViewer = (RearViewer - Seat).GetSafeNormal2D();
-    constexpr int32 CaptureWidth = 900;
-    constexpr int32 CaptureHeight = 720;
-    const FString CaptureDirectory = FPaths::ProjectSavedDir() / TEXT("CompanionFacingCapture");
-    USceneCaptureComponent2D* Capture = nullptr;
-    if (bCaptureFacing)
+    Companion->SetActivityContext(EdgeMattress, false, 0.55f);
+    Tick();
+    if (TestTrue(TEXT("The seated rig exposes a head anchor for a short glance"), Companion->GetActionAnchor(Head)))
     {
-        for (USceneComponent* Child : Companion->GetAttachChildren())
+        bool bSeatStayedPlanted = true;
+        const auto TickAt = [&](const FVector& Position)
         {
-            if (UStaticMeshComponent* Bed = Cast<UStaticMeshComponent>(Child))
-            {
-                Bed->SetAbsolute(true, true, true);
-                Bed->SetWorldLocationAndRotation(TurnMattress.Center, FRotator::ZeroRotator);
-                Bed->SetWorldScale3D(TurnMattress.HalfExtents * 0.02);
-            }
-        }
-        IFileManager::Get().MakeDirectory(*CaptureDirectory, true);
-        Capture = NewObject<USceneCaptureComponent2D>(Owner);
-        Capture->bCaptureEveryFrame = false;
-        Capture->bCaptureOnMovement = false;
-        Capture->CaptureSource = SCS_FinalColorLDR;
-        Capture->FOVAngle = 66.0f;
-        Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
-        Capture->TextureTarget->InitCustomFormat(CaptureWidth, CaptureHeight, PF_B8G8R8A8, false);
-        Capture->TextureTarget->UpdateResourceImmediate(true);
-        Capture->SetWorldLocationAndRotation(RearViewer, (Seat + FVector(0.0, 0.0, 16.0) - RearViewer).Rotation());
-        Capture->RegisterComponent();
-    }
-    bool bTurnedToViewer = false;
-    int32 FirstGreetingFrame = INDEX_NONE;
-    double FirstGreetingAlignment = -1.0;
-    for (int32 Frame = 0; Frame < 360; ++Frame)
-    {
-        Companion->Advance(0.05f, RearViewer);
-        Rig->RefreshBoneTransforms();
-        bTurnedToViewer |= Companion->IsTurningToViewer();
-        if (Capture)
-        {
-            Capture->CaptureScene();
-            TArray<FColor> Pixels;
-            FReadSurfaceDataFlags Flags(RCM_UNorm);
-            Flags.SetLinearToGamma(false);
-            if (Capture->TextureTarget->GameThread_GetRenderTargetResource()->ReadPixels(Pixels, Flags))
-            {
-                for (FColor& Pixel : Pixels) { Pixel.A = 255; }
-                TArray64<uint8> Png;
-                FImageUtils::PNGCompressImageArray(CaptureWidth, CaptureHeight, MakeArrayView(Pixels), Png);
-                FFileHelper::SaveArrayToFile(Png, *(CaptureDirectory / FString::Printf(TEXT("turn-%04d.png"), Frame)));
-            }
-        }
-        if (FirstGreetingFrame == INDEX_NONE && Rig->GestureWave > 0.15)
-        {
-            FirstGreetingFrame = Frame;
-            FirstGreetingAlignment = Companion->GetForwardVector() | TowardRearViewer;
-        }
-        if (FirstGreetingFrame != INDEX_NONE && (!Capture || Frame - FirstGreetingFrame >= 28))
-        {
-            break;
-        }
-    }
-    TestTrue(FString::Printf(TEXT("She turns her seated body to a rear visitor before waving (alignment %.2f)"),
-        FirstGreetingAlignment), bTurnedToViewer && FirstGreetingAlignment > 0.86);
+            Companion->Advance(0.05f, Position);
+            Rig->RefreshBoneTransforms();
+            const FVector LeftShoe = Rig->GetBoneLocation(LeftFoot) - Seat;
+            const FVector RightShoe = Rig->GetBoneLocation(RightFoot) - Seat;
+            bSeatStayedPlanted &= Companion->GetComponentLocation().Equals(Seat, 0.01)
+                && Companion->GetForwardVector().Equals(FVector::ForwardVector, 0.001)
+                && FMath::Min(LeftShoe.X, RightShoe.X) > 23.0 && FMath::Max(LeftShoe.Z, RightShoe.Z) < -29.0;
+        };
+        const FVector Rear = Head + FVector(-55.0, 31.0, 4.0);
+        const FVector NearRight = Head + FVector(63.0, 34.0, 4.0);
+        const FVector NearLeft = Head + FVector(63.0, -34.0, 4.0);
+        for (int32 Frame = 0; Frame < 55; ++Frame) { TickAt(Rear); }
+        TestTrue(TEXT("A player behind her does not draw her gaze"), Rig->ActivityPose.Glance.IsNearlyZero(0.1));
 
-    Companion->TransitionTo(FTransform(FVector(-55.0, 0.0, 50.0)), EPillowCompanionPose::Prone, TurnMattress);
-    for (int32 Frame = 0; Frame < 420 && !Book->IsVisible(); ++Frame)
-    {
-        Companion->Advance(0.05f, RearViewer);
-        Rig->RefreshBoneTransforms();
+        for (int32 Frame = 0; Frame < 8; ++Frame) { TickAt(NearRight); }
+        for (int32 Frame = 0; Frame < 5; ++Frame) { TickAt(NearLeft); }
+        TestTrue(TEXT("A close approach produces one soft glance in the original direction"),
+            Rig->ActivityPose.Glance.Yaw > 12.0 && Rig->ActivityPose.Glance.Yaw <= 22.0
+            && Rig->GestureWave < 0.01);
+        for (int32 Frame = 0; Frame < 56; ++Frame) { TickAt(NearLeft); }
+        TestTrue(TEXT("Remaining close lets the gaze return to idle"), Rig->ActivityPose.Glance.IsNearlyZero(0.1));
+
+        Companion->SetActivityContext(EdgeMattress, true, 0.55f, true);
+        for (int32 Frame = 0; Frame < 10; ++Frame) { TickAt(NearLeft); }
+        TestTrue(TEXT("Opening the conversation gets a brief, directed look"), Rig->ActivityPose.Glance.Yaw < -12.0);
+        for (int32 Frame = 0; Frame < 67; ++Frame) { TickAt(NearLeft); }
+        TestTrue(TEXT("An open conversation does not lock the gaze"), Rig->ActivityPose.Glance.IsNearlyZero(0.1));
+
+        Companion->SetActivityContext(EdgeMattress, false, 0.55f);
+        const FVector RelaxedDistance = Head + FVector(115.0, 46.0, 5.0);
+        bool bPeeked = false;
+        bool bLookedAway = false;
+        for (int32 Frame = 0; Frame < 3600 && !bLookedAway; ++Frame)
+        {
+            TickAt(RelaxedDistance);
+            bPeeked |= Rig->ActivityPose.Glance.Yaw > 10.0;
+            bLookedAway = bPeeked && Rig->ActivityPose.Glance.IsNearlyZero(0.1);
+        }
+        TestTrue(TEXT("A nearby player sometimes gets a brief, unsolicited sideways glance"), bPeeked && bLookedAway);
+        TestTrue(TEXT("The seated pelvis stays at the edge and both shoes hang over the rim throughout"), bSeatStayedPlanted);
     }
-    TestTrue(TEXT("From the turned seat she can return to the edge and settle into bed"),
-        !Companion->IsTurningToViewer() && !Companion->IsTransitioningPose() && Book->IsVisible());
 
     Owner->Destroy();
     return true;
