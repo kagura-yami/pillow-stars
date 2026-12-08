@@ -92,6 +92,22 @@ TOptional<FVector> UPillowStarsCompanion::FindInvitationPoint(const FVector& Vie
 
 void UPillowStarsCompanion::AdvanceBedActivity(float DeltaSeconds)
 {
+    const bool bHandsOnCompanion = HandReactionAge < (bPettingReaction ? 0.90f : 0.34f);
+    const bool bInterrupted = bUserInteracting || bHandsOnCompanion;
+    if (BedAction == EPillowCompanionBedAction::Settling)
+    {
+        if (bAutonomous && !bResting && !bInterrupted && RequestedPose == EPillowCompanionPose::Side)
+        {
+            if (CurrentPose == EPillowCompanionPose::Side && !IsTransitioningPose())
+            {
+                BedAction = EPillowCompanionBedAction::Sleep;
+            }
+            return;
+        }
+        BedActivityTime = 0.0f;
+        BedAction = EPillowCompanionBedAction::None;
+    }
+
     const bool bOnBed = !bEntering && !bStanding && !IsTransitioningPose()
         && CurrentPose != EPillowCompanionPose::Seated;
     if (!bOnBed)
@@ -106,8 +122,7 @@ void UPillowStarsCompanion::AdvanceBedActivity(float DeltaSeconds)
         return;
     }
 
-    const bool bHandsOnCompanion = HandReactionAge < (bPettingReaction ? 0.90f : 0.34f);
-    if (bUserInteracting || bHandsOnCompanion)
+    if (bInterrupted)
     {
         BedActivityTime = 0.0f;
         BedAction = EPillowCompanionBedAction::Daydream;
@@ -120,7 +135,17 @@ void UPillowStarsCompanion::AdvanceBedActivity(float DeltaSeconds)
     // A change in room lighting makes a book available after waking, without waking a sleeping companion.
     if (BedAction == EPillowCompanionBedAction::Sleep || BedActivityTime >= SleepAt)
     {
-        BedAction = EPillowCompanionBedAction::Sleep;
+        if (CurrentPose == EPillowCompanionPose::Prone)
+        {
+            // Reuse the authored roll in reverse on the same mattress anchor.
+            RequestedPose = EPillowCompanionPose::Side;
+            BedAction = EPillowCompanionBedAction::Settling;
+            StartPoseTransition();
+        }
+        else
+        {
+            BedAction = EPillowCompanionBedAction::Sleep;
+        }
     }
     else if (bCanRead && BedActivityTime >= ReadingStartSeconds && BedActivityTime < ReadingEndSeconds)
     {
@@ -139,9 +164,16 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     AdvanceBedActivity(Step);
     if (bAutonomous && BedAction != PreviousAction && BedAction != EPillowCompanionBedAction::None)
     {
-        const TCHAR* ActivityName = BedAction == EPillowCompanionBedAction::Read ? TEXT("reading")
-            : (BedAction == EPillowCompanionBedAction::Sleep ? TEXT("sleeping") : TEXT("daydreaming"));
-        UE_LOG(LogPillowCompanionActivity, Display, TEXT("Companion settled into %s."), ActivityName);
+        if (BedAction == EPillowCompanionBedAction::Settling)
+        {
+            UE_LOG(LogPillowCompanionActivity, Display, TEXT("Companion rolls onto her side before sleep."));
+        }
+        else
+        {
+            const TCHAR* ActivityName = BedAction == EPillowCompanionBedAction::Read ? TEXT("reading")
+                : (BedAction == EPillowCompanionBedAction::Sleep ? TEXT("sleeping") : TEXT("daydreaming"));
+            UE_LOG(LogPillowCompanionActivity, Display, TEXT("Companion settled into %s."), ActivityName);
+        }
     }
     FPillowCompanionActivityPose& Activity = MotionRig->ActivityPose;
     Activity.Viewer = Viewer;

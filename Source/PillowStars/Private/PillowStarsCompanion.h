@@ -29,6 +29,7 @@ enum class EPillowCompanionBedAction : uint8
     None,
     Daydream,
     Read,
+    Settling,
     Sleep,
 };
 

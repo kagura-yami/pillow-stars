@@ -229,9 +229,24 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("A fully dark room puts the book away and returns her to awake rest"),
         Companion->GetBedAction() == EPillowCompanionBedAction::Daydream && !Book->IsVisible()
         && !SleepBubble->IsVisible() && Rig->GetMorphTarget(Blink) < 0.95f);
-    for (int32 Frame = 0; Frame < 400 && !SleepBubble->IsVisible(); ++Frame) { Tick(); }
+    int32 RollFrames = 0;
+    bool bEarlySleepCue = false;
+    bool bKeptBedAnchor = true;
+    for (int32 Frame = 0; Frame < 440 && !SleepBubble->IsVisible(); ++Frame)
+    {
+        Tick();
+        if (Companion->GetBedAction() == EPillowCompanionBedAction::Settling)
+        {
+            ++RollFrames;
+            bEarlySleepCue |= SleepBubble->IsVisible() || SleepVoice->IsPlaying() || Book->IsVisible();
+            bKeptBedAnchor &= Companion->IsTransitioningPose() && Companion->GetComponentLocation().Equals(ProneAnchor, 0.2);
+        }
+    }
+    TestTrue(TEXT("She uses a grounded roll on the same mattress before any sleep cue"), RollFrames > 15
+        && !bEarlySleepCue && bKeptBedAnchor);
     TestTrue(TEXT("Idle rest becomes sleep with closed eyes, a ZZZ bubble and sound at her head"),
-        Companion->GetBedAction() == EPillowCompanionBedAction::Sleep && Rig->GetMorphTarget(Blink) > 0.8f
+        Companion->GetBedAction() == EPillowCompanionBedAction::Sleep && Companion->GetCompanionPose() == EPillowCompanionPose::Side
+        && !Companion->IsTransitioningPose() && Rig->GetMorphTarget(Blink) > 0.8f
         && SleepBubble->IsVisible() && !Book->IsVisible() && Rig->GetActivityAnchors(Head, LeftHand, RightHand)
         && FVector::Distance(Head, SleepVoice->GetComponentLocation()) < 6.0);
 
