@@ -29,6 +29,16 @@ bool FPillowStarsDoorwayTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Measured door width uses current world scale"), Fixture.Width, 156.0);
     TestTrue(TEXT("Measured hall waypoint stays at floor level and approaches straight inward"),
         Fixture.RoomApproach && Fixture.RoomApproach->Equals(Fixture.Threshold + Fixture.Inward * 640.5, 0.001));
+    const FVector InHall = Fixture.Threshold + Fixture.Inward * 378.0 - Fixture.Right() * 82.5;
+    const FVector ThroughWall = Fixture.Threshold + Fixture.Inward * 622.5 + Fixture.Right() * 384.0;
+    TestTrue(TEXT("The simulator door remains visible from the hallway"),
+        PillowStarsDoorway::IsDoorVisibleThroughHall(Fixture, InHall));
+    TestFalse(TEXT("The opaque bedroom wall hides the simulator door even when its anchor is in frame"),
+        PillowStarsDoorway::IsDoorVisibleThroughHall(Fixture, ThroughWall));
+    TestTrue(TEXT("The approach sweep detects a viewer between the current position and endpoint"),
+        PillowStarsDoorway::IsViewerBlockingStep(FVector(-80, 0, 0), FVector(80, 0, 0), FVector(0, 0, 135), 52.0));
+    TestFalse(TEXT("A nearby viewer still allows a step away"),
+        PillowStarsDoorway::IsViewerBlockingStep(FVector(20, 0, 0), FVector(28, 0, 0), FVector(0, 0, 135), 52.0));
     return true;
 }
 

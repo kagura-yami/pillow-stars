@@ -17,6 +17,7 @@ public:
     void Build(UStaticMesh* Cube, UStaticMesh* Sphere, UMaterialInterface* Tint);
     bool ShowAt(const FPillowStarsDoorway& Door, double UnitsPerCentimeter);
     void SetOpen(double Fraction);
+    double GetOpen() const;
     FVector GetHandleLocation() const;
     void Hide();
 

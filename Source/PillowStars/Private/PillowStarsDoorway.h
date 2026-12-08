@@ -23,6 +23,47 @@ struct FPillowStarsDoorway
 
 namespace PillowStarsDoorway
 {
+constexpr double ArrivalViewerClearanceCm = 52.0;
+
+inline bool IsViewerBlockingStep(const FVector& From, const FVector& To, const FVector& Viewer, double Clearance)
+{
+    const FVector2D Step(To.X - From.X, To.Y - From.Y);
+    const FVector2D FromToViewer(Viewer.X - From.X, Viewer.Y - From.Y);
+    const double TowardViewer = FVector2D::DotProduct(Step, FromToViewer);
+    if (TowardViewer <= 0.0 || Step.SizeSquared() <= UE_SMALL_NUMBER)
+    {
+        return false;
+    }
+    const double AlongStep = FMath::Min(TowardViewer / Step.SizeSquared(), 1.0);
+    return (FromToViewer - Step * AlongStep).SizeSquared() < FMath::Square(Clearance);
+}
+
+inline double LeafClearanceDepth(double DoorWidth, double UnitsPerCentimeter)
+{
+    // Keep the trailing shoe, skirt and hair clear of the entire inward swing.
+    return DoorWidth + 42.0 * UnitsPerCentimeter;
+}
+
+inline bool IsDoorVisibleThroughHall(const FPillowStarsDoorway& Door, const FVector& Viewer)
+{
+    if (!Door.RoomApproach)
+    {
+        return true;
+    }
+    const FVector Offset = Viewer - Door.Threshold;
+    const double ViewerDepth = Offset | Door.Inward;
+    const double HallDepth = (*Door.RoomApproach - Door.Threshold) | Door.Inward;
+    if (ViewerDepth <= 0.0 || HallDepth <= UE_SMALL_NUMBER)
+    {
+        return false;
+    }
+    const double ViewerHalfWidth = FMath::Abs(Offset | Door.Right());
+    const double MouthRay = HallDepth / FMath::Max(HallDepth, ViewerDepth);
+    // Project the door edges onto the mouth of the simulated hall. Its wall is passthrough pixels.
+    const double NearestEdge = ViewerHalfWidth * MouthRay - Door.Width * 0.5 * (1.0 - MouthRay);
+    return NearestEdge < Door.Width * 0.83;
+}
+
 inline bool Choose(TConstArrayView<FPillowStarsDoorway> Doors, const FVector& Eye, FPillowStarsDoorway& OutDoor)
 {
     OutDoor = {};

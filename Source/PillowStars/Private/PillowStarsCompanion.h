@@ -55,6 +55,7 @@ struct FPillowCompanionEntrancePose
     FQuat FootYaw[2]{FQuat::Identity, FQuat::Identity};
     double FootLift[2]{};
     TOptional<FVector> DoorHandle;
+    int32 DoorHand = 1;
     double StepPhase = 0.0;
     double Elapsed = 0.0;
     double TurnWeight = 0.0;
@@ -82,6 +83,7 @@ public:
     void ResetBodyCollision();
     virtual void FinalizeBoneTransform() override;
     bool SupportsEntrance() const;
+    int32 GetUnloadedWalkFoot(const FTransform& Floor) const;
     void ResetWalkContacts();
     void CaptureStandingFeet(FPillowCompanionEntrancePose& Step) const;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -124,6 +126,7 @@ private:
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyActivityPose(TArray<FTransform>& Pose) const;
+    int32 BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts, bool bHeadOnly) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
@@ -150,6 +153,7 @@ private:
     FPillowHandDeflection HandDeflection;
     FQuat BodyRotation = FQuat::Identity;
     FQuat NeckRotation = FQuat::Identity;
+    FVector ViewerRetreat = FVector::ZeroVector;
     float BodyStepSeconds = 0.0f;
     bool bBodySolvePending = false;
     bool bProtectSupport = false;

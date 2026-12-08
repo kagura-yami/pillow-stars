@@ -5,6 +5,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -209,6 +210,93 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         {
             Companion->Advance(1.0f / 72.0f, Eye, bTracked);
             MotionRig->RefreshBoneTransforms();
+        };
+        const auto VerifyShoulderClearance = [&](const TCHAR* PoseName)
+        {
+            const FName ShoulderBone(TEXT("J_Bip_R_UpperArm"));
+            ApplyView(Viewer);
+            const FVector Anchor = Companion->GetComponentLocation();
+            const FVector Hips = MotionRig->GetBoneLocation(HipsBone);
+            const FVector LeftShoe = MotionRig->GetBoneLocation(LeftShoeBone);
+            const FVector RightShoe = MotionRig->GetBoneLocation(RightShoeBone);
+            const FVector Shoulder = MotionRig->GetBoneLocation(ShoulderBone);
+            const FVector Approach = (-Companion->GetForwardVector() + Companion->GetRightVector() * 0.55).GetSafeNormal();
+            ApplyView(Shoulder + Approach * 67.0);
+            ApplyView(Shoulder + Approach * 22.0);
+            const FVector Eye = Shoulder + Approach * 1.0;
+            double MinimumGap = TNumericLimits<double>::Max();
+            bool bFixedSupport = true;
+            for (int32 Frame = 0; Frame < 26; ++Frame)
+            {
+                ApplyView(Eye);
+                MinimumGap = FMath::Min(MinimumGap, FVector::Distance(Eye, MotionRig->GetBoneLocation(ShoulderBone)));
+                bFixedSupport &= Companion->GetComponentLocation().Equals(Anchor, 0.01)
+                    && MotionRig->GetBoneLocation(HipsBone).Equals(Hips, 0.01)
+                    && MotionRig->GetBoneLocation(LeftShoeBone).Equals(LeftShoe, 0.01)
+                    && MotionRig->GetBoneLocation(RightShoeBone).Equals(RightShoe, 0.01);
+            }
+            TestTrue(FString::Printf(TEXT("%s rear shoulder never enters the eye shell (%.2f cm)"), PoseName, MinimumGap),
+                MinimumGap >= 19.1);
+            TestTrue(FString::Printf(TEXT("%s keeps support fixed and stays fully visible"), PoseName),
+                bFixedSupport && AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f));
+            for (int32 Frame = 0; Frame < 90; ++Frame)
+            {
+                ApplyView(Viewer);
+            }
+            TestTrue(FString::Printf(TEXT("%s recovers the same shoulder after backing away"), PoseName),
+                Shoulder.Equals(MotionRig->GetBoneLocation(ShoulderBone), 0.4));
+        };
+        const auto VerifyRearClearance = [&]
+        {
+            const FName NeckBone(TEXT("J_Bip_C_Neck"));
+            const FName LeftShoulder(TEXT("J_Bip_L_UpperArm"));
+            const FName RightShoulder(TEXT("J_Bip_R_UpperArm"));
+            const FReferenceSkeleton& Skeleton = MotionRig->GetSkeletalMeshAsset()->GetRefSkeleton();
+            FTransform ReferenceHead = FTransform::Identity;
+            for (int32 Index = MotionRig->GetBoneIndex(HeadBone); Index != INDEX_NONE; Index = Skeleton.GetParentIndex(Index))
+            {
+                ReferenceHead = ReferenceHead * Skeleton.GetRefBonePose()[Index];
+            }
+            const auto LowerHair = [&]
+            {
+                const FQuat HeadPose = MotionRig->GetBoneQuaternion(HeadBone) * ReferenceHead.GetRotation().Inverse();
+                return MotionRig->GetBoneLocation(HeadBone) + HeadPose.RotateVector(FVector(-17.0, 0.0, -15.0));
+            };
+            const auto BackOfCollar = [&]
+            {
+                const FVector Up = (MotionRig->GetBoneLocation(HeadBone) - MotionRig->GetBoneLocation(NeckBone)).GetSafeNormal();
+                const FVector Side = MotionRig->GetBoneLocation(RightShoulder) - MotionRig->GetBoneLocation(LeftShoulder);
+                const FVector Facing = Side.Cross(Up).GetSafeNormal();
+                return FMath::Lerp(MotionRig->GetBoneLocation(ChestBone), MotionRig->GetBoneLocation(NeckBone), 0.58)
+                    - Facing * 8.5;
+            };
+
+            const FTransform Anchor = Companion->GetComponentTransform();
+            // Repeat the emulator's approach from directly behind the seated companion at collar height.
+            ApplyView(Anchor.TransformPosition(FVector(-75.0, 4.0, 50.0)));
+            const FVector RestingHair = LowerHair();
+            const FVector Hips = MotionRig->GetBoneLocation(HipsBone);
+            const FVector LeftShoe = MotionRig->GetBoneLocation(LeftShoeBone);
+            const FVector RightShoe = MotionRig->GetBoneLocation(RightShoeBone);
+            const FVector Eye = Anchor.TransformPosition(FVector(-10.5, 4.0, 50.0));
+            double HairGap = TNumericLimits<double>::Max();
+            double CollarGap = TNumericLimits<double>::Max();
+            bool bStaysGrounded = true;
+            for (int32 Frame = 0; Frame < 30; ++Frame)
+            {
+                ApplyView(Eye);
+                HairGap = FMath::Min(HairGap, FVector::Distance(Eye, LowerHair()));
+                CollarGap = FMath::Min(CollarGap, FVector::Distance(Eye, BackOfCollar()));
+                bStaysGrounded &= Companion->GetComponentTransform().Equals(Anchor, 0.01)
+                    && MotionRig->GetBoneLocation(HipsBone).Equals(Hips, 0.01)
+                    && MotionRig->GetBoneLocation(LeftShoeBone).Equals(LeftShoe, 0.01)
+                    && MotionRig->GetBoneLocation(RightShoeBone).Equals(RightShoe, 0.01)
+                    && AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f);
+            }
+            TestTrue(FString::Printf(TEXT("The rear eye stays clear of the long hair (%.2f cm) and collar (%.2f cm)"),
+                HairGap, CollarGap), HairGap >= 26.0 && CollarGap >= 27.5
+                && FVector::Distance(LowerHair(), RestingHair) > 5.0);
+            TestTrue(TEXT("The rear-approach replay preserves feet, pelvis, root and opacity"), bStaysGrounded);
         };
         const auto VerifyViewContact = [&](const FVector& Head, const FVector& Approach, bool bLying)
         {
@@ -428,6 +516,15 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             Companion->Advance(1.0f / 30.0f, FixtureView);
         }
         TestTrue(TEXT("Sitting up follows the same arc in reverse"), Companion->GetComponentLocation().Equals(Midpoint, 0.1));
+
+        Companion->Place(Seat, FVector::RightVector);
+        VerifyShoulderClearance(TEXT("Seated pose"));
+        Companion->Place(Seat, FVector::RightVector);
+        VerifyRearClearance();
+        if (TestTrue(TEXT("The motion rig can enter through a doorway"), Companion->BeginDoorEntrance(FTransform::Identity)))
+        {
+            VerifyShoulderClearance(TEXT("Entrance pose"));
+        }
     }
     else if (TestTrue(TEXT("Both lying poses load on the normal companion component"),
         Companion->CanLieDown() && LyingAwake && LyingResting))

@@ -16,6 +16,7 @@ enum EDoorPart : uint8
 };
 
 constexpr int32 ArcSegments = 24;
+constexpr double SwingDegrees = 96.0;
 
 UStaticMesh* MakeArchedSlab(UObject* Outer, UMaterialInterface* Material, double Width, double Height)
 {
@@ -186,6 +187,7 @@ bool UPillowStarsEntranceDoor::ShowAt(const FPillowStarsDoorway& Door, double Un
         }
     }
     SetOpen(0.0);
+    SetHiddenInGame(false, true);
     SetVisibility(true, true);
     Parts[Header]->SetVisibility(!bArched);
     Parts[Ceiling]->SetVisibility(!bArched);
@@ -200,8 +202,13 @@ void UPillowStarsEntranceDoor::SetOpen(double Fraction)
 {
     if (Hinge)
     {
-        Hinge->SetRelativeRotation(FRotator(0.0, -96.0 * FMath::Clamp(Fraction, 0.0, 1.0), 0.0));
+        Hinge->SetRelativeRotation(FRotator(0.0, -SwingDegrees * FMath::Clamp(Fraction, 0.0, 1.0), 0.0));
     }
+}
+
+double UPillowStarsEntranceDoor::GetOpen() const
+{
+    return Hinge ? -Hinge->GetRelativeRotation().Yaw / SwingDegrees : 0.0;
 }
 
 FVector UPillowStarsEntranceDoor::GetHandleLocation() const

@@ -49,12 +49,53 @@ struct FPillowStarsPanelTestAccess
         }
         const FVector Viewer = Pawn.View->GetComponentLocation();
         const FVector Start = Pawn.DoorArrival.FloorPose.GetLocation();
+        const FVector BlockingViewer = Pawn.DoorArrival.Path.Points[1] + FVector(0, 0, 150);
+        for (int32 Frame = 0; Frame < 240; ++Frame)
+        {
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, BlockingViewer, true);
+        }
+        const double PausedTravel = Pawn.DoorArrival.Travel;
+        for (int32 Frame = 0; Frame < 120; ++Frame)
+        {
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, BlockingViewer, true);
+        }
+        Test.TestTrue(TEXT("A viewer blocking passage holds the leaf open and the rooted walk in place"),
+            PausedTravel > 0.0 && PausedTravel < Pawn.DoorArrival.Path.ThresholdDistance
+            && FMath::IsNearlyEqual(Pawn.DoorArrival.Travel, PausedTravel)
+            && FMath::IsNearlyEqual(Pawn.EntranceDoor->GetOpen(), 1.0));
+
+        bool bSawClosing = false;
+        bool bClearWhileClosing = true;
+        bool bLatchedBeforeWave = false;
+        double LargestShoeHeightDifference = 0.0;
+        const UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
         for (int32 Frame = 0; Frame < 1020; ++Frame)
         {
             Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+            const double Open = Pawn.EntranceDoor->GetOpen();
+            if (Open > 0.01 && Open < 0.99)
+            {
+                bSawClosing = true;
+                bClearWhileClosing &= Pawn.DoorArrival.Travel >= Pawn.DoorArrival.Path.ThresholdDistance;
+                if (Rig)
+                {
+                    const double LeftZ = Rig->GetBoneLocation(TEXT("J_Bip_L_Foot")).Z;
+                    const double RightZ = Rig->GetBoneLocation(TEXT("J_Bip_R_Foot")).Z;
+                    LargestShoeHeightDifference = FMath::Max(LargestShoeHeightDifference, FMath::Abs(LeftZ - RightZ));
+                }
+            }
+            if (Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::Greet)
+            {
+                bLatchedBeforeWave = FMath::IsNearlyZero(Open);
+            }
         }
+        Test.TestTrue(TEXT("The leaf returns after the NPC clears it and is latched before the greeting"),
+            bSawClosing && bClearWhileClosing && bLatchedBeforeWave);
+        Test.TestTrue(FString::Printf(TEXT("Both shoes have settled to the same floor before the leaf moves (%.1f cm ankle difference)"),
+            LargestShoeHeightDifference), Rig && bSawClosing && LargestShoeHeightDifference < 4.0);
         Test.TestTrue(TEXT("The NPC crosses the door and settles without another action"),
-            !Pawn.Companion->IsEntering() && !Pawn.Companion->IsStanding() && !Pawn.EntranceDoor->IsVisible()
+            !Pawn.Companion->IsEntering() && !Pawn.Companion->IsStanding()
+            && Pawn.EntranceDoor->IsVisible() && FMath::IsNearlyZero(Pawn.EntranceDoor->GetOpen())
             && FVector::Dist2D(Start, Pawn.DoorArrival.FloorPose.GetLocation()) > 100.0);
         FVector Head;
         if (Test.TestTrue(TEXT("The seated NPC has a live head target"), Pawn.Companion->GetActionAnchor(Head)))
@@ -74,6 +115,7 @@ struct FPillowStarsPanelTestAccess
             Test.TestFalse(TEXT("Selecting the greeting replaces the choices with a reply"), Pawn.CompanionDialogue->HasChoices());
         }
         Pawn.ClearCompanion();
+        Test.TestFalse(TEXT("Dismissing the companion clears the latched door"), Pawn.EntranceDoor->IsVisible());
     }
 
     static UWidgetComponent* GetPanel(const APillowStarsPawn& Pawn)

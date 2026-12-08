@@ -286,9 +286,10 @@ private:
     bool bAwaitingDoorSummon = false;
     struct FDoorArrival
     {
-        enum class EPhase : uint8 { CrossThreshold, Greet, FaceRoom, Walk, FaceBed };
+        enum class EPhase : uint8 { CrossThreshold, SettleDoor, Greet, FaceRoom, Walk, FaceBed };
         FPillowStarsEntrancePath Path;
         FTransform FloorPose;
+        TOptional<FPillowStarsDoorway> Door;
         TOptional<FTransform> Seat;
         double Elapsed = 0.0;
         double Travel = 0.0;
@@ -299,10 +300,8 @@ private:
         double TurnAngle = 0.0;
         int32 TurnSteps = 0;
         EPhase Phase = EPhase::CrossThreshold;
-        double CloseTime = 0.0;
         double BlockedTime = 0.0;
         bool bWalking = false;
-        bool bShowDoor = false;
     } DoorArrival;
     double RestOpportunityAt = 0.0;
     bool bCompanionSleepingAudio = false;

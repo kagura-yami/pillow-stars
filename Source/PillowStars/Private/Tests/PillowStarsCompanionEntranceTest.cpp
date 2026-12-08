@@ -70,6 +70,12 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     Tick();
     const double HandleGap = FVector::Distance(Handle, Rig->GetBoneLocation(RightHand));
     TestTrue(FString::Printf(TEXT("The opening gesture reaches the aligned knob (%.2f cm wrist gap)"), HandleGap), HandleGap < 9.0);
+    const FVector SwingingHandle(33.0, -1.5, 106.0);
+    Companion->SetDoorEntranceFrame(FTransform::Identity, 0.0, 0.0, 1.0, 0.0, SwingingHandle);
+    Tick();
+    const double SameHandGap = FVector::Distance(SwingingHandle, Rig->GetBoneLocation(RightHand));
+    TestTrue(FString::Printf(TEXT("The right wrist keeps the latch when the knob crosses the centerline (%.2f cm wrist gap)"),
+        SameHandGap), SameHandGap < 9.0);
 
     const FVector LaunchSupport = Rig->GetBoneLocation(LeftFoot);
     double LaunchDrift = 0.0;

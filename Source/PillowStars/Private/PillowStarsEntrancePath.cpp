@@ -43,7 +43,8 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
     const double Clearance = 18.0 * UnitsPerCentimeter;
     const FVector ToLatch = Door.Right() * (Door.Width * 0.10);
     const FVector Start = Door.Threshold - Door.Inward * (36.0 * UnitsPerCentimeter) + ToLatch;
-    const FVector AcrossThreshold = Door.Threshold + Door.Inward * FMath::Max(65.0 * UnitsPerCentimeter, Door.Width * 0.74) + ToLatch;
+    const FVector AcrossThreshold = Door.Threshold
+        + Door.Inward * PillowStarsDoorway::LeafClearanceDepth(Door.Width, UnitsPerCentimeter) + ToLatch;
     const double Floor = Door.Threshold.Z;
     const auto OnFloor = [Floor](FVector Point) { Point.Z = Floor; return Point; };
     const auto OnRoomSide = [&Door, UnitsPerCentimeter](const FVector& Point)
