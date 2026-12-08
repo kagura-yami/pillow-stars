@@ -36,6 +36,7 @@ struct FPillowCompanionActivityPose
 {
     FVector Viewer = FVector::ZeroVector;
     FVector InvitePoint = FVector::ZeroVector;
+    FPillowStarsBedOccluder Pillow;
     double Clock = 0.0;
     double CueTime = 0.0;
     double Look = 0.0;
@@ -46,6 +47,7 @@ struct FPillowCompanionActivityPose
     double Daydream = 0.0;
     double Reading = 0.0;
     double Sleeping = 0.0;
+    double ProneSupport = 0.0;
 };
 
 struct FPillowCompanionEntrancePose
@@ -206,6 +208,7 @@ public:
     bool RayHit(const FVector& Origin, const FVector& Direction, double& Distance) const;
     void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
+    void SetPillowOccluder(const FPillowStarsBedOccluder& Pillow);
     void RebaseWorldAnchors(const FTransform& Delta);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
@@ -248,7 +251,7 @@ private:
     void ResetHandReaction();
     void ApplyRoomLighting();
     void UpdateVisibility();
-    void UpdateBedOcclusion();
+    void UpdateBedOcclusion(bool bGeometryChanged = false);
 
     UPROPERTY() TObjectPtr<USceneComponent> Figure;
     UPROPERTY() TObjectPtr<USceneComponent> AuthoredPivot;
@@ -349,7 +352,9 @@ private:
     FBox SeatedBounds{ForceInit};
     FBox LyingBounds{ForceInit};
     FPillowStarsBedOccluder BedOccluder;
+    FPillowStarsBedOccluder PillowOccluder;
     bool bAppliedBedOcclusion = false;
+    bool bAppliedPillowOcclusion = false;
     float SessionVisibility = 1.0f;
     float RoomBrightness = 1.0f;
     float AppliedAuthoredOpacity = 1.0f;

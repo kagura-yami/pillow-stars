@@ -22,6 +22,11 @@ const FName BedCenter(TEXT("CompanionBedCenter"));
 const FName BedOutward(TEXT("CompanionBedOutward"));
 const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
 const FName BedEnabled(TEXT("CompanionBedEnabled"));
+const FName PillowCenter(TEXT("CompanionPillowCenter"));
+const FName PillowOutward(TEXT("CompanionPillowOutward"));
+const FName PillowHalfExtents(TEXT("CompanionPillowHalfExtents"));
+const FName PillowUp(TEXT("CompanionPillowUp"));
+const FName PillowEnabled(TEXT("CompanionPillowEnabled"));
 const FName BlinkMorph(TEXT("Blink"));
 const FName HeadBone(TEXT("J_Bip_C_Head"));
 const FName NeckBone(TEXT("J_Bip_C_Neck"));
@@ -33,7 +38,7 @@ const FName BedTurnCurve(TEXT("PillowBedTurn"));
 const FName BedPivotCurve(TEXT("PillowBedPivot"));
 #if !UE_BUILD_SHIPPING
 TAutoConsoleVariable<int32> CVarBedOcclusion(TEXT("pillowstars.BedOcclusion"), 1,
-    TEXT("Enable the calibrated companion mattress mask. Set to 0 for a comparison capture."));
+    TEXT("Enable the companion's calibrated mattress and pillow masks. Set to 0 for a comparison capture."));
 #endif
 constexpr TCHAR AwakePosePath[] = TEXT("/Game/PillowStars/Companion/SeatedOpen.SeatedOpen");
 constexpr TCHAR RestPosePath[] = TEXT("/Game/PillowStars/Companion/SeatedClosed.SeatedClosed");
@@ -1190,6 +1195,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     ResetActivity();
     ResetSeatedFacing();
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
+    PillowOccluder = {};
     SetBedOccluder({});
     bPlaced = true;
     RequestedPose = CurrentPose = StepPose = bLieDown ? EPillowCompanionPose::Supine : EPillowCompanionPose::Seated;
@@ -1570,6 +1576,7 @@ void UPillowStarsCompanion::Clear()
     ResetEntrance();
     ResetSeatedFacing();
     SetAutonomous(false);
+    PillowOccluder = {};
     SetBedOccluder({});
     bPlaced = false;
     RequestedPose = CurrentPose = StepPose = EPillowCompanionPose::Seated;
@@ -1591,16 +1598,18 @@ void UPillowStarsCompanion::SetBedOccluder(const FPillowStarsBedOccluder& Bed)
     BedOccluder.Outward = Bed.Outward.GetSafeNormal2D();
     if (BedOccluder.IsValid())
     {
-        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
-        {
-            Material->SetVectorParameterValue(BedCenter, FLinearColor(BedOccluder.Center));
-            Material->SetVectorParameterValue(BedOutward, FLinearColor(BedOccluder.Outward));
-            Material->SetVectorParameterValue(BedHalfExtents, FLinearColor(BedOccluder.HalfExtents));
-        }
         UE_LOG(LogPillowStarsCompanion, Display, TEXT("Calibrated mattress mask: center %s, outward %s, half extents %s."),
             *BedOccluder.Center.ToString(), *BedOccluder.Outward.ToString(), *BedOccluder.HalfExtents.ToString());
     }
-    UpdateBedOcclusion();
+    UpdateBedOcclusion(true);
+}
+
+void UPillowStarsCompanion::SetPillowOccluder(const FPillowStarsBedOccluder& Pillow)
+{
+    PillowOccluder = Pillow;
+    PillowOccluder.Outward = Pillow.Outward.GetSafeNormal();
+    PillowOccluder.Up = Pillow.Up.GetSafeNormal();
+    UpdateBedOcclusion(true);
 }
 
 void UPillowStarsCompanion::RebaseWorldAnchors(const FTransform& Delta)
@@ -1651,25 +1660,48 @@ void UPillowStarsCompanion::RebaseWorldAnchors(const FTransform& Delta)
     }
     InvitationPoint = Delta.TransformPosition(InvitationPoint);
     ActivityMattress.Rebase(Delta);
+    PillowOccluder.Rebase(Delta);
     FPillowStarsBedOccluder RebasedOccluder = BedOccluder;
     RebasedOccluder.Rebase(Delta);
     SetBedOccluder(RebasedOccluder);
     ResetHandReaction();
 }
 
-void UPillowStarsCompanion::UpdateBedOcclusion()
+void UPillowStarsCompanion::UpdateBedOcclusion(bool bGeometryChanged)
 {
-    bool bEnable = BedOccluder.IsValid();
+    bool bEnabled = true;
 #if !UE_BUILD_SHIPPING
-    bEnable = bEnable && CVarBedOcclusion.GetValueOnGameThread() != 0;
+    bEnabled = CVarBedOcclusion.GetValueOnGameThread() != 0;
 #endif
-    if (bEnable != bAppliedBedOcclusion)
+    const bool bMaskBed = bEnabled && BedOccluder.IsValid();
+    const bool bMaskPillow = bEnabled && PillowOccluder.IsValid();
+    if (!bGeometryChanged && bMaskBed == bAppliedBedOcclusion && bMaskPillow == bAppliedPillowOcclusion)
     {
-        bAppliedBedOcclusion = bEnable;
-        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+        return;
+    }
+    bAppliedBedOcclusion = bMaskBed;
+    bAppliedPillowOcclusion = bMaskPillow;
+    for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+    {
+        Material->SetScalarParameterValue(BedEnabled, bMaskBed ? 1.0f : 0.0f);
+        Material->SetScalarParameterValue(PillowEnabled, bMaskPillow ? 1.0f : 0.0f);
+        if (bGeometryChanged && BedOccluder.IsValid())
         {
-            Material->SetScalarParameterValue(BedEnabled, bEnable ? 1.0f : 0.0f);
+            Material->SetVectorParameterValue(BedCenter, FLinearColor(BedOccluder.Center));
+            Material->SetVectorParameterValue(BedOutward, FLinearColor(BedOccluder.Outward));
+            Material->SetVectorParameterValue(BedHalfExtents, FLinearColor(BedOccluder.HalfExtents));
         }
+        if (bGeometryChanged && PillowOccluder.IsValid())
+        {
+            Material->SetVectorParameterValue(PillowCenter, FLinearColor(PillowOccluder.Center));
+            Material->SetVectorParameterValue(PillowOutward, FLinearColor(PillowOccluder.Outward));
+            Material->SetVectorParameterValue(PillowHalfExtents, FLinearColor(PillowOccluder.HalfExtents));
+            Material->SetVectorParameterValue(PillowUp, FLinearColor(PillowOccluder.Up));
+        }
+    }
+    if (ActivityProps)
+    {
+        ActivityProps->SetBedOccluders(BedOccluder, PillowOccluder, bEnabled);
     }
 }
 
@@ -1730,17 +1762,7 @@ bool UPillowStarsCompanion::RayHit(const FVector& Origin, const FVector& Directi
 
 bool UPillowStarsCompanion::IsHandContactInsideBed(const FVector& WorldPoint) const
 {
-    if (!BedOccluder.IsValid() || WorldPoint.ContainsNaN())
-    {
-        return false;
-    }
-    const FVector Offset = WorldPoint - BedOccluder.Center;
-    const FVector Along = BedOccluder.Outward;
-    const FVector Across = FVector::UpVector.Cross(Along);
-    const FVector& Extent = BedOccluder.HalfExtents;
-    return FMath::Abs(Offset.Dot(Along)) <= Extent.X
-        && FMath::Abs(Offset.Dot(Across)) <= Extent.Y
-        && FMath::Abs(Offset.Z) <= Extent.Z;
+    return BedOccluder.ContainsPoint(WorldPoint) || PillowOccluder.ContainsPoint(WorldPoint);
 }
 
 void UPillowStarsCompanion::SetHandCollisionProbe(int32 Hand, const FVector& Finger, const FVector& Palm, bool bValid)

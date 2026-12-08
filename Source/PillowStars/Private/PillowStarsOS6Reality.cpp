@@ -27,6 +27,18 @@ FPillowStarsBedOccluder PillowStarsOS6Reality::SimulatorBedPlatform(double World
         FVector(1.380, 1.345, 0.1075) * WorldToMeters};
 }
 
+FPillowStarsBedOccluder PillowStarsOS6Reality::SimulatorBedPillow(double WorldToMeters, const FTransform& LocalToWorld)
+{
+    // The stock pillows' sloped face rises from roughly (3.65, -0.83) to (3.96, -0.53)
+    // along the bed length in UE's conversion of OpenXR LOCAL. Keep the box inside the rounded lip.
+    const FVector Along = FVector(0.31, 0.0, 0.30).GetSafeNormal();
+    const FVector Up = Along.Cross(FVector::RightVector);
+    const FVector Surface(3.805, 0.08, -0.680);
+    return {LocalToWorld.TransformPosition((Surface - Up * 0.058) * WorldToMeters),
+        LocalToWorld.TransformVectorNoScale(Along), FVector(0.207, 0.630, 0.058) * WorldToMeters,
+        LocalToWorld.TransformVectorNoScale(Up)};
+}
+
 #if PLATFORM_ANDROID
 bool PillowStarsOS6Reality::TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
     FTransform& OutLocalToWorld)
@@ -69,7 +81,8 @@ bool PillowStarsOS6Reality::TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const F
 }
 
 bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
-    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed, FPillowStarsBedOccluder* OutMattress)
+    FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed, FPillowStarsBedOccluder* OutMattress,
+    FPillowStarsBedOccluder* OutPillow)
 {
     if (OutBed)
     {
@@ -78,6 +91,10 @@ bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTrans
     if (OutMattress)
     {
         *OutMattress = {};
+    }
+    if (OutPillow)
+    {
+        *OutPillow = {};
     }
     FVector SeatMeters;
     FVector Facing;
@@ -121,6 +138,10 @@ bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTrans
         OutMattress->Center = ToWorldPosition(CenterMeters);
         OutMattress->Outward = OutFacing.GetSafeNormal2D();
         OutMattress->HalfExtents = HalfExtentsMeters * WorldToMeters;
+    }
+    if (OutPillow)
+    {
+        *OutPillow = SimulatorBedPillow(WorldToMeters, LocalToWorld);
     }
     return !OutSeat.ContainsNaN() && !OutFacing.ContainsNaN();
 }

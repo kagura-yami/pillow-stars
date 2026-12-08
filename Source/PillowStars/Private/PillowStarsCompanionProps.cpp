@@ -1,5 +1,6 @@
 #include "PillowStarsCompanionProps.h"
 
+#include "PillowStarsBedOcclusion.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/AudioComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -128,8 +129,9 @@ void UPillowStarsCompanionProps::Build()
     {
         return;
     }
-    UMaterialInterface* Tint = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Tint.M_Tint"));
-    if (Tint)
+    UMaterialInterface* ReadingMaterial = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/PillowStars/Companion/M_CompanionBook.M_CompanionBook"));
+    if (ReadingMaterial)
     {
         Book = NewObject<UStaticMeshComponent>(Owner);
         Book->SetupAttachment(this);
@@ -138,7 +140,7 @@ void UPillowStarsCompanionProps::Build()
         Book->SetVisibility(false);
         for (int32 Index = 0; Index < SurfaceCount; ++Index)
         {
-            BookMaterials.Add(UMaterialInstanceDynamic::Create(Tint, Book));
+            BookMaterials.Add(UMaterialInstanceDynamic::Create(ReadingMaterial, Book));
         }
         Book->SetStaticMesh(BuildBookMesh(Book, BookMaterials));
         Book->RegisterComponent();
@@ -192,6 +194,41 @@ void UPillowStarsCompanionProps::Build()
     SleepBreath->AttenuationOverrides.AttenuationShapeExtents = FVector(35.0, 0.0, 0.0);
     SleepBreath->AttenuationOverrides.FalloffDistance = 170.0f;
     SleepBreath->RegisterComponent();
+}
+
+void UPillowStarsCompanionProps::SetBedOccluders(const FPillowStarsBedOccluder& Bed, const FPillowStarsBedOccluder& Pillow,
+    bool bEnabled)
+{
+    static const FName BedEnabled(TEXT("CompanionBedEnabled"));
+    static const FName BedCenter(TEXT("CompanionBedCenter"));
+    static const FName BedOutward(TEXT("CompanionBedOutward"));
+    static const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
+    static const FName PillowEnabled(TEXT("CompanionPillowEnabled"));
+    static const FName PillowCenter(TEXT("CompanionPillowCenter"));
+    static const FName PillowOutward(TEXT("CompanionPillowOutward"));
+    static const FName PillowUp(TEXT("CompanionPillowUp"));
+    static const FName PillowHalfExtents(TEXT("CompanionPillowHalfExtents"));
+
+    const bool bMaskBed = bEnabled && Bed.IsValid();
+    const bool bMaskPillow = bEnabled && Pillow.IsValid();
+    for (UMaterialInstanceDynamic* Material : BookMaterials)
+    {
+        Material->SetScalarParameterValue(BedEnabled, bMaskBed ? 1.0f : 0.0f);
+        Material->SetScalarParameterValue(PillowEnabled, bMaskPillow ? 1.0f : 0.0f);
+        if (bMaskBed)
+        {
+            Material->SetVectorParameterValue(BedCenter, FLinearColor(Bed.Center));
+            Material->SetVectorParameterValue(BedOutward, FLinearColor(Bed.Outward.GetSafeNormal2D()));
+            Material->SetVectorParameterValue(BedHalfExtents, FLinearColor(Bed.HalfExtents));
+        }
+        if (bMaskPillow)
+        {
+            Material->SetVectorParameterValue(PillowCenter, FLinearColor(Pillow.Center));
+            Material->SetVectorParameterValue(PillowOutward, FLinearColor(Pillow.Outward.GetSafeNormal()));
+            Material->SetVectorParameterValue(PillowUp, FLinearColor(Pillow.Up.GetSafeNormal()));
+            Material->SetVectorParameterValue(PillowHalfExtents, FLinearColor(Pillow.HalfExtents));
+        }
+    }
 }
 
 void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewer, const FVector& Head,

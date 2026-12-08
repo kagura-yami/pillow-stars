@@ -154,11 +154,11 @@ private:
     void PlaceCompanionOrOpenBedside();
     void PlaceConfirmedBedsideSeat();
     bool TryGetSimulatorBedSeat(FVector& OutSeat, FVector& OutFacing, FPillowStarsBedOccluder* OutBed = nullptr,
-        FPillowStarsBedOccluder* OutMattress = nullptr) const;
+        FPillowStarsBedOccluder* OutMattress = nullptr, FPillowStarsBedOccluder* OutPillow = nullptr) const;
     void PlaceCompanion(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed = nullptr,
-        const FPillowStarsBedOccluder* Mattress = nullptr);
+        const FPillowStarsBedOccluder* Mattress = nullptr, const FPillowStarsBedOccluder* Pillow = nullptr);
     void SetCompanionPlacement(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed,
-        const FPillowStarsBedOccluder* Mattress);
+        const FPillowStarsBedOccluder* Mattress, const FPillowStarsBedOccluder* Pillow);
     void ApplyCompanionPose(const FTransform& Placement, EPillowCompanionPose Pose, bool bImmediatePlacement = false);
     void ClearCompanion();
     void RequestBedsideReferenceRefresh();
@@ -286,6 +286,7 @@ private:
     TOptional<FTransform> CurrentLyingPose;
     FPillowStarsBedOccluder CurrentBedOccluder;
     FPillowStarsBedOccluder CurrentMattress;
+    FPillowStarsBedOccluder CurrentPillow;
     FVector PreferredFootDirection = FVector::ZeroVector;
     PillowStarsBedsidePlacement::FTrackingReference BedsideTrackingReference;
     double BedsideReferenceRefreshAt = 0.0;

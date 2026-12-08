@@ -7,6 +7,7 @@ class UAudioComponent;
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 class UWidgetComponent;
+struct FPillowStarsBedOccluder;
 
 UCLASS()
 class UPillowStarsCompanionProps final : public USceneComponent
@@ -15,6 +16,7 @@ class UPillowStarsCompanionProps final : public USceneComponent
 
 public:
     void Build();
+    void SetBedOccluders(const FPillowStarsBedOccluder& Bed, const FPillowStarsBedOccluder& Pillow, bool bEnabled);
     void Update(float DeltaSeconds, const FVector& Viewer, const FVector& Head, const FVector& LeftHand,
         const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume);
     void Clear();

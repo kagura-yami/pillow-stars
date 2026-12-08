@@ -14,6 +14,7 @@
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -179,6 +180,42 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("She reaches the prone pose and brings out an open book in usable light"),
         !Companion->IsTransitioningPose() && Companion->GetCompanionPose() == EPillowCompanionPose::Prone
         && Companion->GetBedAction() == EPillowCompanionBedAction::Read && Book->IsVisible());
+
+    for (int32 Frame = 0; Frame < 20; ++Frame) { Tick(); }
+    const FVector OriginalBook = Book->GetComponentLocation();
+    const FVector ProneAnchor = Companion->GetComponentLocation();
+    const FVector PillowUp = FVector(1.0, 0.0, 1.0).GetSafeNormal();
+    const FPillowStarsBedOccluder ReadingPillow{OriginalBook - PillowUp * 5.0, FVector(-1.0, 0.0, 1.0).GetSafeNormal(),
+        FVector(18.0, 35.0, 5.0), PillowUp};
+    Companion->SetPillowOccluder(ReadingPillow);
+    for (int32 Frame = 0; Frame < 24; ++Frame) { Tick(); }
+
+    const auto UsesPillowMask = [&](UMeshComponent* Mesh, float Enabled)
+    {
+        for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot)
+        {
+            UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
+            if (!Material || Material->GetBlendMode() != BLEND_Masked
+                || !FMath::IsNearlyEqual(Material->K2_GetScalarParameterValue(TEXT("CompanionPillowEnabled")), Enabled)
+                || !Material->K2_GetVectorParameterValue(TEXT("CompanionPillowUp")).Equals(FLinearColor(PillowUp))
+                || !FMath::IsNearlyEqual(Material->K2_GetScalarParameterValue(TEXT("CompanionBedEnabled")), 1.0f))
+            {
+                return false;
+            }
+        }
+        return Mesh->GetNumMaterials() > 0;
+    };
+    const double BookClearance = (Book->GetComponentLocation() - OriginalBook) | PillowUp;
+    TestTrue(TEXT("All book and avatar surfaces use the same tilted pillow and mattress masks"),
+        UsesPillowMask(Book, 1.0f) && UsesPillowMask(Rig, 1.0f));
+    TestTrue(FString::Printf(TEXT("The held book clears the pillow without moving the prone anchor (%.2f cm)"), BookClearance),
+        BookClearance > 3.0 && Book->IsVisible() && Companion->GetComponentLocation().Equals(ProneAnchor, 0.01)
+        && Rig->GetActivityAnchors(Head, LeftHand, RightHand)
+        && FVector::Distance(Book->GetComponentLocation(), (LeftHand + RightHand) * 0.5) < 4.0);
+    TestTrue(TEXT("A fingertip inside the raised pillow is occluded from direct touch"),
+        Companion->IsHandContactInsideBed(ReadingPillow.Center));
+    Companion->SetPillowOccluder({});
+    TestTrue(TEXT("Removing the pillow keeps the mattress mask active"), UsesPillowMask(Book, 0.0f) && UsesPillowMask(Rig, 0.0f));
 
     Companion->SetRoomBrightness(0.0f);
     Tick();

@@ -147,6 +147,9 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.Viewer = Viewer;
     Activity.Clock = ElapsedSeconds;
     Activity.CueTime = 0.0;
+    Activity.Pillow = PillowOccluder;
+    const bool bProneOnBed = CurrentPose == EPillowCompanionPose::Prone && !IsTransitioningPose();
+    Activity.ProneSupport = FMath::FInterpTo(Activity.ProneSupport, bProneOnBed ? 1.0 : 0.0, Step, 7.0);
     MotionRig->GestureHead = FQuat::Identity;
     MotionRig->GestureWave = 0.0;
     MotionRig->GestureStretch = 0.0;

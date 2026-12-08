@@ -6,13 +6,31 @@ struct FPillowStarsBedOccluder
 {
     FVector Center = FVector::ZeroVector;
     FVector Outward = FVector::ForwardVector;
-    // Along Outward, Up cross Outward, and world Up, in Unreal units.
+    // Along Outward, Up cross Outward, and Up, in Unreal units.
     FVector HalfExtents = FVector::ZeroVector;
+    FVector Up = FVector::UpVector;
 
     bool IsValid() const
     {
-        return !Center.ContainsNaN() && !Outward.ContainsNaN() && !Outward.GetSafeNormal2D().IsNearlyZero()
+        return !Center.ContainsNaN() && !Outward.ContainsNaN() && !Up.ContainsNaN()
+            && !Outward.IsNearlyZero() && !Up.IsNearlyZero()
+            && FMath::Abs(Outward.GetSafeNormal() | Up.GetSafeNormal()) < 0.001
             && !HalfExtents.ContainsNaN() && HalfExtents.GetMin() > 0.0;
+    }
+
+    bool ContainsPoint(const FVector& Point) const
+    {
+        if (!IsValid() || Point.ContainsNaN())
+        {
+            return false;
+        }
+        const FVector Along = Outward.GetSafeNormal();
+        const FVector Normal = Up.GetSafeNormal();
+        const FVector Across = Normal.Cross(Along);
+        const FVector Offset = Point - Center;
+        return FMath::Abs(Offset | Along) <= HalfExtents.X
+            && FMath::Abs(Offset | Across) <= HalfExtents.Y
+            && FMath::Abs(Offset | Normal) <= HalfExtents.Z;
     }
 
     void Rebase(const FTransform& Delta)
@@ -20,29 +38,31 @@ struct FPillowStarsBedOccluder
         if (IsValid())
         {
             Center = Delta.TransformPosition(Center);
-            Outward = Delta.TransformVectorNoScale(Outward).GetSafeNormal2D();
+            Outward = Delta.TransformVectorNoScale(Outward).GetSafeNormal();
+            Up = Delta.TransformVectorNoScale(Up).GetSafeNormal();
             HalfExtents *= Delta.GetScale3D().X;
         }
     }
 
 #if WITH_DEV_AUTOMATION_TESTS
     // Segment/box reference for the companion material's opacity mask.
-    bool Occludes(const FVector& Eye, const FVector& Point) const
+    bool Occludes(const FVector& Eye, const FVector& Point, bool bClipInterior = false) const
     {
         if (!IsValid())
         {
             return false;
         }
-        const FVector Along = Outward.GetSafeNormal2D();
-        const FVector Across = FVector::CrossProduct(FVector::UpVector, Along);
+        const FVector Along = Outward.GetSafeNormal();
+        const FVector Normal = Up.GetSafeNormal();
+        const FVector Across = Normal.Cross(Along);
         const FVector Offset = Eye - Center;
         const FVector Ray = Point - Eye;
-        const FVector Origin(Offset | Along, Offset | Across, Offset.Z);
-        const FVector Delta(Ray | Along, Ray | Across, Ray.Z);
+        const FVector Origin(Offset | Along, Offset | Across, Offset | Normal);
+        const FVector Delta(Ray | Along, Ray | Across, Ray | Normal);
         const FVector Distance = Origin.GetAbs();
         if (Distance.X <= HalfExtents.X && Distance.Y <= HalfExtents.Y && Distance.Z <= HalfExtents.Z)
         {
-            return false;
+            return bClipInterior && ContainsPoint(Point);
         }
 
         double Enter = 0.0;

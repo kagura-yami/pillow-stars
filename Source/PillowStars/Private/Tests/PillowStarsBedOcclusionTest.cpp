@@ -53,6 +53,19 @@ bool FPillowStarsBedOcclusionTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("The same fragment remains visible to the right eye"),
         RotatedBed.Occludes(RightEye, EdgePoint));
 
+    const FVector PillowNormal = FVector(-1.0, 0.0, 1.0).GetSafeNormal();
+    const FPillowStarsBedOccluder Cushion{FVector(58.0, 19.0, 51.0), FVector(1.0, 0.0, 1.0).GetSafeNormal(),
+        FVector(21.0, 31.0, 5.5), PillowNormal};
+    const FVector NearCover = Cushion.Center + PillowNormal * 16.0;
+    const FVector FarCover = Cushion.Center - PillowNormal * 16.0;
+    const FVector AcrossCushion = Cushion.Center + PillowNormal * 55.0;
+    TestTrue(TEXT("An open page behind the tilted pillow is hidden"), Cushion.Occludes(AcrossCushion, FarCover, true));
+    TestFalse(TEXT("A page being held in front of the pillow remains visible"), Cushion.Occludes(AcrossCushion, NearCover, true));
+    TestTrue(TEXT("A page fragment inside the pillow stays hidden even if the eye is also inside"),
+        Cushion.Occludes(Cushion.Center, Cushion.Center + PillowNormal, true));
+    TestFalse(TEXT("A view within the approximate pillow still sees exterior page fragments"),
+        Cushion.Occludes(Cushion.Center, NearCover, true));
+
     FPillowStarsBedOccluder InvalidBed = Bed;
     InvalidBed.HalfExtents.Z = 0.0;
     TestFalse(TEXT("A zero-height mattress is invalid"), InvalidBed.IsValid());

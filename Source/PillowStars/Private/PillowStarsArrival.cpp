@@ -113,8 +113,9 @@ bool APillowStarsPawn::TryStartDoorArrival()
     FVector Facing;
     FPillowStarsBedOccluder Bed;
     FPillowStarsBedOccluder Mattress;
+    FPillowStarsBedOccluder Pillow;
     bool bHasSeat = false;
-    const bool bSimulatorSeat = TryGetSimulatorBedSeat(Seat, Facing, &Bed, &Mattress);
+    const bool bSimulatorSeat = TryGetSimulatorBedSeat(Seat, Facing, &Bed, &Mattress, &Pillow);
     if (bSimulatorSeat)
     {
         bHasSeat = Mattress.IsValid();
@@ -125,6 +126,7 @@ bool APillowStarsPawn::TryStartDoorArrival()
         Facing = ConfirmedBedsideFacing;
         Bed = CurrentBedOccluder;
         Mattress = CurrentMattress;
+        Pillow = CurrentPillow;
         bHasSeat = true;
     }
     else if (!bDeviceXR)
@@ -177,9 +179,11 @@ bool APillowStarsPawn::TryStartDoorArrival()
 
     if (bHasSeat)
     {
-        SetCompanionPlacement(Seat, Facing, Bed.IsValid() ? &Bed : nullptr, Mattress.IsValid() ? &Mattress : nullptr);
+        SetCompanionPlacement(Seat, Facing, Bed.IsValid() ? &Bed : nullptr, Mattress.IsValid() ? &Mattress : nullptr,
+            Pillow.IsValid() ? &Pillow : nullptr);
         Arrival.Seat = CurrentSeatedPose;
     }
+    Companion->SetPillowOccluder(Pillow);
     // Even an arrival with no bed uses the tracked room frame that located its door.
     bUsingXRBedSeat |= bDeviceXR;
     if (!bHasSeat)

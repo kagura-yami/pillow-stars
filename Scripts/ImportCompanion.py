@@ -64,14 +64,102 @@ def shader(material, code, output_type, connections, y):
     return result
 
 
-def create_material(default_texture):
-    material = get_asset("M_Companion", unreal.Material, unreal.MaterialFactoryNew())
+def masked_material(name):
+    material = get_asset(name, unreal.Material, unreal.MaterialFactoryNew())
     material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     material.set_editor_property("two_sided", True)
     material.set_editor_property("float_precision_mode",
                                  unreal.MaterialFloatPrecisionMode.MFPM_FULL_MATERIAL_EXPRESSION_ONLY)
     GRAPH.delete_all_material_expressions(material)
+    return material
+
+
+def room_occlusion(material):
+    camera = node(material, unreal.MaterialExpressionCameraPositionWS, -1100, 1340)
+    position = node(material, unreal.MaterialExpressionWorldPosition, -1100, 1470)
+    # Subtract in the material graph so UE resolves LWC coordinates before the custom shader sees them.
+    ray = node(material, unreal.MaterialExpressionSubtract, -620, 1050)
+    connect(position, "", ray, "A")
+    connect(camera, "", ray, "B")
+    connections = [(ray, "", "EyeToFragment")]
+    for shape, y in (("Bed", 780), ("Pillow", 1550)):
+        enabled = node(material, unreal.MaterialExpressionScalarParameter, -620, y,
+                       parameter_name=f"Companion{shape}Enabled", default_value=0.0)
+        center, outward, extents = [
+            node(material, unreal.MaterialExpressionVectorParameter, -1100, y + index * 180,
+                 parameter_name=f"Companion{shape}{name}", default_value=unreal.LinearColor(0, 0, 0, 0))
+            for index, name in enumerate(("Center", "Outward", "HalfExtents"))
+        ]
+        origin = node(material, unreal.MaterialExpressionSubtract, -620, y + 140)
+        connect(camera, "", origin, "A")
+        connect(center, "", origin, "B")
+        connections.extend(((enabled, "", f"{shape}Enabled"), (origin, "", f"{shape}EyeOffset"),
+                            (outward, "", f"{shape}Outward"), (extents, "", f"{shape}HalfExtents")))
+    pillow_up = node(material, unreal.MaterialExpressionVectorParameter, -1100, 2090,
+                     parameter_name="CompanionPillowUp", default_value=unreal.LinearColor(0, 0, 1, 0))
+    connections.append((pillow_up, "", "PillowUp"))
+    return tuple(connections)
+
+
+OCCLUSION_HLSL = """bool occluded = false;
+[unroll] for (int proxy = 0; proxy < 2; ++proxy)
+{
+    bool pillow = proxy == 1;
+    if (!occluded && (pillow ? PillowEnabled : BedEnabled) > 0.5)
+    {
+        float3 outward = pillow ? PillowOutward.xyz : BedOutward.xyz;
+        float3 up = pillow ? PillowUp.xyz : float3(0, 0, 1);
+        float3 extent = pillow ? PillowHalfExtents.xyz : BedHalfExtents.xyz;
+        float3 eyeOffset = pillow ? PillowEyeOffset : BedEyeOffset;
+        float3 across = cross(up, outward);
+        float3 eye = float3(dot(eyeOffset, outward), dot(eyeOffset, across), dot(eyeOffset, up));
+        float3 ray = float3(dot(EyeToFragment, outward), dot(EyeToFragment, across), dot(EyeToFragment, up));
+        if (all(abs(eye) <= extent))
+        {
+            // In the pillow, clip only the fragments still embedded in it.
+            occluded = pillow && all(abs(eye + ray) <= extent);
+        }
+        else
+        {
+            float enter = 0.0;
+            float exit = 1.0 - 0.25 / max(length(ray), 0.25);
+            bool misses = false;
+            [unroll] for (int axis = 0; axis < 3; ++axis)
+            {
+                if (abs(ray[axis]) < 0.0001)
+                {
+                    misses = misses || abs(eye[axis]) > extent[axis];
+                }
+                else
+                {
+                    float first = (-extent[axis] - eye[axis]) / ray[axis];
+                    float second = ( extent[axis] - eye[axis]) / ray[axis];
+                    enter = max(enter, min(first, second));
+                    exit = min(exit, max(first, second));
+                }
+            }
+            occluded = !misses && enter < exit;
+        }
+    }
+}
+if (occluded)
+    return 0.0;
+"""
+
+
+def save_surfaces(material, emissive, mask):
+    for target, property_name in ((emissive, unreal.MaterialProperty.MP_EMISSIVE_COLOR),
+                                  (mask, unreal.MaterialProperty.MP_OPACITY_MASK)):
+        if not GRAPH.connect_material_property(target, "", property_name):
+            raise RuntimeError(f"Failed to set {property_name}")
+    GRAPH.recompile_material(material)
+    save(material)
+    return material
+
+
+def create_material(default_texture):
+    material = masked_material("M_Companion")
     base = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -620, -190,
                 parameter_name="CompanionBase", texture=default_texture)
     tint = node(material, unreal.MaterialExpressionVectorParameter, -620, 120,
@@ -82,71 +170,26 @@ def create_material(default_texture):
                   parameter_name="CompanionAlphaCutoff", default_value=0.0)
     pixel = node(material, unreal.MaterialExpressionScreenPosition, -620, 520)
     normal = node(material, unreal.MaterialExpressionPixelNormalWS, -620, 640)
-    bed_enabled = node(material, unreal.MaterialExpressionScalarParameter, -620, 760,
-                       parameter_name="CompanionBedEnabled", default_value=0.0)
-    center, outward, extents = [
-        node(material, unreal.MaterialExpressionVectorParameter, -1100, 760 + index * 180,
-             parameter_name="CompanionBed" + name, default_value=unreal.LinearColor(0, 0, 0, 0))
-        for index, name in enumerate(("Center", "Outward", "HalfExtents"))
-    ]
-    camera = node(material, unreal.MaterialExpressionCameraPositionWS, -1100, 1340)
-    position = node(material, unreal.MaterialExpressionWorldPosition, -1100, 1470)
-    # Subtract in the material graph so UE resolves LWC coordinates before the custom shader sees them.
-    origin = node(material, unreal.MaterialExpressionSubtract, -620, 900)
-    ray = node(material, unreal.MaterialExpressionSubtract, -620, 1050)
-    for left, left_pin, right, right_pin, result in (
-            (camera, "", center, "", origin), (position, "", camera, "", ray)):
-        connect(left, left_pin, result, "A")
-        connect(right, right_pin, result, "B")
 
     emissive = shader(material, """float light = 0.32 + 0.16 * saturate(dot(Normal, normalize(float3(0.55,-0.24,0.80))));
 return Base * Tint.rgb * light * lerp(0.68,1.0,Fade);""",
                       unreal.CustomMaterialOutputType.CMOT_FLOAT3,
                       ((base, "RGB", "Base"), (tint, "", "Tint"), (fade, "", "Fade"), (normal, "", "Normal")), 0)
-    mask = shader(material, """if (BedEnabled > 0.5)
-{
-    float2 across = float2(-Outward.y, Outward.x);
-    float3 eye = float3(dot(EyeOffset.xy, Outward.xy), dot(EyeOffset.xy, across), EyeOffset.z);
-    float3 ray = float3(dot(EyeToFragment.xy, Outward.xy), dot(EyeToFragment.xy, across), EyeToFragment.z);
-    float3 extent = HalfExtents.xyz;
-    // One segment per eye. An eye inside an approximate proxy keeps its view of the companion.
-    if (any(abs(eye) > extent))
-    {
-        float enter = 0.0;
-        float exit = 1.0 - 0.25 / max(length(ray), 0.25);
-        bool misses = false;
-        [unroll] for (int axis = 0; axis < 3; ++axis)
-        {
-            if (abs(ray[axis]) < 0.0001)
-            {
-                misses = misses || abs(eye[axis]) > extent[axis];
-            }
-            else
-            {
-                float first = (-extent[axis] - eye[axis]) / ray[axis];
-                float second = (extent[axis] - eye[axis]) / ray[axis];
-                enter = max(enter, min(first, second));
-                exit = min(exit, max(first, second));
-            }
-        }
-        if (!misses && enter < exit)
-            return 0.0;
-    }
-}
-float threshold = frac(dot(floor(Pixel.xy), float2(0.754877666,0.569840296)));
+    mask = shader(material, OCCLUSION_HLSL + """float threshold = frac(dot(floor(Pixel.xy), float2(0.754877666,0.569840296)));
 return (Opacity >= Cutoff && Fade > threshold) ? 1.0 : 0.0;""",
                   unreal.CustomMaterialOutputType.CMOT_FLOAT1,
                   ((base, "A", "Opacity"), (fade, "", "Fade"), (cutoff, "", "Cutoff"),
-                   (pixel, "PixelPosition", "Pixel"), (bed_enabled, "", "BedEnabled"),
-                   (origin, "", "EyeOffset"), (ray, "", "EyeToFragment"),
-                   (outward, "", "Outward"), (extents, "", "HalfExtents")), 260)
-    for target, property_name in ((emissive, unreal.MaterialProperty.MP_EMISSIVE_COLOR),
-                                  (mask, unreal.MaterialProperty.MP_OPACITY_MASK)):
-        if not GRAPH.connect_material_property(target, "", property_name):
-            raise RuntimeError(f"Failed to set {property_name}")
-    GRAPH.recompile_material(material)
-    save(material)
-    return material
+                   (pixel, "PixelPosition", "Pixel")) + room_occlusion(material), 260)
+    return save_surfaces(material, emissive, mask)
+
+
+def create_book_material():
+    material = masked_material("M_CompanionBook")
+    tint = node(material, unreal.MaterialExpressionVectorParameter, -620, 120, parameter_name="Tint",
+                default_value=unreal.LinearColor(0.01, 0.01, 0.01, 1))
+    mask = shader(material, OCCLUSION_HLSL + "return 1.0;", unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                  room_occlusion(material), 260)
+    return save_surfaces(material, tint, mask)
 
 
 def assign_surfaces(manifest):
@@ -193,6 +236,7 @@ def import_mesh(name, surfaces):
 def main():
     manifest = json.loads((MEDIA / "materials.json").read_text(encoding="utf-8"))
     surfaces = assign_surfaces(manifest)
+    create_book_material()
     for name in ("SeatedOpen", "SeatedClosed", "LyingOpen", "LyingClosed"):
         import_mesh(name, surfaces)
 
