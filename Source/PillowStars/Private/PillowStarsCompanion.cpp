@@ -70,7 +70,6 @@ constexpr double PalmRadius = 3.2;
 constexpr float RestVisibilityThreshold = 0.90f;
 constexpr float AuthoredFadeStart = 0.82f;
 constexpr float MaxPoseStepSeconds = 1.0f / 15.0f;
-constexpr float TrackingHoldSeconds = 0.16f;
 constexpr double EntranceHalfStance = 11.0;
 constexpr double MinimumFootLane = 11.0;
 constexpr double ArrivalSitSeconds = 1.28;
@@ -868,6 +867,20 @@ void UPillowStarsCompanionRig::HoldBodyCollision()
     bBodySolvePending = false;
 }
 
+void UPillowStarsCompanionRig::RebaseWorldContacts(const FTransform& Delta)
+{
+    ResetBodyCollision();
+    ActivityPose.Viewer = Delta.TransformPosition(ActivityPose.Viewer);
+    ActivityPose.InvitePoint = Delta.TransformPosition(ActivityPose.InvitePoint);
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        FWalkFootPlant& Plant = WalkPlants[Side];
+        Plant.Anchor = Delta.TransformPosition(Plant.Anchor);
+        Plant.Heading = FRotator::NormalizeAxis(Plant.Heading + Delta.Rotator().Yaw);
+        SeatedTurn.Feet[Side] *= Delta;
+    }
+}
+
 void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
 {
     const bool bHeadOnly = !Pose.IsValidIndex(SpineIndex);
@@ -1199,7 +1212,6 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     ResetHandReaction();
     bViewerTracked = false;
     bViewRenderable = false;
-    MissingViewSeconds = 0.0f;
     bShowPreview = bShowBedPreview;
     ElapsedSeconds = 0.0f;
     GestureCooldown = 4.0f;
@@ -1558,7 +1570,6 @@ void UPillowStarsCompanion::Clear()
     RequestedPose = CurrentPose = StepPose = EPillowCompanionPose::Seated;
     bViewerTracked = false;
     bViewRenderable = false;
-    MissingViewSeconds = 0.0f;
     ResetHandReaction();
     if (MotionRig)
     {
@@ -1585,6 +1596,60 @@ void UPillowStarsCompanion::SetBedOccluder(const FPillowStarsBedOccluder& Bed)
             *BedOccluder.Center.ToString(), *BedOccluder.Outward.ToString(), *BedOccluder.HalfExtents.ToString());
     }
     UpdateBedOcclusion();
+}
+
+void UPillowStarsCompanion::RebaseWorldAnchors(const FTransform& Delta)
+{
+    if (!bPlaced)
+    {
+        return;
+    }
+
+    SetWorldTransform(GetComponentTransform() * Delta);
+    SeatedPlacement *= Delta;
+    RestPlacement *= Delta;
+    SegmentStart *= Delta;
+    SegmentEnd *= Delta;
+    SeatedFacing.Anchor *= Delta;
+    for (auto& Foot : SeatedFacing.Feet)
+    {
+        Foot.From *= Delta;
+        Foot.To *= Delta;
+        Foot.TravelHeight = Delta.TransformPosition(FVector(0.0, 0.0, Foot.TravelHeight)).Z;
+    }
+    if (bEntering || bStanding)
+    {
+        EntrancePose.Floor *= Delta;
+        FootSwingStart = Delta.TransformPosition(FootSwingStart);
+        FootSwingEnd = Delta.TransformPosition(FootSwingEnd);
+        FootSwingStartYaw = Delta.TransformRotation(FootSwingStartYaw);
+        FootSwingEndYaw = Delta.TransformRotation(FootSwingEndYaw);
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            EntrancePose.Feet[Side] = Delta.TransformPosition(EntrancePose.Feet[Side]);
+            EntrancePose.FootYaw[Side] = Delta.TransformRotation(EntrancePose.FootYaw[Side]);
+            PlantedFeet[Side] = Delta.TransformPosition(PlantedFeet[Side]);
+            PlantedFootYaw[Side] = Delta.TransformRotation(PlantedFootYaw[Side]);
+        }
+        if (EntrancePose.DoorHandle)
+        {
+            *EntrancePose.DoorHandle = Delta.TransformPosition(*EntrancePose.DoorHandle);
+        }
+    }
+    if (MotionRig)
+    {
+        MotionRig->RebaseWorldContacts(Delta);
+        if (MotionRig->Entrance)
+        {
+            MotionRig->Entrance = EntrancePose;
+        }
+    }
+    InvitationPoint = Delta.TransformPosition(InvitationPoint);
+    ActivityMattress.Rebase(Delta);
+    FPillowStarsBedOccluder RebasedOccluder = BedOccluder;
+    RebasedOccluder.Rebase(Delta);
+    SetBedOccluder(RebasedOccluder);
+    ResetHandReaction();
 }
 
 void UPillowStarsCompanion::UpdateBedOcclusion()
@@ -1874,16 +1939,10 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     if (bViewerTracked)
     {
         bViewRenderable = true;
-        MissingViewSeconds = 0.0f;
     }
-    else if (bViewRenderable)
+    else if (bWasTracked && MotionRig)
     {
-        if (bWasTracked && MotionRig)
-        {
-            MotionRig->HoldBodyCollision();
-        }
-        MissingViewSeconds += FMath::Max(0.0f, DeltaSeconds);
-        bViewRenderable = MissingViewSeconds < TrackingHoldSeconds;
+        MotionRig->HoldBodyCollision();
     }
 
     if (!bViewRenderable || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
@@ -1902,10 +1961,6 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     }
     if (!bViewerTracked)
     {
-        if (ActivityProps)
-        {
-            ActivityProps->Clear();
-        }
         UpdateVisibility();
         return;
     }

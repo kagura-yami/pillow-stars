@@ -23,9 +23,8 @@ namespace
 constexpr double ReachSeconds = 0.92;
 constexpr double OpenSeconds = 1.42;
 constexpr double PlantSeconds = 0.34;
-constexpr double ClosingReachSeconds = 0.42;
-constexpr double CloseSeconds = 1.42;
-constexpr double HandReleaseSeconds = 0.34;
+constexpr double ClosingReachSeconds = 0.38;
+constexpr double CloseSeconds = 1.12;
 constexpr double WalkSpeed = 84.0;
 constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
@@ -170,23 +169,13 @@ bool APillowStarsPawn::TryStartDoorArrival()
     {
         SetCompanionPlacement(Seat, Facing, Bed.IsValid() ? &Bed : nullptr, Mattress.IsValid() ? &Mattress : nullptr);
         Arrival.Seat = CurrentSeatedPose;
-        if (bDeviceXR && !bSimulatorSeat && Bed.IsValid())
-        {
-            ActiveBedScanGeneration = SceneScan->GetGeneration();
-        }
     }
     // Even an arrival with no bed uses the tracked room frame that located its door.
     bUsingXRBedSeat |= bDeviceXR;
-#if PLATFORM_ANDROID
-    if (bDeviceXR)
+    if (!bHasSeat)
     {
-        if (IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr)
-        {
-            BedsideTrackingReference = {GEngine->XRSystem->GetTrackingToWorldTransform(),
-                reinterpret_cast<UPTRINT>(Hmd->GetSession()), reinterpret_cast<UPTRINT>(Hmd->GetTrackingSpace())};
-        }
+        CaptureBedsideTrackingReference();
     }
-#endif
     bCompanion = true;
     bAwaitingDoorSummon = false;
     BedsidePlaneZ.Reset();
@@ -274,17 +263,17 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
 
     if (Arrival.Phase == EPhase::SettleDoor)
     {
-        // Plant the step, make contact with the inside face, then keep the palm with the moving leaf until it latches.
+        // Plant the last step and pull the latch edge. Release it once the leaf can swing shut on its own.
         const double ReachTime = Arrival.PhaseSeconds - PlantSeconds;
         const double ClosingTime = ReachTime - ClosingReachSeconds;
         const double Swing = FMath::SmoothStep(0.0, CloseSeconds, ClosingTime);
         EntranceDoor->SetOpen(PillowStarsDoorway::EntryOpenFraction * (1.0 - Swing));
         const double Reach = FMath::SmoothStep(0.0, ClosingReachSeconds, ReachTime)
-            * (1.0 - FMath::SmoothStep(CloseSeconds, CloseSeconds + HandReleaseSeconds, ClosingTime));
+            * (1.0 - FMath::SmoothStep(PillowStarsDoorway::HandDrivenClosingFraction, 0.34, Swing));
         const double Plant = FMath::Min(Arrival.PhaseSeconds / PlantSeconds, 0.99999);
         Companion->SetDoorEntranceFrame(Arrival.FloorPose, Plant, 0.42, Reach, 0.0, EntranceDoor->GetClosingPalm(),
             true, Arrival.FloorPose, true);
-        if (ClosingTime >= CloseSeconds + HandReleaseSeconds)
+        if (ClosingTime >= CloseSeconds)
         {
             Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, 0.0);
             ChangePhase(EPhase::FacePlayer);
@@ -355,7 +344,6 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         const FVector Next = Arrival.Path.Sample(NextTravel, Facing);
         const bool bBlocked = PillowStarsDoorway::IsViewerBlockingStep(Arrival.FloorPose.GetLocation(), Next, Viewer,
             PillowStarsDoorway::ArrivalViewerClearanceCm * Unit);
-        Arrival.BlockedTime = bBlocked ? Arrival.BlockedTime + Step : 0.0;
         if (bBlocked)
         {
             Arrival.Speed = 0.0;
@@ -370,11 +358,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         }
         Companion->SetDoorWalkFrame(Arrival.FloorPose, (Arrival.Travel - Arrival.WalkStartTravel) / Unit, Arrival.Speed / CornerSpeed);
 
-        if (!bCrossing && Arrival.BlockedTime > 2.8)
-        {
-            FinishWalk(false);
-        }
-        else if (Arrival.Travel >= StopAt - UE_SMALL_NUMBER)
+        if (Arrival.Travel >= StopAt - UE_SMALL_NUMBER)
         {
             if (bCrossing)
             {

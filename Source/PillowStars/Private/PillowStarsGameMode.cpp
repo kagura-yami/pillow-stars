@@ -72,6 +72,16 @@ PillowStarsBedsidePlacement::FTrackingReference GetPlacementTrackingReference(IO
         reinterpret_cast<UPTRINT>(Hmd.GetTrackingSpace())};
 }
 
+void ResolveSimulatorLocalFrame(IOpenXRHMD& Hmd, float WorldToMeters,
+    PillowStarsBedsidePlacement::FTrackingReference& Reference)
+{
+    FTransform LocalToWorld;
+    if (PillowStarsOS6Reality::TryGetSimulatorLocalToWorld(Hmd, Reference.TrackingToWorld, WorldToMeters, LocalToWorld))
+    {
+        Reference.SimulatorLocalToWorld = LocalToWorld;
+    }
+}
+
 bool SupportsPassthroughBlend(IOpenXRHMD& Hmd)
 {
     uint32 Count = 0;
@@ -234,7 +244,7 @@ void APillowStarsPawn::BeginPlay()
     }
 #else
     bSimulatorRoom = bOS6Preview && FAndroidMisc::GetDeviceModel() == TEXT("swan_x86_64");
-    FCoreDelegates::VRHeadsetRecenter.AddUObject(this, &APillowStarsPawn::InvalidateBedsideReferenceSpace);
+    FCoreDelegates::VRHeadsetRecenter.AddUObject(this, &APillowStarsPawn::RequestBedsideReferenceRefresh);
 #endif
 
     PositionControls();
@@ -262,12 +272,8 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         ViewerPosition = GEngine->XRSystem->GetTrackingToWorldTransform().TransformPosition(TrackingPosition);
         bViewValid = !ViewerPosition.ContainsNaN();
     }
-    bBedsideViewValid = bViewValid;
-    if (bViewValid && (IsPlacingCompanion() || ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
-        && PillowStarsBedsidePlacement::HasTrackingReferenceChanged(BedsideTrackingReference, GetPlacementTrackingReference(*Hmd)))
-    {
-        InvalidateBedsidePlacement();
-    }
+    bBedsideViewValid = bViewValid
+        && (!(IsPlacingCompanion() || ConfirmedBedsideSeat || bUsingXRBedSeat) || RefreshBedsideTrackingReference(*Hmd, Now));
     if (!bXRHasFocus)
     {
         CancelPanelShortcut();
@@ -298,7 +304,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         }
         SynchronizeMode();
     }
-    UpdateXRInteraction(DeltaSeconds, Now);
+    UpdateXRInteraction(DeltaSeconds, Now, bViewValid);
     UpdateSceneScan();
 #else
     UpdateMousePanel(false, false, DeltaSeconds);
@@ -343,7 +349,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         Sky->Advance(DeltaSeconds, View->GetForwardVector());
     }
     Atmosphere->Advance(DeltaSeconds);
-    AdvanceCompanionInteraction(DeltaSeconds, ViewerPosition, bViewValid);
+    AdvanceCompanionInteraction(DeltaSeconds, ViewerPosition, bBedsideViewValid);
 }
 
 bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, double Now)
@@ -383,7 +389,7 @@ bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, do
 }
 
 #if PLATFORM_ANDROID
-void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
+void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool bViewValid)
 {
     if (!bDeviceXR || (FApp::UseVRFocus() && !FApp::HasVRFocus()))
     {
@@ -418,7 +424,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now)
     const float UnitsPerCentimeter = GetWorldSettings()->WorldToMeters * 0.01f;
     const bool bPanelVisible = Panel->IsVisible();
     // Keep the real hands visible on MR hardware. The simulator room has no real camera layer.
-    const bool bShowTrackedHands = bBedsideViewValid
+    const bool bShowTrackedHands = bViewValid
         && (bSimulatorRoom || Brightness <= UE_KINDA_SMALL_NUMBER || (!PassthroughLayer && !bCanPassthrough));
     if (bShowTrackedHands && !bTriedTrackedHandAssets)
     {
@@ -1417,10 +1423,6 @@ void APillowStarsPawn::UpdateSceneScan()
         PresentedSceneScanStatus = Status;
         Panel->RequestRenderUpdate();
     }
-    if (ActiveBedScanGeneration.IsSet() && ActiveBedScanGeneration.GetValue() != SceneScan->GetGeneration())
-    {
-        InvalidateBedsidePlacement();
-    }
     if (bAwaitingDoorSummon && bBedsideViewValid && !SceneScan->IsBusy())
     {
         bAwaitingDoorSummon = false;
@@ -1456,7 +1458,6 @@ bool APillowStarsPawn::TryPlaceScannedCompanion()
     }
     ConfirmedBedsideSeat.Reset();
     PlaceCompanion(Seat, Facing, &Bed);
-    ActiveBedScanGeneration = SceneScan->GetGeneration();
     UE_LOG(LogPillowPanel, Display, TEXT("Companion placed at a semantic BED from OS 6 room capture."));
     return true;
 }
@@ -1545,14 +1546,12 @@ void APillowStarsPawn::PlaceConfirmedBedsideSeat()
 {
     const FPillowStarsBedOccluder Mattress = CurrentMattress;
     const FPillowStarsBedOccluder Bed = CurrentBedOccluder;
-    const TOptional<uint32> ScanGeneration = ActiveBedScanGeneration;
     const FVector FootDirection = CurrentLyingPose.IsSet() ? CurrentLyingPose->GetUnitAxis(EAxis::X) : PreferredFootDirection;
     PlaceCompanion(ConfirmedBedsideSeat.GetValue(), ConfirmedBedsideFacing,
         Bed.IsValid() ? &Bed : nullptr, Mattress.IsValid() ? &Mattress : nullptr);
     if (Mattress.IsValid())
     {
         PreferredFootDirection = FootDirection;
-        ActiveBedScanGeneration = ScanGeneration;
     }
 }
 
@@ -1592,12 +1591,10 @@ void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
         ? CurrentMattress.Center.Z + CurrentMattress.HalfExtents.Z : CurrentSeatedPose.GetLocation().Z;
     BedsidePlaneZ = CurrentMattress.IsValid() || Pose != EPillowCompanionPose::Seated ? MattressHeight
         : (ConfirmedBedsideSeat.IsSet() ? ConfirmedBedsideSeat->Z : BedsideStartEyeZ - 68.0);
-#if PLATFORM_ANDROID
-    if (IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr)
+    if (!ConfirmedBedsideSeat && !bCompanion)
     {
-        BedsideTrackingReference = GetPlacementTrackingReference(*Hmd);
+        CaptureBedsideTrackingReference();
     }
-#endif
     Panel->RequestRenderUpdate();
 }
 
@@ -1715,22 +1712,13 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
 void APillowStarsPawn::SetCompanionPlacement(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed,
     const FPillowStarsBedOccluder* Mattress)
 {
-    ActiveBedScanGeneration.Reset();
     bUsingXRBedSeat = Bed != nullptr || Mattress != nullptr;
     if (bUsingXRBedSeat)
     {
         ConfirmedBedsideSeat = Seat;
         ConfirmedBedsideFacing = Facing;
     }
-#if PLATFORM_ANDROID
-    if (bUsingXRBedSeat)
-    {
-        if (IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr)
-        {
-            BedsideTrackingReference = GetPlacementTrackingReference(*Hmd);
-        }
-    }
-#endif
+    CaptureBedsideTrackingReference();
     CurrentBedOccluder = Bed ? *Bed : FPillowStarsBedOccluder{};
     CurrentMattress = Mattress ? *Mattress : CurrentBedOccluder;
     PreferredFootDirection = Mattress ? FVector::CrossProduct(FVector::UpVector, Mattress->Outward) : FVector::ZeroVector;
@@ -1771,7 +1759,8 @@ void APillowStarsPawn::ClearCompanion()
     bUsingXRBedSeat = false;
     if (!ConfirmedBedsideSeat.IsSet())
     {
-        ActiveBedScanGeneration.Reset();
+        BedsideTrackingReference = {};
+        BedsideReferenceRefreshAt = 0.0;
         CurrentBedOccluder = {};
         CurrentMattress = {};
         PreferredFootDirection = FVector::ZeroVector;
@@ -1781,30 +1770,135 @@ void APillowStarsPawn::ClearCompanion()
     Companion->Clear();
 }
 
-void APillowStarsPawn::InvalidateBedsideReferenceSpace()
+void APillowStarsPawn::RequestBedsideReferenceRefresh()
 {
-    bAwaitingDoorSummon = false;
-    bAwaitingScannedBed = false;
-    SceneScan->ResetScan();
-    InvalidateBedsidePlacement();
+    // OpenXR can deliver the reference-change event ahead of the first pose in the new space.
+    BedsideReferenceRefreshAt = FPlatformTime::Seconds() + 0.2;
+    CancelPanelPointer();
 }
 
-void APillowStarsPawn::InvalidateBedsidePlacement()
+void APillowStarsPawn::CaptureBedsideTrackingReference()
 {
-    if (!IsPlacingCompanion() && !ConfirmedBedsideSeat.IsSet() && !bUsingXRBedSeat)
+#if PLATFORM_ANDROID
+    IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr;
+    if (!Hmd || !Hmd->IsRunning())
     {
         return;
     }
-    CancelPanelPointer();
-    BedsidePlaneZ.Reset();
-    BedsideTrackingReference = {};
-    if (ConfirmedBedsideSeat.IsSet() || bUsingXRBedSeat)
+    BedsideTrackingReference = GetPlacementTrackingReference(*Hmd);
+    if (bSimulatorRoom && BedsideTrackingReference.IsValid())
     {
-        ConfirmedBedsideSeat.Reset();
-        ClearCompanion();
-        StartTrack(Purr, false);
+        ResolveSimulatorLocalFrame(*Hmd, GetWorldSettings()->WorldToMeters, BedsideTrackingReference);
     }
-    Panel->RequestRenderUpdate();
+    BedsideReferenceRefreshAt = 0.0;
+#endif
+}
+
+#if PLATFORM_ANDROID
+bool APillowStarsPawn::RefreshBedsideTrackingReference(IOpenXRHMD& Hmd, double Now)
+{
+    using namespace PillowStarsBedsidePlacement;
+    FTrackingReference Current = GetPlacementTrackingReference(Hmd);
+    if (!Current.IsValid())
+    {
+        return false;
+    }
+    const bool bChanged = HasTrackingReferenceChanged(BedsideTrackingReference, Current);
+    const bool bRefreshRequested = BedsideReferenceRefreshAt > 0.0;
+    if (!bChanged && bRefreshRequested && Now < BedsideReferenceRefreshAt)
+    {
+        return false;
+    }
+    if (!bChanged && !bRefreshRequested && BedsideTrackingReference.IsValid()
+        && (!bSimulatorRoom || BedsideTrackingReference.SimulatorLocalToWorld))
+    {
+        return true;
+    }
+
+    if (bSimulatorRoom)
+    {
+        ResolveSimulatorLocalFrame(Hmd, GetWorldSettings()->WorldToMeters, Current);
+        if (BedsideTrackingReference.SimulatorLocalToWorld && !Current.SimulatorLocalToWorld)
+        {
+            return false;
+        }
+    }
+    const TOptional<FTransform> Delta = ResolveTrackingRebase(BedsideTrackingReference, Current);
+    if (Delta && !Delta->Equals(FTransform::Identity, UE_KINDA_SMALL_NUMBER))
+    {
+        RebaseBedsidePlacement(*Delta);
+        UE_LOG(LogPillowPanel, Display, TEXT("Rebased companion anchors after an XR reference change."));
+    }
+    else if (!Delta && bChanged && DoorArrival.bWalking)
+    {
+        // No shared frame for a new room scan. Stop at the last placed position instead of walking a stale route.
+        const FTransform LastFloorPose = DoorArrival.FloorPose;
+        Companion->FinishEntranceStanding();
+        CancelDoorArrival();
+        DoorArrival.FloorPose = LastFloorPose;
+        UE_LOG(LogPillowPanel, Display, TEXT("Held companion at the last pose after an unresolved XR reference change."));
+    }
+    BedsideTrackingReference = MoveTemp(Current);
+    BedsideReferenceRefreshAt = 0.0;
+    return true;
+}
+#endif
+
+void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
+{
+    CancelPanelPointer();
+    HandInputs[0].CompanionContact = {};
+    HandInputs[1].CompanionContact = {};
+    if (ConfirmedBedsideSeat)
+    {
+        *ConfirmedBedsideSeat = Delta.TransformPosition(*ConfirmedBedsideSeat);
+        ConfirmedBedsideFacing = Delta.TransformVectorNoScale(ConfirmedBedsideFacing).GetSafeNormal2D();
+    }
+    CurrentSeatedPose *= Delta;
+    if (CurrentLyingPose)
+    {
+        *CurrentLyingPose *= Delta;
+    }
+    CurrentBedOccluder.Rebase(Delta);
+    CurrentMattress.Rebase(Delta);
+    PreferredFootDirection = Delta.TransformVectorNoScale(PreferredFootDirection);
+    if (BedsidePlaneZ)
+    {
+        *BedsidePlaneZ = Delta.TransformPosition(FVector(0.0, 0.0, *BedsidePlaneZ)).Z;
+        BedsideStartEyeZ = Delta.TransformPosition(FVector(0.0, 0.0, BedsideStartEyeZ)).Z;
+    }
+
+    if (DoorArrival.Door || Companion->IsStanding())
+    {
+        DoorArrival.FloorPose *= Delta;
+        const double Yaw = Delta.Rotator().Yaw;
+        DoorArrival.Turn.StartYaw = FRotator::NormalizeAxis(DoorArrival.Turn.StartYaw + Yaw);
+        DoorArrival.StandingTargetYaw = FRotator::NormalizeAxis(DoorArrival.StandingTargetYaw + Yaw);
+    }
+    if (DoorArrival.Door)
+    {
+        DoorArrival.Path.Rebase(Delta);
+        const double Scale = Delta.GetScale3D().X;
+        DoorArrival.Travel *= Scale;
+        DoorArrival.WalkStartTravel *= Scale;
+        DoorArrival.Speed *= Scale;
+        FPillowStarsDoorway& Door = *DoorArrival.Door;
+        Door.Threshold = Delta.TransformPosition(Door.Threshold);
+        Door.Inward = Delta.TransformVectorNoScale(Door.Inward).GetSafeNormal2D();
+        Door.Width *= Scale;
+        Door.Height *= Scale;
+        if (Door.RoomApproach)
+        {
+            *Door.RoomApproach = Delta.TransformPosition(*Door.RoomApproach);
+        }
+        EntranceDoor->SetWorldTransform(EntranceDoor->GetComponentTransform() * Delta);
+    }
+    if (DoorArrival.Seat)
+    {
+        *DoorArrival.Seat *= Delta;
+    }
+    Companion->RebaseWorldAnchors(Delta);
+    Purr->SetWorldLocation(Delta.TransformPosition(Purr->GetComponentLocation()));
 }
 
 void APillowStarsPawn::ToggleRecording(EPillowControl Control)

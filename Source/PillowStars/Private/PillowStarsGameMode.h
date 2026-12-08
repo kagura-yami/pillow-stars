@@ -11,6 +11,7 @@
 #include "PillowStarsPanelLayout.h"
 #include "PillowStarsGameMode.generated.h"
 
+class IOpenXRHMD;
 class UAudioComponent;
 class UCameraComponent;
 class UInputAction;
@@ -160,8 +161,12 @@ private:
         const FPillowStarsBedOccluder* Mattress);
     void ApplyCompanionPose(const FTransform& Placement, EPillowCompanionPose Pose, bool bImmediatePlacement = false);
     void ClearCompanion();
-    void InvalidateBedsideReferenceSpace();
-    void InvalidateBedsidePlacement();
+    void RequestBedsideReferenceRefresh();
+    void CaptureBedsideTrackingReference();
+    void RebaseBedsidePlacement(const FTransform& Delta);
+#if PLATFORM_ANDROID
+    bool RefreshBedsideTrackingReference(IOpenXRHMD& Hmd, double Now);
+#endif
     void SynchronizeMode();
     void ApplyEnvironmentBrightness();
     void SetSliderValue(EPillowControl Control, float Value);
@@ -178,7 +183,7 @@ private:
     void SelectPressed();
     void SelectReleased();
     void PositionControls();
-    void UpdateXRInteraction(float DeltaSeconds, double Now);
+    void UpdateXRInteraction(float DeltaSeconds, double Now, bool bViewValid);
     UStaticMeshComponent* AddPart(USceneComponent* Parent, UStaticMesh* Mesh,
         const FVector& Position, const FVector& Size, const FRotator& Rotation,
         UMaterialInterface* Material);
@@ -283,6 +288,7 @@ private:
     FPillowStarsBedOccluder CurrentMattress;
     FVector PreferredFootDirection = FVector::ZeroVector;
     PillowStarsBedsidePlacement::FTrackingReference BedsideTrackingReference;
+    double BedsideReferenceRefreshAt = 0.0;
     bool bUsingXRBedSeat = false;
     bool bAwaitingScannedBed = false;
     bool bAwaitingDoorSummon = false;
@@ -308,13 +314,11 @@ private:
         double StandingTargetYaw = 0.0;
         double StandingTargetTime = 0.0;
         EPhase Phase = EPhase::CrossThreshold;
-        double BlockedTime = 0.0;
         bool bWalking = false;
         bool bDoorRetired = false;
     } DoorArrival;
     double RestOpportunityAt = 0.0;
     bool bCompanionSleepingAudio = false;
-    TOptional<uint32> ActiveBedScanGeneration;
     TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;
     int32 TimerMinutes = 0;

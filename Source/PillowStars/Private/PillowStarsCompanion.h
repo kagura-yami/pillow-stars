@@ -91,6 +91,7 @@ public:
         bool bTransitioning, bool bLying);
     void HoldBodyCollision();
     void ResetBodyCollision();
+    void RebaseWorldContacts(const FTransform& Delta);
     virtual void FinalizeBoneTransform() override;
     bool SupportsEntrance() const;
     int32 GetUnloadedWalkFoot(const FTransform& Floor) const;
@@ -205,6 +206,7 @@ public:
     bool RayHit(const FVector& Origin, const FVector& Direction, double& Distance) const;
     void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);
     void SetBedOccluder(const FPillowStarsBedOccluder& Bed);
+    void RebaseWorldAnchors(const FTransform& Delta);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
     bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
@@ -272,7 +274,6 @@ private:
     bool bPlaced = false;
     bool bViewerTracked = false;
     bool bViewRenderable = false;
-    float MissingViewSeconds = 0.0f;
     bool bShowPreview = false;
     bool bResting = false;
     bool bAuthoredEyesClosed = false;

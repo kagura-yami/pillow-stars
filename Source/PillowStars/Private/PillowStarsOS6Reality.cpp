@@ -20,9 +20,7 @@ bool PillowStarsOS6Reality::IsEnabled()
 }
 
 #if PLATFORM_ANDROID
-namespace
-{
-bool TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
+bool PillowStarsOS6Reality::TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
     FTransform& OutLocalToWorld)
 {
     if (!PillowStarsOS6Reality::IsEnabled() || FAndroidMisc::GetDeviceModel() != TEXT("swan_x86_64") || !Hmd.IsRunning()
@@ -60,7 +58,6 @@ bool TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const FTransform& TrackingToWo
     const FTransform LocalToTracking(ToFQuat(Location.pose.orientation), ToFVector(Location.pose.position, WorldToMeters));
     OutLocalToWorld = LocalToTracking * TrackingToWorld;
     return OutLocalToWorld.IsValid();
-}
 }
 
 bool PillowStarsOS6Reality::TryGetSimulatorDoorway(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,

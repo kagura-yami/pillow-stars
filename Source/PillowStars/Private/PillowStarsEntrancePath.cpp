@@ -43,12 +43,10 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
     const double Clearance = 18.0 * UnitsPerCentimeter;
     const FVector Right = Door.Right();
     const FVector Start = Door.Threshold - Door.Inward * (36.0 * UnitsPerCentimeter) + Right * (Door.Width * 0.10);
-    const double BeyondLeafDepth = Door.Width * FMath::Sin(FMath::DegreesToRadians(PillowStarsDoorway::EntrySwingDegrees))
-        + 36.0 * UnitsPerCentimeter;
-    const FVector AcrossThreshold = Door.Threshold + Door.Inward * BeyondLeafDepth
-        + Right * (Door.Width * 0.31 + 14.0 * UnitsPerCentimeter);
     const FVector ClosingPosition = PillowStarsDoorway::ClosingStand(Door, UnitsPerCentimeter);
-    const FVector AroundLeaf = ClosingPosition + Door.Inward * (BeyondLeafDepth - ((ClosingPosition - Door.Threshold) | Door.Inward));
+    // Walk straight through the open doorway and angle the last step toward the latch edge.
+    const FVector InsideThreshold = ClosingPosition
+        + (-26.0 * Door.Inward + 19.0 * Right) * UnitsPerCentimeter;
     const double Floor = Door.Threshold.Z;
     const auto OnFloor = [Floor](FVector Point) { Point.Z = Floor; return Point; };
     const auto OnRoomSide = [&Door, UnitsPerCentimeter](const FVector& Point)
@@ -147,13 +145,12 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         }
         return true;
     };
-    if (!ClearSegment(Start, AcrossThreshold) || !ClearSegment(AcrossThreshold, AroundLeaf)
-        || !ClearSegment(AroundLeaf, ClosingPosition))
+    if (!ClearSegment(Start, InsideThreshold) || !ClearSegment(InsideThreshold, ClosingPosition))
     {
         return false;
     }
 
-    Points = {Start, AcrossThreshold, AroundLeaf, ClosingPosition};
+    Points = {Start, InsideThreshold, ClosingPosition};
     FVector Inside = ClosingPosition;
     if (Door.RoomApproach.IsSet())
     {

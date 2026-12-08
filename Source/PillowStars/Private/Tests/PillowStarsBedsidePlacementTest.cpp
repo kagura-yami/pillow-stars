@@ -30,17 +30,34 @@ bool FPillowStarsBedsidePlacementTest::RunTest(const FString& Parameters)
     const FTransform Translated(FQuat::Identity, FVector(35.0, 0.0, 0.0));
     const FTransform Turned(FQuat(FVector::UpVector, FMath::DegreesToRadians(25.0)), FVector::ZeroVector);
     TestTrue(TEXT("Small pose variations preserve the candidate"), IsSameTrackingSpace(Baseline, Jitter));
-    TestFalse(TEXT("A tracking origin translation invalidates the candidate"), IsSameTrackingSpace(Baseline, Translated));
-    TestFalse(TEXT("A tracking origin rotation invalidates the candidate"), IsSameTrackingSpace(Baseline, Turned));
+    TestFalse(TEXT("A tracking origin translation requires a reference refresh"), IsSameTrackingSpace(Baseline, Translated));
+    TestFalse(TEXT("A tracking origin rotation requires a reference refresh"), IsSameTrackingSpace(Baseline, Turned));
     const FTrackingReference Confirmed{Baseline, 1, 10};
     TestFalse(TEXT("A temporarily unavailable tracking sample leaves the confirmed anchor alone"),
         HasTrackingReferenceChanged(Confirmed, {}));
     TestFalse(TEXT("Regaining the original reference leaves the confirmed anchor in place"),
         HasTrackingReferenceChanged(Confirmed, {Jitter, 1, 10}));
-    TestTrue(TEXT("An actual reference-space change invalidates the confirmed anchor"),
+    TestTrue(TEXT("A replacement reference space requires a refresh"),
         HasTrackingReferenceChanged(Confirmed, {Baseline, 1, 11}));
-    TestTrue(TEXT("A different XR session invalidates the confirmed anchor"),
+    TestTrue(TEXT("A different XR session requires a refresh"),
         HasTrackingReferenceChanged(Confirmed, {Baseline, 2, 10}));
+    TestFalse(TEXT("An unrelated device room reference has no known rebase"),
+        ResolveTrackingRebase(Confirmed, {Translated, 2, 11}).IsSet());
+    TestFalse(TEXT("A missing tracking sample has no known rebase"), ResolveTrackingRebase(Confirmed, {}).IsSet());
+    const TOptional<FTransform> TrackingRebase = ResolveTrackingRebase(Confirmed, {Translated, 1, 10});
+    TestTrue(TEXT("The same tracking space can rebase a translated world origin"),
+        TrackingRebase && TrackingRebase->TransformPosition(Seat).Equals(Translated.TransformPosition(Seat)));
+
+    const FTransform OldSimulatorLocal(FRotator(0.0, -15.0, 0.0), FVector(20.0, 50.0, -5.0));
+    const FTransform NewSimulatorLocal(FRotator(0.0, 23.0, 0.0), FVector(100.0, -40.0, 12.0));
+    const TOptional<FTransform> FixtureRebase = ResolveTrackingRebase(
+        {Baseline, 1, 10, OldSimulatorLocal}, {Baseline, 2, 11, NewSimulatorLocal});
+    TestTrue(TEXT("The simulator fixture reprojects an established seat across XR space and session changes"),
+        FixtureRebase && FixtureRebase->TransformPosition(OldSimulatorLocal.TransformPosition(Seat))
+            .Equals(NewSimulatorLocal.TransformPosition(Seat), 0.001));
+    const FTransform Tilted(FRotator(20.0, 0.0, 0.0), FVector::ZeroVector);
+    TestFalse(TEXT("An unexpected tilted frame leaves the level bed and avatar in place"),
+        ResolveTrackingRebase(Confirmed, {Tilted, 1, 10}).IsSet());
     return true;
 }
 

@@ -144,7 +144,7 @@ bool UPillowStarsEntranceDoor::ShowAt(const FPillowStarsDoorway& Door, double Un
     const double Spring = bArched ? Height - Half : Height;
     SetWorldTransform(FTransform(Door.Inward.Rotation(), Door.Threshold, FVector(UnitsPerCentimeter)));
     Hinge->SetRelativeLocation(FVector(PillowStarsDoorway::HingeDepthCm, -Half + PillowStarsDoorway::HingeInsetCm, 0.0));
-    ClosingPalm = FVector(3.0, Width * 0.33, FMath::Clamp(Height * 0.54, 105.0, 113.0));
+    ClosingPalm = FVector(-2.4, Width - 3.5, FMath::Clamp(Height * 0.54, 105.0, 113.0));
 
     const auto Place = [this](EDoorPart Which, const FVector& Center, const FVector& Size)
     {

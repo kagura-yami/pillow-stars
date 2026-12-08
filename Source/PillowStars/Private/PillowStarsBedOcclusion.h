@@ -15,6 +15,16 @@ struct FPillowStarsBedOccluder
             && !HalfExtents.ContainsNaN() && HalfExtents.GetMin() > 0.0;
     }
 
+    void Rebase(const FTransform& Delta)
+    {
+        if (IsValid())
+        {
+            Center = Delta.TransformPosition(Center);
+            Outward = Delta.TransformVectorNoScale(Outward).GetSafeNormal2D();
+            HalfExtents *= Delta.GetScale3D().X;
+        }
+    }
+
 #if WITH_DEV_AUTOMATION_TESTS
     // Segment/box reference for the companion material's opacity mask.
     bool Occludes(const FVector& Eye, const FVector& Point) const

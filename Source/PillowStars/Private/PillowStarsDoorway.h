@@ -25,10 +25,12 @@ namespace PillowStarsDoorway
 {
 constexpr double ArrivalViewerClearanceCm = 52.0;
 constexpr double HingeSwingDegrees = 96.0;
-constexpr double EntrySwingDegrees = 55.0;
+constexpr double EntrySwingDegrees = 88.0;
 constexpr double EntryOpenFraction = EntrySwingDegrees / HingeSwingDegrees;
 constexpr double HingeDepthCm = 1.8;
 constexpr double HingeInsetCm = 1.0;
+constexpr double LeafTipClearanceCm = 22.0;
+constexpr double HandDrivenClosingFraction = 0.16;
 
 inline bool IsViewerBlockingStep(const FVector& From, const FVector& To, const FVector& Viewer, double Clearance)
 {
@@ -45,12 +47,9 @@ inline bool IsViewerBlockingStep(const FVector& From, const FVector& To, const F
 
 inline FVector ClosingStand(const FPillowStarsDoorway& Door, double Unit)
 {
-    const double Angle = FMath::DegreesToRadians(EntrySwingDegrees);
-    const double Right = -0.36 * Door.Width;
-    const double FromHinge = Right + 0.5 * Door.Width - HingeInsetCm * Unit;
-    // The open leaf is closest to her. As it shuts the interior face moves away from this position.
-    const double Depth = HingeDepthCm * Unit + (19.5 * Unit + FromHinge * FMath::Sin(Angle)) / FMath::Cos(Angle);
-    return Door.Threshold + Door.Inward * Depth + Door.Right() * Right;
+    // Stand just beyond the entire sweep, where the open latch edge is within arm's reach.
+    const double Depth = Door.Width + (HingeDepthCm - 2.0 + LeafTipClearanceCm) * Unit;
+    return Door.Threshold + Door.Inward * Depth - Door.Right() * (0.14 * Door.Width);
 }
 
 inline bool IsDoorVisibleThroughHall(const FPillowStarsDoorway& Door, const FVector& Viewer)

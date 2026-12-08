@@ -3,6 +3,7 @@
 #include "Math/Transform.h"
 #include "Math/UnrealMathUtility.h"
 #include "Math/Vector.h"
+#include "Misc/Optional.h"
 
 namespace PillowStarsBedsidePlacement
 {
@@ -63,6 +64,7 @@ namespace PillowStarsBedsidePlacement
         FTransform TrackingToWorld = FTransform::Identity;
         uint64 Session = 0;
         uint64 Space = 0;
+        TOptional<FTransform> SimulatorLocalToWorld;
 
         bool IsValid() const { return Session != 0 && Space != 0 && TrackingToWorld.IsValid(); }
     };
@@ -73,5 +75,35 @@ namespace PillowStarsBedsidePlacement
         return Saved.IsValid() && Current.IsValid()
             && (Saved.Session != Current.Session || Saved.Space != Current.Space
                 || !IsSameTrackingSpace(Saved.TrackingToWorld, Current.TrackingToWorld));
+    }
+
+    inline TOptional<FTransform> ResolveTrackingRebase(const FTrackingReference& Saved, const FTrackingReference& Current)
+    {
+        if (!Saved.IsValid() || !Current.IsValid())
+        {
+            return {};
+        }
+        FTransform Delta;
+        if (Saved.SimulatorLocalToWorld && Current.SimulatorLocalToWorld)
+        {
+            Delta = Saved.SimulatorLocalToWorld->Inverse() * *Current.SimulatorLocalToWorld;
+        }
+        else if (Saved.Session == Current.Session && Saved.Space == Current.Space)
+        {
+            Delta = Saved.TrackingToWorld.Inverse() * Current.TrackingToWorld;
+        }
+        else
+        {
+            return {};
+        }
+
+        // Room placements use world up for their floor, mattress and planted feet.
+        const FVector Scale = Delta.GetScale3D();
+        if (!Delta.IsValid() || Scale.X <= UE_SMALL_NUMBER || !Scale.Equals(FVector(Scale.X), 0.001)
+            || !Delta.GetUnitAxis(EAxis::Z).Equals(FVector::UpVector, 0.01))
+        {
+            return {};
+        }
+        return FTransform(FRotator(0.0, Delta.Rotator().Yaw, 0.0), Delta.GetTranslation(), FVector(Scale.X));
     }
 }

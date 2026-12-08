@@ -157,14 +157,17 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("Scattered tracking gaps keep the companion steadily visible"), bSteadyDuringGaps);
 
+    const FTransform HeldPose = Companion->GetComponentTransform();
     for (int32 Frame = 0; Frame < 4; ++Frame)
     {
-        LookFrom(70.0, false, 0.05f);
+        LookFrom(70.0, false, 0.25f);
     }
-    TestTrue(TEXT("Sustained tracking loss hides the mesh while preserving the seat"),
-        !AwakeVisible() && FMath::IsNearlyZero(Opacity()) && Companion->GetComponentLocation().Equals(Seat));
+    TestTrue(TEXT("Sustained tracking loss keeps the visible companion in its last world pose"),
+        AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f) && Companion->GetComponentTransform().Equals(HeldPose));
+    FVector UntrackedTarget;
+    TestFalse(TEXT("Lost tracking suspends companion actions"), Companion->GetActionAnchor(UntrackedTarget));
     LookFrom(70.0);
-    TestTrue(TEXT("Valid tracking restores the awake pose at the same seat"),
+    TestTrue(TEXT("Valid tracking resumes from the same seat"),
         AwakeVisible() && FMath::IsNearlyEqual(Opacity(), 1.0f) && Companion->GetComponentLocation().Equals(Seat));
 
     Companion->SetSessionFade(0.41f);

@@ -70,8 +70,10 @@ struct FPillowStarsPanelTestAccess
         bool bSawClosing = false;
         bool bClearWhileClosing = true;
         bool bTouchedBeforeMotion = false;
+        bool bSawHandDrivenClosing = false;
         bool bLatchedBeforeWave = false;
         bool bFacedPlayerBeforeWave = false;
+        bool bTestedRoomBlock = false;
         double LargestShoeHeightDifference = 0.0;
         double LargestPalmGap = 0.0;
         const FPillowStarsDoorway& Door = *Pawn.DoorArrival.Door;
@@ -79,6 +81,20 @@ struct FPillowStarsPanelTestAccess
         UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
         for (int32 Frame = 0; Frame < 1680; ++Frame)
         {
+            if (!bTestedRoomBlock && Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::Walk)
+            {
+                const double BeforeBlock = Pawn.DoorArrival.Travel;
+                FVector Heading;
+                const FVector RoomBlocker = Pawn.DoorArrival.Path.Sample(BeforeBlock + 10.0, Heading) + FVector(0.0, 0.0, 150.0);
+                for (int32 BlockFrame = 0; BlockFrame < 240; ++BlockFrame)
+                {
+                    Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, RoomBlocker, true);
+                }
+                Test.TestTrue(TEXT("An obstruction past the door pauses the route without abandoning the bedside destination"),
+                    Pawn.DoorArrival.bWalking && Pawn.DoorArrival.Seat.IsSet()
+                    && FMath::IsNearlyEqual(Pawn.DoorArrival.Travel, BeforeBlock));
+                bTestedRoomBlock = true;
+            }
             const bool bGreetingPlayer = Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::FacePlayer
                 || Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::Greet;
             Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, bGreetingPlayer ? GreetingViewer : Viewer, true);
@@ -101,7 +117,11 @@ struct FPillowStarsPanelTestAccess
                 {
                     bSawClosing = true;
                     bClearWhileClosing &= Pawn.DoorArrival.Travel >= Pawn.DoorArrival.Path.ThresholdDistance;
-                    LargestPalmGap = FMath::Max(LargestPalmGap, Gap);
+                    if (Open >= PillowStarsDoorway::EntryOpenFraction * (1.0 - PillowStarsDoorway::HandDrivenClosingFraction))
+                    {
+                        bSawHandDrivenClosing = true;
+                        LargestPalmGap = FMath::Max(LargestPalmGap, Gap);
+                    }
                     const double LeftZ = Rig->GetBoneLocation(TEXT("J_Bip_L_Foot")).Z;
                     const double RightZ = Rig->GetBoneLocation(TEXT("J_Bip_R_Foot")).Z;
                     LargestShoeHeightDifference = FMath::Max(LargestShoeHeightDifference, FMath::Abs(LeftZ - RightZ));
@@ -121,15 +141,15 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("The leaf returns after the NPC clears it and is latched before the greeting"),
             bSawClosing && bClearWhileClosing && bLatchedBeforeWave);
         Test.TestTrue(TEXT("The whole standing pose turns toward the player before the doorway greeting"), bFacedPlayerBeforeWave);
-        Test.TestTrue(FString::Printf(TEXT("The palm makes contact before the door moves and follows it to the latch (%.1f cm max gap)"),
-            LargestPalmGap), bTouchedBeforeMotion && bSawClosing && LargestPalmGap < 9.0);
+        Test.TestTrue(FString::Printf(TEXT("The palm catches the latch edge and starts closing the door (%.1f cm max gap)"),
+            LargestPalmGap), bTouchedBeforeMotion && bSawHandDrivenClosing && LargestPalmGap < 9.0);
         Test.TestTrue(FString::Printf(TEXT("Both shoes have settled to the same floor before the leaf moves (%.1f cm ankle difference)"),
             LargestShoeHeightDifference), Rig && bSawClosing && LargestShoeHeightDifference < 4.0);
         Test.TestTrue(TEXT("Arrival and door contact preserve the player's camera transform and controller rotation"),
             Pawn.View->GetComponentTransform().Equals(CameraBefore, 0.001) &&
             (!Controller || Controller->GetControlRotation().Equals(ControlBefore, 0.001)));
         Test.TestTrue(TEXT("The NPC crosses the door and settles without another action"),
-            !Pawn.Companion->IsEntering() && !Pawn.Companion->IsStanding()
+            bTestedRoomBlock && !Pawn.Companion->IsEntering() && !Pawn.Companion->IsStanding()
             && Pawn.EntranceDoor->IsVisible() && FMath::IsNearlyZero(Pawn.EntranceDoor->GetOpen())
             && FVector::Dist2D(Start, Pawn.DoorArrival.FloorPose.GetLocation()) > 100.0);
         FVector Head;
@@ -398,9 +418,16 @@ struct FPillowStarsPanelTestAccess
             && Pawn.Companion->GetForwardVector().Equals(Outward, 0.001));
         Pawn.Recenter();
         Test.TestTrue(TEXT("Repositioning panel does not move the companion"), Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1));
-        Pawn.InvalidateBedsidePlacement();
-        Test.TestFalse(TEXT("Reference-space invalidation clears the companion and stored seat"),
-            Pawn.IsCompanionOn() || Pawn.Companion->IsPlaced() || Pawn.ConfirmedBedsideSeat.IsSet());
+        Pawn.RequestBedsideReferenceRefresh();
+        Test.TestTrue(TEXT("An announced XR reference refresh keeps the visible companion and confirmed seat"),
+            Pawn.IsCompanionOn() && Pawn.Companion->IsPlaced() && Pawn.ConfirmedBedsideSeat
+            && Pawn.ConfirmedBedsideSeat->Equals(Seat, 0.1));
+        const FTransform Rebase(FRotator(0.0, 30.0, 0.0), FVector(100.0, -30.0, 20.0));
+        Pawn.RebaseBedsidePlacement(Rebase);
+        const FVector RebasedSeat = Rebase.TransformPosition(Seat);
+        Test.TestTrue(TEXT("A resolved XR room shift moves the active pose and confirmed seat together"),
+            Pawn.IsCompanionOn() && Pawn.Companion->GetComponentLocation().Equals(RebasedSeat, 0.1)
+            && Pawn.ConfirmedBedsideSeat && Pawn.ConfirmedBedsideSeat->Equals(RebasedSeat, 0.1));
 
         FPillowStarsBedOccluder Mattress;
         Mattress.Center = Eye + FVector(200.0, 200.0, -80.0);
@@ -438,7 +465,8 @@ struct FPillowStarsPanelTestAccess
             && PillowStarsBedPosePlacement::ContainsLyingPose(Mattress, Pawn.Companion->GetLyingBounds(),
                 Pawn.CurrentLyingPose.GetValue(), Pawn.GetWorldSettings()->WorldToMeters));
         Pawn.View->SetWorldLocation(OriginalView);
-        Pawn.InvalidateBedsidePlacement();
+        Pawn.ConfirmedBedsideSeat.Reset();
+        Pawn.ToggleCompanion();
     }
 
     static void PlaceCompanionPreview(APillowStarsPawn& Pawn, const FVector& Eye, const FVector& Seat, bool bShowBed)

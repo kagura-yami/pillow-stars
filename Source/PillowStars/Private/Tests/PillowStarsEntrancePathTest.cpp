@@ -26,9 +26,28 @@ bool FPillowStarsEntrancePathTest::RunTest(const FString& Parameters)
         Path.Length > FVector::Distance(Path.Points[0], FVector(Destination.X, Destination.Y, Threshold.Z)) + 8.0);
     FVector ThroughDoor;
     const FVector AtClosingStand = Path.Sample(Path.ThresholdDistance, ThroughDoor);
-    TestTrue(TEXT("The route goes around the open leaf tip before entering the room-side closing stance"),
+    TestTrue(TEXT("The route crosses directly to the latch-side closing stance"),
         AtClosingStand.Equals(PillowStarsDoorway::ClosingStand(Door, 1.0), 0.05)
-        && ((Path.Points[1] - Threshold) | Door.Inward) > 110.0);
+        && Path.ThresholdDistance < 175.0
+        && Path.ThresholdDistance < FVector::Distance(Path.Points[0], AtClosingStand) + 7.0);
+
+    const double OpenAngle = FMath::DegreesToRadians(PillowStarsDoorway::EntrySwingDegrees);
+    const FVector Hinge = Threshold + Door.Inward * PillowStarsDoorway::HingeDepthCm
+        + Door.Right() * (-Door.Width * 0.5 + PillowStarsDoorway::HingeInsetCm);
+    const FVector Tip = Hinge + (Door.Inward * FMath::Sin(OpenAngle) + Door.Right() * FMath::Cos(OpenAngle)) * (Door.Width - 2.0);
+    bool bClearAndForward = true;
+    double PreviousDepth = -TNumericLimits<double>::Max();
+    for (double Travel = 0.0; Travel <= Path.ThresholdDistance; Travel += 1.0)
+    {
+        FVector Direction;
+        const FVector Sample = Path.Sample(Travel, Direction);
+        const double Depth = (Sample - Threshold) | Door.Inward;
+        bClearAndForward &= Depth >= PreviousDepth && FMath::PointDistToSegmentSquared(Sample, Hinge, Tip) > FMath::Square(18.0);
+        PreviousDepth = Depth;
+    }
+    TestTrue(TEXT("A short direct passage still clears the open door leaf"), bClearAndForward);
+    TestTrue(TEXT("At the closing stance the companion stays beyond the whole door sweep"),
+        ((AtClosingStand - Hinge) | Door.Inward) >= Door.Width - 2.0 + PillowStarsDoorway::LeafTipClearanceCm - 0.01);
 
     bool bFlooredAndClear = true;
     for (double Travel = 0.0; Travel <= Path.Length; Travel += 1.0)
