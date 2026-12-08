@@ -53,7 +53,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     const FName RightShoulder(TEXT("J_Bip_R_UpperArm"));
     const FName Hips(TEXT("J_Bip_C_Hips"));
     const FName HeadBone(TEXT("J_Bip_C_Head"));
-    const FVector Viewer(280.0, 250.0, 150.0);
+    FVector Viewer(280.0, 250.0, 150.0);
     const auto Tick = [&]
     {
         Companion->Advance(1.0f / 60.0f, Viewer);
@@ -202,6 +202,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
 
     const FTransform Seat(FRotator(0.0, 104.0, 0.0), TurnCenter - FRotator(0.0, 104.0, 0.0).Vector() * 32.0
         + FVector(0.0, 0.0, 52.0));
+    Viewer = Seat.GetLocation() + Seat.GetUnitAxis(EAxis::X) * 150.0 + FVector(0.0, 0.0, 90.0);
     const FVector BeforeSitHips = Rig->GetBoneLocation(Hips);
     Companion->BeginArrivalSit(Seat, {});
     Tick();

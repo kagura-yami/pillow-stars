@@ -69,6 +69,15 @@ struct FPillowCompanionEntrancePose
     bool bWalking = false;
 };
 
+struct FPillowCompanionSeatedTurnPose
+{
+    FTransform Feet[2]{FTransform::Identity, FTransform::Identity};
+    double WeightShift = 0.0;
+    double Lean = 0.0;
+    double LookPastSeat = 0.0;
+    bool bConstrainFeet = false;
+};
+
 UCLASS()
 class UPillowStarsCompanionRig : public USkeletalMeshComponent
 {
@@ -87,6 +96,7 @@ public:
     int32 GetUnloadedWalkFoot(const FTransform& Floor) const;
     void ResetWalkContacts();
     void CaptureStandingFeet(FPillowCompanionEntrancePose& Step) const;
+    bool CaptureSeatedFoot(int32 Side, FTransform& Foot, FVector (&SolePoints)[2]) const;
 #if WITH_DEV_AUTOMATION_TESTS
     bool GetWalkFootContact(int32 Side, FVector& Sole, FVector& Anchor, int32& Pivot, double& Weight) const;
 #endif
@@ -99,6 +109,7 @@ public:
     float ChestBreath = 0.0f;
     FPillowCompanionActivityPose ActivityPose;
     TOptional<FPillowCompanionEntrancePose> Entrance;
+    FPillowCompanionSeatedTurnPose SeatedTurn;
 
 private:
     struct FLimb
@@ -127,6 +138,7 @@ private:
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyActivityPose(TArray<FTransform>& Pose) const;
+    void ApplySeatedTurn(TArray<FTransform>& Pose) const;
     int32 BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts, bool bHeadOnly) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
@@ -183,6 +195,7 @@ public:
     void FinishEntranceStanding();
     bool IsEntering() const { return bEntering; }
     bool IsStanding() const { return bStanding; }
+    bool IsTurningToViewer() const { return SeatedFacing.bPending || SeatedFacing.bStepping; }
     void SetAutonomous(bool bEnabled);
     void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume);
     bool ConsumeSeatInvitation();
@@ -220,6 +233,8 @@ private:
     void SetMotionFrame(UAnimSequence* Clip, float Time);
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
+    void AdvanceSeatedFacing(float DeltaSeconds, const FVector& Viewer);
+    void ResetSeatedFacing();
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
     void AdvanceBedActivity(float DeltaSeconds);
     void UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink);
@@ -301,6 +316,30 @@ private:
     EPillowCompanionPose StepPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose RequestedPose = EPillowCompanionPose::Seated;
     FTransform SeatedPlacement = FTransform::Identity;
+    struct FSeatedFacingState
+    {
+        struct FFoot
+        {
+            FTransform Neutral = FTransform::Identity;
+            FTransform From = FTransform::Identity;
+            FTransform To = FTransform::Identity;
+            FVector Sole[2]{};
+            double TravelHeight = 0.0;
+            double Duration = 0.0;
+        };
+        FTransform Anchor = FTransform::Identity;
+        FFoot Feet[2];
+        double Yaw = 0.0;
+        double Candidate = 0.0;
+        double FromYaw = 0.0;
+        double ToYaw = 0.0;
+        double Debounce = 0.0;
+        double Time = 0.0;
+        int32 Lead = 0;
+        bool bHasFeet = false;
+        bool bPending = false;
+        bool bStepping = false;
+    } SeatedFacing;
     FTransform RestPlacement = FTransform::Identity;
     FTransform SegmentStart = FTransform::Identity;
     FTransform SegmentEnd = FTransform::Identity;

@@ -71,12 +71,17 @@ struct FPillowStarsPanelTestAccess
         bool bClearWhileClosing = true;
         bool bTouchedBeforeMotion = false;
         bool bLatchedBeforeWave = false;
+        bool bFacedPlayerBeforeWave = false;
         double LargestShoeHeightDifference = 0.0;
         double LargestPalmGap = 0.0;
+        const FPillowStarsDoorway& Door = *Pawn.DoorArrival.Door;
+        const FVector GreetingViewer = Door.Threshold + Door.Inward * 158.0 + Door.Right() * 32.0 + FVector(0.0, 0.0, 150.0);
         UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
-        for (int32 Frame = 0; Frame < 1360; ++Frame)
+        for (int32 Frame = 0; Frame < 1680; ++Frame)
         {
-            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+            const bool bGreetingPlayer = Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::FacePlayer
+                || Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::Greet;
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, bGreetingPlayer ? GreetingViewer : Viewer, true);
             const double Open = Pawn.EntranceDoor->GetOpen();
             if (Rig && Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::SettleDoor)
             {
@@ -109,10 +114,13 @@ struct FPillowStarsPanelTestAccess
             if (Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::Greet)
             {
                 bLatchedBeforeWave = FMath::IsNearlyZero(Open);
+                const FVector ToPlayer = (GreetingViewer - Pawn.Companion->GetComponentLocation()).GetSafeNormal2D();
+                bFacedPlayerBeforeWave |= (Pawn.Companion->GetForwardVector() | ToPlayer) > 0.97;
             }
         }
         Test.TestTrue(TEXT("The leaf returns after the NPC clears it and is latched before the greeting"),
             bSawClosing && bClearWhileClosing && bLatchedBeforeWave);
+        Test.TestTrue(TEXT("The whole standing pose turns toward the player before the doorway greeting"), bFacedPlayerBeforeWave);
         Test.TestTrue(FString::Printf(TEXT("The palm makes contact before the door moves and follows it to the latch (%.1f cm max gap)"),
             LargestPalmGap), bTouchedBeforeMotion && bSawClosing && LargestPalmGap < 9.0);
         Test.TestTrue(FString::Printf(TEXT("Both shoes have settled to the same floor before the leaf moves (%.1f cm ankle difference)"),
@@ -143,6 +151,59 @@ struct FPillowStarsPanelTestAccess
         }
         Pawn.ClearCompanion();
         Test.TestFalse(TEXT("Dismissing the companion clears the latched door"), Pawn.EntranceDoor->IsVisible());
+    }
+
+    static void CheckStandingFacing(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        const FVector Floor = Pawn.GetActorTransform().TransformPosition(FVector(177.0, 56.0, -136.0));
+        const FTransform Camera = Pawn.View->GetComponentTransform();
+        const FTransform Stance(Pawn.GetActorRotation(), Floor);
+        UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+        if (!Test.TestTrue(TEXT("The standing-facing test can place a grounded rig"), Rig && Pawn.Companion->BeginDoorEntrance(Stance)))
+        {
+            return;
+        }
+        Pawn.bCompanion = true;
+        Pawn.Companion->FinishEntranceStanding();
+        Pawn.DoorArrival.FloorPose = Stance;
+        const FVector Forward = Stance.GetUnitAxis(EAxis::X);
+        const FVector Right = Stance.GetUnitAxis(EAxis::Y);
+        const auto Tick = [&](const FVector& Viewer)
+        {
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+            Rig->RefreshBoneTransforms();
+        };
+        Tick(Floor + Forward * 180.0 + FVector(0.0, 0.0, 150.0));
+        const FVector InitialLeft = Rig->GetBoneLocation(TEXT("J_Bip_L_Foot"));
+        const FVector InitialRight = Rig->GetBoneLocation(TEXT("J_Bip_R_Foot"));
+        for (int32 Frame = 0; Frame < 60; ++Frame)
+        {
+            Tick(Floor + Right * (Frame % 2 == 0 ? 180.0 : -180.0) + FVector(0.0, 0.0, 150.0));
+        }
+        for (int32 Frame = 0; Frame < 60; ++Frame)
+        {
+            Tick(Floor + Right * 32.0 + FVector(0.0, 0.0, 150.0));
+        }
+        Test.TestTrue(TEXT("Standing facing ignores unstable side changes and keeps space for a close player"),
+            (Pawn.Companion->GetForwardVector() | Forward) > 0.999 && Pawn.DoorArrival.Turn.Steps == 0);
+
+        bool bOneShoeGrounded = true;
+        for (int32 Frame = 0; Frame < 180; ++Frame)
+        {
+            Tick(Floor + Right * 180.0 + FVector(0.0, 0.0, 150.0));
+            const double LeftRise = FMath::Abs(Rig->GetBoneLocation(TEXT("J_Bip_L_Foot")).Z - InitialLeft.Z);
+            const double RightRise = FMath::Abs(Rig->GetBoneLocation(TEXT("J_Bip_R_Foot")).Z - InitialRight.Z);
+            bOneShoeGrounded &= FMath::Min(LeftRise, RightRise) < 2.0;
+        }
+        Test.TestTrue(TEXT("An idle standing companion shifts both feet and body toward a stable player position"),
+            Pawn.Companion->IsStanding() && Pawn.DoorArrival.Turn.Steps == 0
+            && (Pawn.Companion->GetForwardVector() | Right) > 0.97
+            && FVector::DistSquared2D(InitialLeft, Rig->GetBoneLocation(TEXT("J_Bip_L_Foot"))) > 1.0
+            && FVector::DistSquared2D(InitialRight, Rig->GetBoneLocation(TEXT("J_Bip_R_Foot"))) > 1.0);
+        Test.TestTrue(TEXT("The standing turn keeps a supporting shoe, its root position and the user camera"),
+            bOneShoeGrounded && Pawn.Companion->GetComponentLocation().Equals(Floor, 0.001)
+            && Pawn.View->GetComponentTransform().Equals(Camera, 0.001));
+        Pawn.ClearCompanion();
     }
 
     static UWidgetComponent* GetPanel(const APillowStarsPawn& Pawn)
@@ -1052,6 +1113,7 @@ bool FCheckDesktopSession::Update()
         using PanelTest = FPillowStarsPanelTestAccess;
         CapturePreview(*Player, TEXT("Goodnight.png"));
         PanelTest::CheckDoorArrivalAndDialogue(*Check, *Pawn);
+        PanelTest::CheckStandingFacing(*Check, *Pawn);
         Pawn->ToggleStars();
         Check->TestTrue(TEXT("Selecting a scene starts a new session"), Pawn->IsStarMode() && !Pawn->IsEnding());
         Check->TestFalse(TEXT("A new session hides the headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));

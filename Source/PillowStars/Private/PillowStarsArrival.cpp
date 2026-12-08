@@ -29,9 +29,23 @@ constexpr double HandReleaseSeconds = 0.34;
 constexpr double WalkSpeed = 84.0;
 constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
-constexpr double TurnStepSeconds = 0.60;
+constexpr double TurnStepSeconds = 0.55;
+constexpr double MaxTurnStepDegrees = 38.0;
+constexpr double StandingFacingAngle = 25.0;
+constexpr double FacingStabilitySeconds = 0.24;
+constexpr double FacingStabilityDegrees = 10.0;
 constexpr double RestDelay = 46.0;
 constexpr double RayReach = 420.0;
+
+TOptional<double> ViewerFacingYaw(const FTransform& Floor, const FVector& Viewer, double Unit)
+{
+    const FVector Direction = Viewer - Floor.GetLocation();
+    if (Direction.ContainsNaN() || Direction.SizeSquared2D() < FMath::Square(PillowStarsDoorway::ArrivalViewerClearanceCm * Unit))
+    {
+        return {};
+    }
+    return Direction.Rotation().Yaw;
+}
 }
 
 void APillowStarsPawn::SummonCompanion()
@@ -233,7 +247,6 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     {
         Arrival.Phase = Phase;
         Arrival.PhaseSeconds = 0.0;
-        Arrival.TurnSteps = 0;
         Arrival.Speed = 0.0;
         if (Phase == EPhase::Walk)
         {
@@ -243,6 +256,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     const auto FinishWalk = [this, &Arrival](bool bSit)
     {
         Arrival.bWalking = false;
+        Arrival.StandingTargetTime = 0.0;
         if (bSit)
         {
             Companion->BeginArrivalSit(Arrival.Seat.GetValue(), CurrentBedOccluder);
@@ -273,7 +287,20 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         if (ClosingTime >= CloseSeconds + HandReleaseSeconds)
         {
             Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, 0.0);
-            ChangePhase(EPhase::FaceRoom);
+            ChangePhase(EPhase::FacePlayer);
+        }
+    }
+    else if (Arrival.Phase == EPhase::FacePlayer)
+    {
+        const FPillowStarsDoorway& Door = *Arrival.Door;
+        const TOptional<double> Facing = ViewerFacingYaw(Arrival.FloorPose, Viewer, Unit);
+        const bool bCanGreet = Facing.IsSet() && ((Viewer - Door.Threshold) | Door.Inward) > 0.0
+            && PillowStarsDoorway::IsDoorVisibleThroughHall(Door, Viewer);
+        if (AdvanceGroundedTurn(Step, Facing.Get(0.0), bCanGreet))
+        {
+            const bool bFacesViewer = bCanGreet
+                && FMath::Abs(FMath::FindDeltaAngleDegrees(Arrival.FloorPose.Rotator().Yaw, *Facing)) < StandingFacingAngle;
+            ChangePhase(bFacesViewer ? EPhase::Greet : EPhase::FaceRoom);
         }
     }
     else if (Arrival.Phase == EPhase::Greet)
@@ -283,66 +310,30 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, Wave * 0.72);
         if (Arrival.PhaseSeconds >= GreetingSeconds)
         {
-            if (Arrival.Path.Length > Arrival.Travel + UE_SMALL_NUMBER)
-            {
-                ChangePhase(EPhase::Walk);
-            }
-            else
-            {
-                FinishWalk(false);
-            }
+            ChangePhase(EPhase::FaceRoom);
         }
     }
     else if (Arrival.Phase == EPhase::FaceRoom || Arrival.Phase == EPhase::FaceBed)
     {
         const bool bFaceBed = Arrival.Phase == EPhase::FaceBed;
-        if (Arrival.TurnSteps == 0)
+        if (!bFaceBed && Arrival.Path.Length <= Arrival.Travel + UE_SMALL_NUMBER)
         {
-            FVector Segment;
-            const FVector Ahead = Arrival.Path.Sample(Arrival.Travel + 18.0 * Unit, Segment);
-            const FVector Facing = (Ahead - Arrival.FloorPose.GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Arrival.Door->Inward);
-            const double TargetYaw = bFaceBed ? Arrival.Seat->Rotator().Yaw : Facing.Rotation().Yaw;
-            Arrival.TurnStartYaw = Arrival.FloorPose.Rotator().Yaw;
-            Arrival.TurnAngle = FRotator::NormalizeAxis(TargetYaw - Arrival.TurnStartYaw);
-            if (FMath::Abs(Arrival.TurnAngle) < 8.0)
+            FinishWalk(false);
+            return;
+        }
+        FVector Segment;
+        const FVector Ahead = Arrival.Path.Sample(Arrival.Travel + 18.0 * Unit, Segment);
+        const FVector Facing = (Ahead - Arrival.FloorPose.GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Segment);
+        const double TargetYaw = bFaceBed ? Arrival.Seat->Rotator().Yaw : Facing.Rotation().Yaw;
+        if (AdvanceGroundedTurn(Step, TargetYaw))
+        {
+            if (bFaceBed)
             {
-                if (bFaceBed)
-                {
-                    FinishWalk(true);
-                }
-                else
-                {
-                    ChangePhase(EPhase::Greet);
-                }
+                FinishWalk(true);
             }
             else
             {
-                Arrival.TurnSteps = FMath::CeilToInt(FMath::Abs(Arrival.TurnAngle) / 43.0);
-            }
-        }
-        if (Arrival.TurnSteps > 0)
-        {
-            const double TurnProgress = FMath::Min(Arrival.PhaseSeconds / (Arrival.TurnSteps * TurnStepSeconds), 1.0);
-            const double StepIndex = FMath::Min(TurnProgress * Arrival.TurnSteps, Arrival.TurnSteps - 0.00001);
-            const double NextProgress = (FMath::FloorToDouble(StepIndex) + 1.0) / Arrival.TurnSteps;
-            const auto RotationAt = [&Arrival](double Progress)
-            {
-                return FRotator(0.0, Arrival.TurnStartYaw + Arrival.TurnAngle * FMath::SmoothStep(0.0, 1.0, Progress), 0.0);
-            };
-            Arrival.FloorPose.SetRotation(RotationAt(TurnProgress).Quaternion());
-            const FTransform FootTarget(RotationAt(NextProgress), Arrival.FloorPose.GetLocation());
-            Companion->SetDoorEntranceFrame(Arrival.FloorPose, StepIndex,
-                0.42, 0.0, 0.0, {}, true, FootTarget);
-            if (TurnProgress >= 1.0)
-            {
-                if (bFaceBed)
-                {
-                    FinishWalk(true);
-                }
-                else
-                {
-                    ChangePhase(EPhase::Greet);
-                }
+                ChangePhase(EPhase::Walk);
             }
         }
     }
@@ -401,6 +392,78 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     }
 }
 
+bool APillowStarsPawn::AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw, bool bClearToTurn)
+{
+    FDoorArrival& Arrival = DoorArrival;
+    FDoorArrival::FTurn& Turn = Arrival.Turn;
+    if (Turn.Steps == 0)
+    {
+        const double StartYaw = Arrival.FloorPose.Rotator().Yaw;
+        const double Angle = FMath::FindDeltaAngleDegrees(StartYaw, TargetYaw);
+        if (!bClearToTurn || FMath::Abs(Angle) < 8.0)
+        {
+            return true;
+        }
+        Turn = {StartYaw, Angle, 0.0, FMath::CeilToInt32(FMath::Abs(Angle) / MaxTurnStepDegrees)};
+    }
+
+    // Once a foot lifts, finish that plant even if the player moves within reach.
+    const double EndStep = bClearToTurn ? Turn.Steps : FMath::CeilToDouble(FMath::Max(0.0, Turn.Time / TurnStepSeconds - UE_SMALL_NUMBER));
+    const double EndTime = EndStep * TurnStepSeconds;
+    Turn.Time = FMath::Min(Turn.Time + DeltaSeconds, EndTime);
+    const double Progress = Turn.Time / TurnStepSeconds;
+    const double Step = FMath::Clamp(Progress, 0.0, FMath::Max(0.0, EndStep - 0.00001));
+    const double WholeStep = FMath::FloorToDouble(Step);
+    const auto RotationAt = [&Turn](double StepPosition)
+    {
+        return FRotator(0.0, Turn.StartYaw + Turn.Angle * StepPosition / Turn.Steps, 0.0);
+    };
+    const double BodyStep = WholeStep + FMath::SmoothStep(0.0, 1.0, FMath::Clamp(Progress - WholeStep, 0.0, 1.0));
+    Arrival.FloorPose.SetRotation(RotationAt(BodyStep).Quaternion());
+    const FTransform FootTarget(RotationAt(WholeStep + 1.0), Arrival.FloorPose.GetLocation());
+    Companion->SetDoorEntranceFrame(Arrival.FloorPose, Step, 0.42, 0.0, 0.0, {}, true, FootTarget);
+    if (Turn.Time < EndTime)
+    {
+        return false;
+    }
+
+    Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, 0.0);
+    Arrival.FloorPose.SetRotation(Companion->GetComponentQuat());
+    Turn = {};
+    return true;
+}
+
+void APillowStarsPawn::AdvanceStandingFacing(float DeltaSeconds, const FVector& Viewer, bool bUserInteracting)
+{
+    FDoorArrival& Arrival = DoorArrival;
+    const double Unit = GetWorldSettings()->WorldToMeters * 0.01;
+    const double Step = FMath::Clamp(static_cast<double>(DeltaSeconds), 0.0, 0.05);
+    const TOptional<double> Facing = ViewerFacingYaw(Arrival.FloorPose, Viewer, Unit);
+    if (Arrival.Turn.Steps > 0)
+    {
+        AdvanceGroundedTurn(Step, Arrival.StandingTargetYaw, !bUserInteracting && Facing.IsSet());
+        return;
+    }
+
+    if (bUserInteracting || !Facing || FMath::Abs(FMath::FindDeltaAngleDegrees(Arrival.FloorPose.Rotator().Yaw, *Facing)) < StandingFacingAngle)
+    {
+        Arrival.StandingTargetTime = 0.0;
+        return;
+    }
+    if (Arrival.StandingTargetTime == 0.0
+        || FMath::Abs(FMath::FindDeltaAngleDegrees(Arrival.StandingTargetYaw, *Facing)) > FacingStabilityDegrees)
+    {
+        Arrival.StandingTargetYaw = *Facing;
+        Arrival.StandingTargetTime = 0.0;
+    }
+    Arrival.StandingTargetTime += Step;
+    if (Arrival.StandingTargetTime >= FacingStabilitySeconds)
+    {
+        Arrival.StandingTargetTime = 0.0;
+        AdvanceGroundedTurn(Step, *Facing);
+    }
+}
+
 void APillowStarsPawn::CancelDoorArrival()
 {
     DoorArrival = {};
@@ -417,12 +480,21 @@ void APillowStarsPawn::DeferCompanionRest()
 
 void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid)
 {
+    const bool bUserInteracting = bEnding || IsPlacingCompanion() || CompanionDialogue->HasChoices();
     if (bViewValid && !bEnding)
     {
         AdvanceDoorArrival(DeltaSeconds, Viewer);
+        if (Companion->IsStanding())
+        {
+            AdvanceStandingFacing(DeltaSeconds, Viewer, bUserInteracting);
+        }
     }
-    const bool bUserInteracting = bEnding || IsPlacingCompanion() || CompanionDialogue->HasChoices();
-    Companion->SetActivityContext(CurrentMattress, bUserInteracting, Volume);
+    else
+    {
+        DoorArrival.StandingTargetTime = 0.0;
+    }
+    const bool bStandingTurn = Companion->IsStanding() && DoorArrival.Turn.Steps > 0;
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting || bStandingTurn, Volume);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !IsPlacingCompanion() && Companion->GetActionAnchor(Head);

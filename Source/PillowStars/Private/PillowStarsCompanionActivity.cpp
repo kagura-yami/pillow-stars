@@ -154,7 +154,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
 
     const bool bAvailable = !bEntering && !bResting && !IsTransitioningPose() && BedAction == EPillowCompanionBedAction::None;
     const bool bSeated = bAvailable && !bStanding && CurrentPose == EPillowCompanionPose::Seated;
-    const bool bCanInitiate = bAvailable && bAutonomous && !bUserInteracting;
+    const bool bTurning = IsTurningToViewer();
+    const bool bCanInitiate = bAvailable && bAutonomous && !bUserInteracting && !bTurning;
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
     FVector Head;
@@ -162,6 +163,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const FVector ToViewer = bHasHead ? Viewer - Head : Viewer - GetComponentLocation();
     const double ViewerDistance = ToViewer.Length() / Unit;
     const double Facing = ToViewer.GetSafeNormal2D() | GetForwardVector();
+    const bool bCanGreet = !bTurning && Facing >= 0.42;
     const bool bNearby = bSeated && bHasHead && Facing > 0.15 && ViewerDistance < (bUserNearby ? 116.0 : 98.0);
     bUserNearby = bNearby;
 
@@ -172,7 +174,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         if (!ActiveGesture && !bPettingNow)
         {
             GestureCooldown -= Step;
-            if (!bWelcomedUser && GestureCooldown <= 0.0f)
+            if (!bWelcomedUser && GestureCooldown <= 0.0f && (!bSeated || bCanGreet))
             {
                 bWelcomedUser = true;
                 RequestGesture(bSeated ? EPillowCompanionGesture::Greet : EPillowCompanionGesture::Look);
@@ -185,7 +187,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
                 RequestGesture(bInTouchRange ? EPillowCompanionGesture::ReachOut : EPillowCompanionGesture::LeanIn);
                 NearbyGestureCooldown = 25.0f;
             }
-            else if (GestureCooldown <= 0.0f)
+            else if (bWelcomedUser && GestureCooldown <= 0.0f)
             {
                 const TOptional<FVector> Seat = bSeated && Facing > -0.18 && ViewerDistance < 260.0
                     && InvitationCooldown <= 0.0f ? FindInvitationPoint(Viewer) : TOptional<FVector>{};
@@ -199,7 +201,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
                 else
                 {
                     const float Choice = GestureRandom.GetFraction();
-                    RequestGesture(!bSeated || Choice < 0.57f ? EPillowCompanionGesture::Look
+                    RequestGesture(!bSeated || !bCanGreet || Choice < 0.57f ? EPillowCompanionGesture::Look
                         : (Choice < 0.86f ? EPillowCompanionGesture::Stretch : EPillowCompanionGesture::Greet));
                 }
             }
@@ -212,7 +214,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
 
     float Envelope = 0.0f;
     const EPillowCompanionGesture Gesture = ActiveGesture.Get(EPillowCompanionGesture::Look);
-    if (ActiveGesture)
+    if (ActiveGesture && !bTurning)
     {
         if (GestureTime == 0.0f)
         {
@@ -234,12 +236,13 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.Invite = bSeated && Gesture == EPillowCompanionGesture::Invite ? Envelope : 0.0;
     Activity.Lean = bSeated && bNearby && Gesture == EPillowCompanionGesture::LeanIn ? Envelope : 0.0;
     Activity.Reach = bSeated && bNearby && ViewerDistance < 61.0 && Gesture == EPillowCompanionGesture::ReachOut ? Envelope : 0.0;
-    Activity.Dangle = FMath::FInterpTo(Activity.Dangle, bSeated && bAutonomous && !bUserInteracting ? 0.68 : 0.0, Step, 3.5);
+    const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting && !bTurning;
+    Activity.Dangle = FMath::FInterpTo(Activity.Dangle, bCanDangle ? 0.68 : 0.0, Step, bTurning ? 10.0 : 3.5);
     Activity.Daydream = FMath::FInterpTo(Activity.Daydream, bAutonomous && BedAction == EPillowCompanionBedAction::Daydream ? 1.0 : 0.0, Step, 4.0);
     Activity.Reading = FMath::FInterpTo(Activity.Reading, BedAction == EPillowCompanionBedAction::Read ? 1.0 : 0.0, Step, 6.0);
     Activity.Sleeping = FMath::FInterpTo(Activity.Sleeping, bAutonomous && BedAction == EPillowCompanionBedAction::Sleep ? 1.0 : 0.0, Step, 4.0);
 
-    const bool bWave = bAvailable && Gesture == EPillowCompanionGesture::Greet;
+    const bool bWave = bAvailable && bCanGreet && Gesture == EPillowCompanionGesture::Greet;
     const bool bStretch = bSeated && Gesture == EPillowCompanionGesture::Stretch;
     MotionRig->GesturePhase = GestureTime;
     MotionRig->GestureWave = bSeated && bWave ? Envelope : 0.0;

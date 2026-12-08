@@ -4,13 +4,21 @@
 #include "PillowStarsCompanionProps.h"
 
 #include "Components/AudioComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsCompanionActivityTest, "PillowStars.Companion.Activity",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -195,6 +203,91 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     Companion->Clear();
     TestTrue(TEXT("Removing the companion clears the book and both sleep cues"),
         !Book->IsVisible() && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
+
+    const bool bCaptureFacing = FParse::Param(FCommandLine::Get(), TEXT("CaptureCompanionFacing"));
+    Companion->Place(Seat, FVector::ForwardVector, bCaptureFacing);
+    const FPillowStarsBedOccluder TurnMattress{FVector(-75.0, 0.0, 39.0), FVector::ForwardVector, FVector(85.0, 92.0, 11.0)};
+    // The capture uses a solid preview bed. The activity mattress still supplies the same foot support bounds.
+    if (!bCaptureFacing)
+    {
+        Companion->SetBedOccluder(TurnMattress);
+    }
+    Companion->SetAutonomous(true);
+    Companion->SetRoomBrightness(0.70f);
+    Companion->SetActivityContext(TurnMattress, false, 0.55f);
+    const FVector RearViewer(-135.0, 40.0, 140.0);
+    const FVector TowardRearViewer = (RearViewer - Seat).GetSafeNormal2D();
+    constexpr int32 CaptureWidth = 900;
+    constexpr int32 CaptureHeight = 720;
+    const FString CaptureDirectory = FPaths::ProjectSavedDir() / TEXT("CompanionFacingCapture");
+    USceneCaptureComponent2D* Capture = nullptr;
+    if (bCaptureFacing)
+    {
+        for (USceneComponent* Child : Companion->GetAttachChildren())
+        {
+            if (UStaticMeshComponent* Bed = Cast<UStaticMeshComponent>(Child))
+            {
+                Bed->SetAbsolute(true, true, true);
+                Bed->SetWorldLocationAndRotation(TurnMattress.Center, FRotator::ZeroRotator);
+                Bed->SetWorldScale3D(TurnMattress.HalfExtents * 0.02);
+            }
+        }
+        IFileManager::Get().MakeDirectory(*CaptureDirectory, true);
+        Capture = NewObject<USceneCaptureComponent2D>(Owner);
+        Capture->bCaptureEveryFrame = false;
+        Capture->bCaptureOnMovement = false;
+        Capture->CaptureSource = SCS_FinalColorLDR;
+        Capture->FOVAngle = 66.0f;
+        Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
+        Capture->TextureTarget->InitCustomFormat(CaptureWidth, CaptureHeight, PF_B8G8R8A8, false);
+        Capture->TextureTarget->UpdateResourceImmediate(true);
+        Capture->SetWorldLocationAndRotation(RearViewer, (Seat + FVector(0.0, 0.0, 16.0) - RearViewer).Rotation());
+        Capture->RegisterComponent();
+    }
+    bool bTurnedToViewer = false;
+    int32 FirstGreetingFrame = INDEX_NONE;
+    double FirstGreetingAlignment = -1.0;
+    for (int32 Frame = 0; Frame < 360; ++Frame)
+    {
+        Companion->Advance(0.05f, RearViewer);
+        Rig->RefreshBoneTransforms();
+        bTurnedToViewer |= Companion->IsTurningToViewer();
+        if (Capture)
+        {
+            Capture->CaptureScene();
+            TArray<FColor> Pixels;
+            FReadSurfaceDataFlags Flags(RCM_UNorm);
+            Flags.SetLinearToGamma(false);
+            if (Capture->TextureTarget->GameThread_GetRenderTargetResource()->ReadPixels(Pixels, Flags))
+            {
+                for (FColor& Pixel : Pixels) { Pixel.A = 255; }
+                TArray64<uint8> Png;
+                FImageUtils::PNGCompressImageArray(CaptureWidth, CaptureHeight, MakeArrayView(Pixels), Png);
+                FFileHelper::SaveArrayToFile(Png, *(CaptureDirectory / FString::Printf(TEXT("turn-%04d.png"), Frame)));
+            }
+        }
+        if (FirstGreetingFrame == INDEX_NONE && Rig->GestureWave > 0.15)
+        {
+            FirstGreetingFrame = Frame;
+            FirstGreetingAlignment = Companion->GetForwardVector() | TowardRearViewer;
+        }
+        if (FirstGreetingFrame != INDEX_NONE && (!Capture || Frame - FirstGreetingFrame >= 28))
+        {
+            break;
+        }
+    }
+    TestTrue(FString::Printf(TEXT("She turns her seated body to a rear visitor before waving (alignment %.2f)"),
+        FirstGreetingAlignment), bTurnedToViewer && FirstGreetingAlignment > 0.86);
+
+    Companion->TransitionTo(FTransform(FVector(-55.0, 0.0, 50.0)), EPillowCompanionPose::Prone, TurnMattress);
+    for (int32 Frame = 0; Frame < 420 && !Book->IsVisible(); ++Frame)
+    {
+        Companion->Advance(0.05f, RearViewer);
+        Rig->RefreshBoneTransforms();
+    }
+    TestTrue(TEXT("From the turned seat she can return to the edge and settle into bed"),
+        !Companion->IsTurningToViewer() && !Companion->IsTransitioningPose() && Book->IsVisible());
+
     Owner->Destroy();
     return true;
 }

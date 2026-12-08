@@ -986,6 +986,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         }
         ApplyGesture(Pose);
         ApplyActivityPose(Pose);
+        ApplySeatedTurn(Pose);
         if (Pose.IsValidIndex(ChestIndex))
         {
             FTransform& Chest = Pose[ChestIndex];
@@ -1174,6 +1175,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
 
     ResetEntrance();
     ResetActivity();
+    ResetSeatedFacing();
     SetWorldLocationAndRotation(SeatLocation, FaceViewer(FacingDirection));
     SetBedOccluder({});
     bPlaced = true;
@@ -1271,7 +1273,7 @@ void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, do
     double PeekAlpha, double WaveAlpha, const TOptional<FVector>& DoorHandle, bool bTurningInPlace,
     const TOptional<FTransform>& AnticipatedFloor, bool bClosingDoor)
 {
-    if (!bEntering || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TurnStep))
+    if ((!bEntering && !bStanding) || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TurnStep))
     {
         return;
     }
@@ -1398,6 +1400,7 @@ void UPillowStarsCompanion::BeginArrivalSit(const FTransform& Seat, const FPillo
     bEntering = true;
     bStanding = false;
     bArrivalSitting = true;
+    ResetSeatedFacing();
     EntrancePose.WalkBlend = TargetWalkWeight = 0.0;
     SegmentElapsed = 0.0f;
     SeatedPlacement = Seat;
@@ -1483,6 +1486,12 @@ void UPillowStarsCompanion::StartPoseTransition()
     {
         return;
     }
+    // Return the feet to the seat edge before starting the authored seat-to-bed clip.
+    if (CurrentPose == EPillowCompanionPose::Seated
+        && (SeatedFacing.bStepping || !FMath::IsNearlyZero(SeatedFacing.Yaw, 0.01)))
+    {
+        return;
+    }
     ResetHandReaction();
     const int32 From = static_cast<int32>(CurrentPose);
     const int32 To = static_cast<int32>(RequestedPose);
@@ -1542,6 +1551,7 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
 void UPillowStarsCompanion::Clear()
 {
     ResetEntrance();
+    ResetSeatedFacing();
     SetAutonomous(false);
     SetBedOccluder({});
     bPlaced = false;
@@ -1945,6 +1955,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (MotionRig)
         {
             MotionRig->ChestBreath = Breath;
+            AdvanceSeatedFacing(DeltaSeconds, ViewOrigin);
             AdvanceGestures(DeltaSeconds, ViewOrigin);
             const bool bTransitioning = IsTransitioningPose() || bEntering;
             const bool bBedSupported = !bEntering && !bStanding

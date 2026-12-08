@@ -124,6 +124,8 @@ private:
     void ReceiveCompanionDirective(EPillowCompanionDirective Directive);
     bool TryStartDoorArrival();
     void AdvanceDoorArrival(float DeltaSeconds, const FVector& Viewer);
+    void AdvanceStandingFacing(float DeltaSeconds, const FVector& Viewer, bool bUserInteracting);
+    bool AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw, bool bClearToTurn = true);
     void CancelDoorArrival();
     void UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
         bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose = nullptr,
@@ -286,7 +288,14 @@ private:
     bool bAwaitingDoorSummon = false;
     struct FDoorArrival
     {
-        enum class EPhase : uint8 { CrossThreshold, SettleDoor, Greet, FaceRoom, Walk, FaceBed };
+        enum class EPhase : uint8 { CrossThreshold, SettleDoor, FacePlayer, Greet, FaceRoom, Walk, FaceBed };
+        struct FTurn
+        {
+            double StartYaw = 0.0;
+            double Angle = 0.0;
+            double Time = 0.0;
+            int32 Steps = 0;
+        } Turn;
         FPillowStarsEntrancePath Path;
         FTransform FloorPose;
         TOptional<FPillowStarsDoorway> Door;
@@ -296,9 +305,8 @@ private:
         double WalkStartTravel = 0.0;
         double Speed = 0.0;
         double PhaseSeconds = 0.0;
-        double TurnStartYaw = 0.0;
-        double TurnAngle = 0.0;
-        int32 TurnSteps = 0;
+        double StandingTargetYaw = 0.0;
+        double StandingTargetTime = 0.0;
         EPhase Phase = EPhase::CrossThreshold;
         double BlockedTime = 0.0;
         bool bWalking = false;
