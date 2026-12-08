@@ -23,6 +23,33 @@ double PillowClearance(const FPillowStarsBedOccluder& Pillow, const FVector& Poi
 }
 }
 
+void UPillowStarsCompanionRig::AimActivityHand(TArray<FTransform>& Pose, int32 Side,
+    const FVector& FingerDirection, const FVector& Dorsal, double Weight) const
+{
+    const FLimb& Arm = Arms[Side];
+    if (!Pose.IsValidIndex(Arm.Extension))
+    {
+        return;
+    }
+    const int32 Index = GetBoneIndex(Side == 0 ? FName(TEXT("J_Bip_L_Index1")) : FName(TEXT("J_Bip_R_Index1")));
+    const int32 Little = GetBoneIndex(Side == 0 ? FName(TEXT("J_Bip_L_Little1")) : FName(TEXT("J_Bip_R_Little1")));
+    if (!Pose.IsValidIndex(Index) || !Pose.IsValidIndex(Little))
+    {
+        AimJoint(Pose, Arm.End, Arm.Extension, FingerDirection);
+        return;
+    }
+
+    const FVector RestForward = ReferencePose[Arm.Extension].GetLocation() - ReferencePose[Arm.End].GetLocation();
+    const FVector RestAcross = ReferencePose[Index].GetLocation() - ReferencePose[Little].GetLocation();
+    const double NormalSign = FVector::CrossProduct(RestForward, RestAcross).Z < 0.0 ? -1.0 : 1.0;
+    const FVector OriginalForward = Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation();
+    const FVector OriginalAcross = Pose[Index].GetLocation() - Pose[Little].GetLocation();
+    const FVector OriginalDorsal = FVector::CrossProduct(OriginalForward, OriginalAcross) * NormalSign;
+    const FQuat From = FRotationMatrix::MakeFromXZ(OriginalForward, OriginalDorsal).ToQuat();
+    const FQuat To = FRotationMatrix::MakeFromXZ(FingerDirection, Dorsal).ToQuat();
+    RotateJoint(Pose, Arm.End, FQuat::Slerp(FQuat::Identity, To * From.Inverse(), Weight));
+}
+
 void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
 {
     const FPillowCompanionActivityPose& Activity = ActivityPose;
@@ -62,59 +89,10 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
         + Activity.Sleeping * FMath::Sin(Activity.Clock * 1.13) * 0.8;
     RotateJoint(Pose, HeadIndex, FRotator(0.0, RestYaw, 0.0).Quaternion());
 
-    const FPillowStarsBedOccluder& Pillow = Activity.Pillow;
-    const bool bHasPillow = Pillow.IsValid() && Activity.ProneSupport > UE_KINDA_SMALL_NUMBER;
-    const double Scale = ToWorld.GetScale3D().GetMax();
-    if (bHasPillow && Pose.IsValidIndex(SpineIndex) && Pose.IsValidIndex(NeckIndex))
-    {
-        const FVector Spine = Pose[SpineIndex].GetLocation();
-        const FVector Head = Pose[HeadIndex].GetLocation();
-        const FVector HeadCenter = Head + (Head - Pose[NeckIndex].GetLocation()).GetSafeNormal() * 7.0;
-        const FVector Headward = (Head - Spine).GetSafeNormal2D(UE_SMALL_NUMBER, -FVector::ForwardVector);
-        const FQuat LiftPose(Headward.Cross(FVector::UpVector), FMath::DegreesToRadians(25.0));
-        const FVector RaisedCenter = ToWorld.TransformPosition(Spine + LiftPose.RotateVector(HeadCenter - Spine));
-        const FVector OriginalCenter = ToWorld.TransformPosition(HeadCenter);
-        const double Lift = PillowClearance(Pillow, OriginalCenter, 9.0 * Scale, 9.0 * Scale);
-        // Raise the upper body around the spine just enough for the skull to clear the cushion.
-        const double AvailableLift = (RaisedCenter - OriginalCenter) | Pillow.Up;
-        if (Lift > 0.0 && AvailableLift > UE_KINDA_SMALL_NUMBER)
-        {
-            const double Weight = Activity.ProneSupport * FMath::Clamp(Lift / AvailableLift, 0.0, 1.0);
-            RotateJoint(Pose, SpineIndex, FQuat::Slerp(FQuat::Identity, LiftPose, Weight));
-        }
-    }
-
-    if (FMath::Max3(Activity.Invite, Activity.Reach, Activity.Reading) <= UE_KINDA_SMALL_NUMBER)
+    if (FMath::Max(Activity.Invite, Activity.Reach) <= UE_KINDA_SMALL_NUMBER)
     {
         return;
     }
-
-    const auto AimHand = [this, &Pose](int32 Side, const FVector& FingerDirection, const FVector& Dorsal,
-        double Weight)
-    {
-        const FLimb& Arm = Arms[Side];
-        if (!Pose.IsValidIndex(Arm.Extension))
-        {
-            return;
-        }
-        const int32 Index = GetBoneIndex(Side == 0 ? FName(TEXT("J_Bip_L_Index1")) : FName(TEXT("J_Bip_R_Index1")));
-        const int32 Little = GetBoneIndex(Side == 0 ? FName(TEXT("J_Bip_L_Little1")) : FName(TEXT("J_Bip_R_Little1")));
-        if (!Pose.IsValidIndex(Index) || !Pose.IsValidIndex(Little))
-        {
-            AimJoint(Pose, Arm.End, Arm.Extension, FingerDirection);
-            return;
-        }
-
-        const FVector RestForward = ReferencePose[Arm.Extension].GetLocation() - ReferencePose[Arm.End].GetLocation();
-        const FVector RestAcross = ReferencePose[Index].GetLocation() - ReferencePose[Little].GetLocation();
-        const double NormalSign = FVector::CrossProduct(RestForward, RestAcross).Z < 0.0 ? -1.0 : 1.0;
-        const FVector OriginalForward = Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation();
-        const FVector OriginalAcross = Pose[Index].GetLocation() - Pose[Little].GetLocation();
-        const FVector OriginalDorsal = FVector::CrossProduct(OriginalForward, OriginalAcross) * NormalSign;
-        const FQuat From = FRotationMatrix::MakeFromXZ(OriginalForward, OriginalDorsal).ToQuat();
-        const FQuat To = FRotationMatrix::MakeFromXZ(FingerDirection, Dorsal).ToQuat();
-        RotateJoint(Pose, Arm.End, FQuat::Slerp(FQuat::Identity, To * From.Inverse(), Weight));
-    };
 
     if (Activity.Invite > UE_KINDA_SMALL_NUMBER || Activity.Reach > UE_KINDA_SMALL_NUMBER)
     {
@@ -150,7 +128,41 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
             : Contact - Direction * 12.0 + FVector(0.0, Sign * FMath::Sin(Activity.CueTime * 4.0) * 2.4, 7.0);
         const FVector WristGoal = PalmGoal - Direction * PalmReach;
         SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), WristGoal, Weight), FVector(-0.17, Sign, -0.47));
-        AimHand(Side, Direction, FVector::UpVector, Weight);
+        AimActivityHand(Pose, Side, Direction, FVector::UpVector, Weight);
+    }
+
+}
+
+void UPillowStarsCompanionRig::ApplyProneActivityPose(TArray<FTransform>& Pose) const
+{
+    const FPillowCompanionActivityPose& Activity = ActivityPose;
+    if (!Pose.IsValidIndex(HeadIndex) || !Pose.IsValidIndex(ChestIndex) || (Activity.ProneSupport <= UE_KINDA_SMALL_NUMBER && Activity.Reading <= UE_KINDA_SMALL_NUMBER))
+    {
+        return;
+    }
+
+    const FTransform& ToWorld = GetComponentTransform();
+    // Solve the contact after headset and hand reactions so they cannot push the reading pose back into the pillow.
+    const FPillowStarsBedOccluder& Pillow = Activity.Pillow;
+    const bool bHasPillow = Pillow.IsValid() && Activity.ProneSupport > UE_KINDA_SMALL_NUMBER;
+    const double Scale = ToWorld.GetScale3D().GetMax();
+    if (bHasPillow && Pose.IsValidIndex(SpineIndex) && Pose.IsValidIndex(NeckIndex))
+    {
+        const FVector Spine = Pose[SpineIndex].GetLocation();
+        const FVector Head = Pose[HeadIndex].GetLocation();
+        const FVector HeadCenter = Head + (Head - Pose[NeckIndex].GetLocation()).GetSafeNormal() * 7.0;
+        const FVector Headward = (Head - Spine).GetSafeNormal2D(UE_SMALL_NUMBER, -FVector::ForwardVector);
+        const FQuat LiftPose(Headward.Cross(FVector::UpVector), FMath::DegreesToRadians(25.0));
+        const FVector RaisedCenter = ToWorld.TransformPosition(Spine + LiftPose.RotateVector(HeadCenter - Spine));
+        const FVector OriginalCenter = ToWorld.TransformPosition(HeadCenter);
+        const double Lift = PillowClearance(Pillow, OriginalCenter, 9.0 * Scale, 9.0 * Scale);
+        // Raise the upper body around the spine just enough for the skull to clear the cushion.
+        const double AvailableLift = (RaisedCenter - OriginalCenter) | Pillow.Up;
+        if (Lift > 0.0 && AvailableLift > UE_KINDA_SMALL_NUMBER)
+        {
+            const double Weight = Activity.ProneSupport * FMath::Clamp(Lift / AvailableLift, 0.0, 1.0);
+            RotateJoint(Pose, SpineIndex, FQuat::Slerp(FQuat::Identity, LiftPose, Weight));
+        }
     }
 
     if (Activity.Reading > UE_KINDA_SMALL_NUMBER && Arms[0].IsValid() && Arms[1].IsValid())
@@ -165,8 +177,14 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
         if (bHasPillow)
         {
             // Clear the open cover and its corners when the hands are near the sloped face.
-            const double Lift = PillowClearance(Pillow, ToWorld.TransformPosition(Book), 11.0 * Scale, 9.0 * Scale);
-            Book += ToWorld.InverseTransformVector(Pillow.Up * FMath::Min(Lift, 22.0 * Scale));
+            const double Margin = 11.0 * Scale;
+            const double Lift = PillowClearance(Pillow, ToWorld.TransformPosition(Book), Margin, Margin);
+            if (Lift > 0.0)
+            {
+                Book -= Ahead * 5.0;
+                const double Remaining = PillowClearance(Pillow, ToWorld.TransformPosition(Book), Margin, Margin);
+                Book += ToWorld.InverseTransformVector(Pillow.Up * FMath::Min(Remaining, 22.0 * Scale));
+            }
         }
         const FVector ReadDirection = Book + FVector::UpVector * 2.0 - Head;
         const FQuat ReadRotation = FRotationMatrix::MakeFromXZ(ReadDirection, FVector::UpVector).ToQuat()
@@ -183,7 +201,7 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
             const FVector BentElbow = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
             const FVector ElbowDirection = BentElbow.GetSafeNormal() + Across * (Sign * 0.26) - FVector::UpVector * 0.08;
             SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), Grip, Activity.Reading), ElbowDirection);
-            AimHand(Side, Ahead * 0.44 - Across * (Sign * 0.83) + FVector::UpVector * 0.14,
+            AimActivityHand(Pose, Side, Ahead * 0.44 - Across * (Sign * 0.83) + FVector::UpVector * 0.14,
                 FVector::UpVector + Across * (Sign * 0.23), Activity.Reading);
         }
     }

@@ -86,6 +86,8 @@ class UPillowStarsCompanionRig : public USkeletalMeshComponent
     GENERATED_BODY()
 
 public:
+    void SetAuthoredMotionBounds(const FBox& LocalMotionBounds);
+    virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
     void FindContactBones();
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
@@ -115,6 +117,8 @@ public:
     FPillowCompanionSeatedTurnPose SeatedTurn;
 
 private:
+    FBox AuthoredMotionBounds = FBox(ForceInit);
+
     struct FLimb
     {
         int32 Upper = INDEX_NONE;
@@ -141,6 +145,9 @@ private:
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyActivityPose(TArray<FTransform>& Pose) const;
+    void ApplyProneActivityPose(TArray<FTransform>& Pose) const;
+    void AimActivityHand(TArray<FTransform>& Pose, int32 Side, const FVector& FingerDirection, const FVector& Dorsal,
+        double Weight) const;
     void ApplySeatedTurn(TArray<FTransform>& Pose) const;
     int32 BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts, bool bHeadOnly) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);

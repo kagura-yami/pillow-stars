@@ -1024,8 +1024,28 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
             }
         }
         ApplyBodyCollision(Pose);
+        ApplyProneActivityPose(Pose);
     }
     Super::FinalizeBoneTransform();
+}
+
+void UPillowStarsCompanionRig::SetAuthoredMotionBounds(const FBox& LocalMotionBounds)
+{
+    AuthoredMotionBounds = LocalMotionBounds;
+    UpdateBounds();
+    MarkRenderTransformDirty();
+}
+
+FBoxSphereBounds UPillowStarsCompanionRig::CalcBounds(const FTransform& LocalToWorld) const
+{
+    const FBoxSphereBounds Imported = Super::CalcBounds(LocalToWorld);
+    if (!AuthoredMotionBounds.IsValid)
+    {
+        return Imported;
+    }
+    // This rig has no physics asset. Its imported bounds cover the standing reference, which can cull
+    // the entire lying mesh when the eyes are above the pelvis and the head is still in view.
+    return Imported + FBoxSphereBounds(AuthoredMotionBounds).TransformBy(LocalToWorld);
 }
 
 void UPillowStarsCompanion::Build()
@@ -1148,6 +1168,11 @@ void UPillowStarsCompanion::BuildMotionRig()
     MotionRig = NewObject<UPillowStarsCompanionRig>(GetOwner());
     MotionRig->SetupAttachment(AuthoredPivot);
     MotionRig->SetSkeletalMeshAsset(Mesh);
+    // Bed fit and render visibility both use the measured endpoint envelopes.
+    SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
+    LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
+    MotionRig->SetAuthoredMotionBounds((SeatedBounds + LyingBounds).ExpandBy(
+        FVector(MaximumSpineRetreat, MaximumSpineRetreat, 16.0)));
     MotionRig->FindContactBones();
     MotionRig->AddTickPrerequisiteActor(GetOwner());
     MotionRig->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1161,9 +1186,6 @@ void UPillowStarsCompanion::BuildMotionRig()
     ActivityProps->SetupAttachment(AuthoredPivot);
     ActivityProps->RegisterComponent();
     ActivityProps->Build();
-    // Bed fit uses the measured endpoint envelope and the body support plane.
-    SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
-    LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Loaded the companion motion rig and all three pose transitions."));
 }
 

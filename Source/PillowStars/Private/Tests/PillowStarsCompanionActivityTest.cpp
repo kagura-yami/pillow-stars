@@ -180,6 +180,13 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("She reaches the prone pose and brings out an open book in usable light"),
         !Companion->IsTransitioningPose() && Companion->GetCompanionPose() == EPillowCompanionPose::Prone
         && Companion->GetBedAction() == EPillowCompanionBedAction::Read && Book->IsVisible());
+    const FTransform RigToWorld = Rig->GetComponentTransform();
+    const FBox RenderBounds = Rig->Bounds.GetBox();
+    const FBox ProneBounds = Companion->GetLyingBounds();
+    const FVector HeadSide = RigToWorld.TransformPosition(FVector(ProneBounds.Min.X, 0.0, ProneBounds.GetCenter().Z));
+    const FVector FootSide = RigToWorld.TransformPosition(FVector(ProneBounds.Max.X, 0.0, ProneBounds.GetCenter().Z));
+    TestTrue(TEXT("The published mesh render bounds include the prone head and feet far outside the standing reference"),
+        RenderBounds.IsInside(HeadSide) && RenderBounds.IsInside(FootSide));
 
     for (int32 Frame = 0; Frame < 20; ++Frame) { Tick(); }
     const FVector OriginalBook = Book->GetComponentLocation();
