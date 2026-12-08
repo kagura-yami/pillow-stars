@@ -187,7 +187,7 @@ public:
 
     void Build();
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
-    bool BeginDoorEntrance(const FTransform& FloorPose);
+    bool BeginDoorEntrance(const FTransform& FloorPose, const FPillowStarsBedOccluder& Bed = {});
     void SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
         double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
         const TOptional<FTransform>& AnticipatedFloor = {}, bool bClosingDoor = false);

@@ -1,10 +1,9 @@
 #include "PillowStarsOS6Reality.h"
 
+#include "PillowStarsBedOcclusion.h"
 #include "Misc/ConfigCacheIni.h"
 
 #if PLATFORM_ANDROID
-#include "PillowStarsBedOcclusion.h"
-#include "PillowStarsDoorway.h"
 #include "Android/AndroidPlatformMisc.h"
 #include "IOpenXRHMD.h"
 #include "OpenXRCore.h"
@@ -17,6 +16,15 @@ bool PillowStarsOS6Reality::IsEnabled()
     bool bEnabled = false;
     return GConfig && GConfig->GetBool(TEXT("PillowStars.OS6"), TEXT("Enabled"), bEnabled, GGameIni)
         && bEnabled;
+}
+
+FPillowStarsBedOccluder PillowStarsOS6Reality::SimulatorBedPlatform(double WorldToMeters, const FTransform& LocalToWorld)
+{
+    // Measured from the stock bedroom views in OpenXR LOCAL, converted to UE axes.
+    // The walking footprint includes the lip of the wooden deck below the narrower duvet.
+    return {LocalToWorld.TransformPosition(FVector(2.945, -0.320, -1.1775) * WorldToMeters),
+        LocalToWorld.TransformVectorNoScale(FVector::RightVector).GetSafeNormal2D(),
+        FVector(1.380, 1.345, 0.1075) * WorldToMeters};
 }
 
 #if PLATFORM_ANDROID
@@ -58,20 +66,6 @@ bool PillowStarsOS6Reality::TryGetSimulatorLocalToWorld(IOpenXRHMD& Hmd, const F
     const FTransform LocalToTracking(ToFQuat(Location.pose.orientation), ToFVector(Location.pose.position, WorldToMeters));
     OutLocalToWorld = LocalToTracking * TrackingToWorld;
     return OutLocalToWorld.IsValid();
-}
-
-bool PillowStarsOS6Reality::TryGetSimulatorDoorway(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,
-    FPillowStarsDoorway& OutDoor)
-{
-    OutDoor = {};
-    FTransform LocalToWorld;
-    if (!TryGetSimulatorLocalToWorld(Hmd, TrackingToWorld, WorldToMeters, LocalToWorld))
-    {
-        return false;
-    }
-
-    OutDoor = PillowStarsDoorway::SimulatorFixture(WorldToMeters, LocalToWorld);
-    return OutDoor.IsValid();
 }
 
 bool PillowStarsOS6Reality::TryGetSimulatorBedSeat(IOpenXRHMD& Hmd, const FTransform& TrackingToWorld, float WorldToMeters,

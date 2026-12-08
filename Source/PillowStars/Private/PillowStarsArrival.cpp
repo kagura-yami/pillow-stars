@@ -77,6 +77,7 @@ bool APillowStarsPawn::TryStartDoorArrival()
     const double Unit = WorldToMeters * 0.01;
     const FVector Eye = View->GetComponentLocation();
     FPillowStarsDoorway Door;
+    FPillowStarsBedOccluder Platform;
 #if !PLATFORM_ANDROID
     if (!bDeviceXR)
     {
@@ -89,8 +90,13 @@ bool APillowStarsPawn::TryStartDoorArrival()
 #if PLATFORM_ANDROID
         if (IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr)
         {
-            PillowStarsOS6Reality::TryGetSimulatorDoorway(*Hmd, GEngine->XRSystem->GetTrackingToWorldTransform(),
-                WorldToMeters, Door);
+            FTransform LocalToWorld;
+            if (PillowStarsOS6Reality::TryGetSimulatorLocalToWorld(*Hmd, GEngine->XRSystem->GetTrackingToWorldTransform(),
+                WorldToMeters, LocalToWorld))
+            {
+                Door = PillowStarsDoorway::SimulatorFixture(WorldToMeters, LocalToWorld);
+                Platform = PillowStarsOS6Reality::SimulatorBedPlatform(WorldToMeters, LocalToWorld);
+            }
         }
 #endif
     }
@@ -138,10 +144,14 @@ bool APillowStarsPawn::TryStartDoorArrival()
     {
         Obstacles.Add(Bed);
     }
+    if (Platform.IsValid())
+    {
+        Obstacles.Add(Platform);
+    }
     FDoorArrival Arrival;
     if (bHasSeat)
     {
-        const FVector Feet = Seat + Facing.GetSafeNormal2D() * (32.0 * Unit);
+        const FVector Feet = FPillowStarsEntrancePath::BedsideStand(Seat, Facing, Platform, Unit);
         bHasSeat = Arrival.Path.Build(Door, Feet, Obstacles, Unit);
     }
     if (!bHasSeat && !Arrival.Path.Build(Door, {}, Obstacles, Unit))
@@ -159,7 +169,7 @@ bool APillowStarsPawn::TryStartDoorArrival()
     {
         return false;
     }
-    if (!Companion->BeginDoorEntrance(Arrival.FloorPose))
+    if (!Companion->BeginDoorEntrance(Arrival.FloorPose, Bed))
     {
         EntranceDoor->Hide();
         return false;

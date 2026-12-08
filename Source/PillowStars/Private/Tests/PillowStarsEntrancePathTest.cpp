@@ -2,6 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "PillowStarsEntrancePath.h"
+#include "PillowStarsOS6Reality.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsEntrancePathTest, "PillowStars.Companion.EntrancePath",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -72,6 +73,31 @@ bool FPillowStarsEntrancePathTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("A doorway blocked across its width rejects the entrance"),
         Path.Build(Door, Destination, MakeArrayView(&BlockedDoor, 1), 1.0));
     TestTrue(TEXT("A blocked threshold cannot leave a usable stale path"), Path.Points.IsEmpty() && Path.Length == 0.0);
+
+    const FPillowStarsDoorway SimulatorDoor = PillowStarsDoorway::SimulatorFixture(100.0);
+    const FPillowStarsBedOccluder Platform = PillowStarsOS6Reality::SimulatorBedPlatform(100.0, FTransform::Identity);
+    const FVector Seat(290.0, 70.5, -82.4);
+    const FVector Facing = FVector::RightVector;
+    const FVector Stand = FPillowStarsEntrancePath::BedsideStand(Seat, Facing, Platform, 1.0);
+    const double Edge = (Platform.Center | Facing) + Platform.HalfExtents.X;
+    const TConstArrayView<FPillowStarsBedOccluder> FloorObstacles(&Platform, 1);
+    TestTrue(TEXT("The old standing point projects inside the wooden deck"), (Seat | Facing) + 32.0 < Edge);
+    TestTrue(TEXT("The corrected stand leaves space for shoes to turn on the floor"), (Stand | Facing) >= Edge + 21.99);
+    if (TestTrue(TEXT("The simulator entrance still reaches the corrected bedside stand"),
+        Path.Build(SimulatorDoor, Stand, FloorObstacles, 1.0)))
+    {
+        TestTrue(TEXT("The corrected walk ends at the floor without changing the mattress anchor"),
+            Path.Sample(Path.Length, EndFacing).Equals(FVector(Stand.X, Stand.Y, SimulatorDoor.Threshold.Z), 0.05));
+        bool bClearsDeck = true;
+        const FVector Across = FVector::UpVector.Cross(Platform.Outward);
+        for (double Travel = 0.0; Travel < Path.Length; Travel += 2.0)
+        {
+            const FVector Offset = Path.Sample(Travel, EndFacing) - Platform.Center;
+            bClearsDeck &= FMath::Abs(Offset | Platform.Outward) >= Platform.HalfExtents.X + 17.9
+                || FMath::Abs(Offset | Across) >= Platform.HalfExtents.Y + 17.9;
+        }
+        TestTrue(TEXT("Walking and rounded corners keep the deck outside the character's path"), bClearsDeck);
+    }
     return true;
 }
 

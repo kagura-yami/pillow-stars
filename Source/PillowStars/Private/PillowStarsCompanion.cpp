@@ -1223,13 +1223,18 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion placed in its %s pose."), bLieDown ? TEXT("lying") : TEXT("seated"));
 }
 
-bool UPillowStarsCompanion::BeginDoorEntrance(const FTransform& FloorPose)
+bool UPillowStarsCompanion::BeginDoorEntrance(const FTransform& FloorPose, const FPillowStarsBedOccluder& Bed)
 {
     if (!NaturalWalk || !MotionRig || !MotionRig->SupportsEntrance() || !FloorPose.IsValid())
     {
         return false;
     }
     Place(FloorPose.GetLocation(), FloorPose.GetUnitAxis(EAxis::X));
+    // The bed still occludes the walk, including when there is no clear route to a seat.
+    if (Bed.IsValid())
+    {
+        SetBedOccluder(Bed);
+    }
     bEntering = true;
     SetAutonomous(true);
     SetDoorEntranceFrame(FloorPose, 0.0, 0.0, 0.0, 0.0);

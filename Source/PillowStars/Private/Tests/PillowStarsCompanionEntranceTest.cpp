@@ -4,6 +4,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Math/Box2D.h"
 #include "Misc/AutomationTest.h"
 
@@ -39,11 +40,27 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     Companion->RegisterComponent();
     Companion->Build();
     UPillowStarsCompanionRig* Rig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
-    if (!TestTrue(TEXT("The authored rig begins a doorway entrance"), Rig && Companion->BeginDoorEntrance(FTransform::Identity)))
+    const FPillowStarsBedOccluder Bed{FVector(150.0, 140.0, 26.0), FVector::RightVector, FVector(58.0, 92.0, 26.0)};
+    if (!TestTrue(TEXT("The authored rig begins a doorway entrance"), Rig && Companion->BeginDoorEntrance(FTransform::Identity, Bed)))
     {
         Owner->Destroy();
         return false;
     }
+    const auto HasBedMask = [Rig, &Bed]
+    {
+        const int32 Slots = Rig->GetNumMaterials();
+        for (int32 Slot = 0; Slot < Slots; ++Slot)
+        {
+            UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Rig->GetMaterial(Slot));
+            if (!Material || !FMath::IsNearlyEqual(Material->K2_GetScalarParameterValue(TEXT("CompanionBedEnabled")), 1.0f)
+                || !Material->K2_GetVectorParameterValue(TEXT("CompanionBedCenter")).Equals(FLinearColor(Bed.Center)))
+            {
+                return false;
+            }
+        }
+        return Slots > 0;
+    };
+    TestTrue(TEXT("The standing rig receives the calibrated bed mask as soon as the door opens"), HasBedMask());
 
     const FName LeftFoot(TEXT("J_Bip_L_Foot"));
     const FName RightFoot(TEXT("J_Bip_R_Foot"));
@@ -192,6 +209,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         MinimumWidth > 8.0);
     TestTrue(FString::Printf(TEXT("The turn has no heading snap (%.1f degrees max per frame)"), MaximumHeadingJump),
         MaximumHeadingJump < 4.5 && FMath::Abs(FMath::FindDeltaAngleDegrees(PriorHeading, 104.0)) < 4.0);
+    TestTrue(TEXT("The standing rig keeps the bed mask through the walk and turn"), HasBedMask());
 
     Companion->FinishEntranceStanding();
     for (int32 Frame = 0; Frame < 25; ++Frame) { Tick(); }
@@ -199,12 +217,13 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     double Distance = 0.0;
     TestTrue(TEXT("The standing arrival can be clicked with the head target"), !Companion->IsEntering() && Companion->IsStanding()
         && Companion->GetActionAnchor(Head) && Companion->RayHit(Viewer, Head - Viewer, Distance) && Distance > 0.0);
+    TestTrue(TEXT("The bed still masks the rig when arrival finishes standing"), HasBedMask());
 
     const FTransform Seat(FRotator(0.0, 104.0, 0.0), TurnCenter - FRotator(0.0, 104.0, 0.0).Vector() * 32.0
         + FVector(0.0, 0.0, 52.0));
     Viewer = Seat.GetLocation() + Seat.GetUnitAxis(EAxis::X) * 150.0 + FVector(0.0, 0.0, 90.0);
     const FVector BeforeSitHips = Rig->GetBoneLocation(Hips);
-    Companion->BeginArrivalSit(Seat, {});
+    Companion->BeginArrivalSit(Seat, Bed);
     Tick();
     TestTrue(TEXT("Beginning to sit preserves the displayed hips on the first frame"),
         Companion->IsEntering() && Rig->GetBoneLocation(Hips).Equals(BeforeSitHips, 1.5));

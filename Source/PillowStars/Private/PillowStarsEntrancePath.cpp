@@ -2,6 +2,8 @@
 
 namespace
 {
+constexpr double WalkingClearanceCm = 18.0;
+
 bool Obstructs(const FPillowStarsBedOccluder& Box, const FVector& A, const FVector& B, double Clearance)
 {
     const FVector Along = Box.Outward.GetSafeNormal2D();
@@ -30,6 +32,22 @@ bool Obstructs(const FPillowStarsBedOccluder& Box, const FVector& A, const FVect
 }
 }
 
+FVector FPillowStarsEntrancePath::BedsideStand(const FVector& Seat, const FVector& Facing,
+    const FPillowStarsBedOccluder& Platform, double UnitsPerCentimeter)
+{
+    const FVector Forward = Facing.GetSafeNormal2D();
+    double StandDistance = 32.0 * UnitsPerCentimeter;
+    if (Platform.IsValid())
+    {
+        const FVector Along = Platform.Outward.GetSafeNormal2D();
+        const FVector Across = FVector::UpVector.Cross(Along);
+        const double EdgeDistance = ((Platform.Center - Seat) | Forward)
+            + FMath::Abs(Along | Forward) * Platform.HalfExtents.X + FMath::Abs(Across | Forward) * Platform.HalfExtents.Y;
+        StandDistance = FMath::Max(StandDistance, EdgeDistance + (WalkingClearanceCm + 4.0) * UnitsPerCentimeter);
+    }
+    return Seat + Forward * StandDistance;
+}
+
 bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOptional<FVector>& Destination,
     TConstArrayView<FPillowStarsBedOccluder> Obstacles, double UnitsPerCentimeter)
 {
@@ -40,7 +58,7 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         return false;
     }
 
-    const double Clearance = 18.0 * UnitsPerCentimeter;
+    const double Clearance = WalkingClearanceCm * UnitsPerCentimeter;
     const FVector Right = Door.Right();
     const FVector Start = Door.Threshold - Door.Inward * (36.0 * UnitsPerCentimeter) + Right * (Door.Width * 0.10);
     const FVector ClosingPosition = PillowStarsDoorway::ClosingStand(Door, UnitsPerCentimeter);

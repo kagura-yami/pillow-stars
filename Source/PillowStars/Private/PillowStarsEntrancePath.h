@@ -9,6 +9,8 @@ struct FPillowStarsEntrancePath
     double Length = 0.0;
     double ThresholdDistance = 0.0;
 
+    static FVector BedsideStand(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder& Platform,
+        double UnitsPerCentimeter);
     bool Build(const FPillowStarsDoorway& Door, const TOptional<FVector>& Destination,
         TConstArrayView<FPillowStarsBedOccluder> Obstacles, double UnitsPerCentimeter);
     FVector Sample(double Distance, FVector& Direction) const;
