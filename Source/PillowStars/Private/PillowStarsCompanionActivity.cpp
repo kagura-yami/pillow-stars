@@ -250,19 +250,25 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
             Envelope * GestureYaw * (bWave ? 1.0 : 0.25), -1.5 * Envelope).Quaternion();
     }
 
-    if (!bResting && BedAction != EPillowCompanionBedAction::Sleep)
+    if (bResting || BedAction == EPillowCompanionBedAction::Sleep)
     {
-        const float EntranceWave = bEntering ? static_cast<float>(EntrancePose.Wave) : 0.0f;
-        const float Greeting = bWave ? Envelope : EntranceWave;
-        const float FriendlyCue = static_cast<float>(FMath::Max3(Activity.Invite, Activity.Lean, Activity.Reach));
-        const bool bExpressiveTouch = bAutonomous && bPettingNow;
-        SmileTarget = FMath::Max3(Greeting * 0.83f, FriendlyCue * 0.74f, bExpressiveTouch ? 0.72f : 0.0f);
-        if (bAutonomous && bSeated && bNearby)
-        {
-            SmileTarget = FMath::Max(SmileTarget, 0.17f);
-        }
-        ExcitedTarget = FMath::Max(Greeting * FMath::SmoothStep(0.18f, 0.80f, Greeting), bExpressiveTouch ? 0.82f : 0.0f);
+        return;
     }
+    if (bEntering)
+    {
+        SmileTarget = static_cast<float>(EntrancePose.Wave) * 0.34f;
+        return;
+    }
+
+    const float Greeting = bWave ? Envelope : 0.0f;
+    const float FriendlyCue = static_cast<float>(FMath::Max3(Activity.Invite, Activity.Lean, Activity.Reach));
+    const bool bExpressiveTouch = bAutonomous && bPettingNow;
+    SmileTarget = FMath::Max3(Greeting * 0.83f, FriendlyCue * 0.74f, bExpressiveTouch ? 0.72f : 0.0f);
+    if (bAutonomous && bSeated && bNearby)
+    {
+        SmileTarget = FMath::Max(SmileTarget, 0.17f);
+    }
+    ExcitedTarget = FMath::Max(Greeting * FMath::SmoothStep(0.18f, 0.80f, Greeting), bExpressiveTouch ? 0.82f : 0.0f);
 }
 
 void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink)

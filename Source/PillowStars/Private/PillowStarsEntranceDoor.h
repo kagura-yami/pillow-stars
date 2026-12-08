@@ -19,6 +19,7 @@ public:
     void SetOpen(double Fraction);
     double GetOpen() const;
     FVector GetHandleLocation() const;
+    FVector GetClosingPalm() const;
     void Hide();
 
 private:
@@ -29,4 +30,5 @@ private:
     UPROPERTY() TObjectPtr<UStaticMesh> BoxMesh;
     UPROPERTY() TObjectPtr<UStaticMesh> ArchedSlab;
     FVector2D ArcSize = FVector2D::ZeroVector;
+    FVector ClosingPalm = FVector::ZeroVector;
 };

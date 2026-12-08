@@ -48,6 +48,9 @@ struct FPillowStarsPanelTestAccess
             return;
         }
         const FVector Viewer = Pawn.View->GetComponentLocation();
+        const FTransform CameraBefore = Pawn.View->GetComponentTransform();
+        const AController* Controller = Pawn.GetController();
+        const FRotator ControlBefore = Controller ? Controller->GetControlRotation() : FRotator::ZeroRotator;
         const FVector Start = Pawn.DoorArrival.FloorPose.GetLocation();
         const FVector BlockingViewer = Pawn.DoorArrival.Path.Points[1] + FVector(0, 0, 150);
         for (int32 Frame = 0; Frame < 240; ++Frame)
@@ -62,27 +65,46 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("A viewer blocking passage holds the leaf open and the rooted walk in place"),
             PausedTravel > 0.0 && PausedTravel < Pawn.DoorArrival.Path.ThresholdDistance
             && FMath::IsNearlyEqual(Pawn.DoorArrival.Travel, PausedTravel)
-            && FMath::IsNearlyEqual(Pawn.EntranceDoor->GetOpen(), 1.0));
+            && FMath::IsNearlyEqual(Pawn.EntranceDoor->GetOpen(), PillowStarsDoorway::EntryOpenFraction));
 
         bool bSawClosing = false;
         bool bClearWhileClosing = true;
+        bool bTouchedBeforeMotion = false;
         bool bLatchedBeforeWave = false;
         double LargestShoeHeightDifference = 0.0;
-        const UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
-        for (int32 Frame = 0; Frame < 1020; ++Frame)
+        double LargestPalmGap = 0.0;
+        UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+        for (int32 Frame = 0; Frame < 1360; ++Frame)
         {
             Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
             const double Open = Pawn.EntranceDoor->GetOpen();
-            if (Open > 0.01 && Open < 0.99)
+            if (Rig && Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::SettleDoor)
             {
-                bSawClosing = true;
-                bClearWhileClosing &= Pawn.DoorArrival.Travel >= Pawn.DoorArrival.Path.ThresholdDistance;
-                if (Rig)
+                Rig->RefreshBoneTransforms();
+                const FVector Target = Pawn.EntranceDoor->GetClosingPalm();
+                const auto PalmGap = [Rig, &Target](const FName Wrist, const FName Finger)
                 {
+                    return FVector::Distance(Target, FMath::Lerp(Rig->GetBoneLocation(Wrist), Rig->GetBoneLocation(Finger), 0.5));
+                };
+                const double Gap = FMath::Min(PalmGap(TEXT("J_Bip_L_Hand"), TEXT("J_Bip_L_Middle1")),
+                    PalmGap(TEXT("J_Bip_R_Hand"), TEXT("J_Bip_R_Middle1")));
+                if (FMath::IsNearlyEqual(Open, PillowStarsDoorway::EntryOpenFraction))
+                {
+                    bTouchedBeforeMotion |= Gap < 9.0;
+                }
+                else if (Open > 0.01)
+                {
+                    bSawClosing = true;
+                    bClearWhileClosing &= Pawn.DoorArrival.Travel >= Pawn.DoorArrival.Path.ThresholdDistance;
+                    LargestPalmGap = FMath::Max(LargestPalmGap, Gap);
                     const double LeftZ = Rig->GetBoneLocation(TEXT("J_Bip_L_Foot")).Z;
                     const double RightZ = Rig->GetBoneLocation(TEXT("J_Bip_R_Foot")).Z;
                     LargestShoeHeightDifference = FMath::Max(LargestShoeHeightDifference, FMath::Abs(LeftZ - RightZ));
                 }
+            }
+            else if (Rig && Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::CrossThreshold)
+            {
+                Rig->RefreshBoneTransforms();
             }
             if (Pawn.DoorArrival.Phase == APillowStarsPawn::FDoorArrival::EPhase::Greet)
             {
@@ -91,8 +113,13 @@ struct FPillowStarsPanelTestAccess
         }
         Test.TestTrue(TEXT("The leaf returns after the NPC clears it and is latched before the greeting"),
             bSawClosing && bClearWhileClosing && bLatchedBeforeWave);
+        Test.TestTrue(FString::Printf(TEXT("The palm makes contact before the door moves and follows it to the latch (%.1f cm max gap)"),
+            LargestPalmGap), bTouchedBeforeMotion && bSawClosing && LargestPalmGap < 9.0);
         Test.TestTrue(FString::Printf(TEXT("Both shoes have settled to the same floor before the leaf moves (%.1f cm ankle difference)"),
             LargestShoeHeightDifference), Rig && bSawClosing && LargestShoeHeightDifference < 4.0);
+        Test.TestTrue(TEXT("Arrival and door contact preserve the player's camera transform and controller rotation"),
+            Pawn.View->GetComponentTransform().Equals(CameraBefore, 0.001) &&
+            (!Controller || Controller->GetControlRotation().Equals(ControlBefore, 0.001)));
         Test.TestTrue(TEXT("The NPC crosses the door and settles without another action"),
             !Pawn.Companion->IsEntering() && !Pawn.Companion->IsStanding()
             && Pawn.EntranceDoor->IsVisible() && FMath::IsNearlyZero(Pawn.EntranceDoor->GetOpen())

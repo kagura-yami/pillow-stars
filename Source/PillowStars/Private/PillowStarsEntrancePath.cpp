@@ -41,10 +41,14 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
     }
 
     const double Clearance = 18.0 * UnitsPerCentimeter;
-    const FVector ToLatch = Door.Right() * (Door.Width * 0.10);
-    const FVector Start = Door.Threshold - Door.Inward * (36.0 * UnitsPerCentimeter) + ToLatch;
-    const FVector AcrossThreshold = Door.Threshold
-        + Door.Inward * PillowStarsDoorway::LeafClearanceDepth(Door.Width, UnitsPerCentimeter) + ToLatch;
+    const FVector Right = Door.Right();
+    const FVector Start = Door.Threshold - Door.Inward * (36.0 * UnitsPerCentimeter) + Right * (Door.Width * 0.10);
+    const double BeyondLeafDepth = Door.Width * FMath::Sin(FMath::DegreesToRadians(PillowStarsDoorway::EntrySwingDegrees))
+        + 36.0 * UnitsPerCentimeter;
+    const FVector AcrossThreshold = Door.Threshold + Door.Inward * BeyondLeafDepth
+        + Right * (Door.Width * 0.31 + 14.0 * UnitsPerCentimeter);
+    const FVector ClosingPosition = PillowStarsDoorway::ClosingStand(Door, UnitsPerCentimeter);
+    const FVector AroundLeaf = ClosingPosition + Door.Inward * (BeyondLeafDepth - ((ClosingPosition - Door.Threshold) | Door.Inward));
     const double Floor = Door.Threshold.Z;
     const auto OnFloor = [Floor](FVector Point) { Point.Z = Floor; return Point; };
     const auto OnRoomSide = [&Door, UnitsPerCentimeter](const FVector& Point)
@@ -67,13 +71,17 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         }
         return true;
     };
-    const auto Finish = [this, &Door, &ClearSegment, &OnRoomSide, UnitsPerCentimeter]()
+    const auto Finish = [this, &Door, &ClosingPosition, &ClearSegment, &OnRoomSide, UnitsPerCentimeter]()
     {
-        // Keep the first segment straight through the door and round only clear corners in the room.
-        WalkingPoints = {Points[0], Points[1]};
-        for (int32 Index = 2; Index + 1 < Points.Num(); ++Index)
+        WalkingPoints = {Points[0]};
+        for (int32 Index = 1; Index + 1 < Points.Num(); ++Index)
         {
             FVector Corner = Points[Index];
+            if (Corner.Equals(ClosingPosition))
+            {
+                WalkingPoints.Add(Corner);
+                continue;
+            }
             const bool bHallwayEnd = Door.RoomApproach.IsSet() && FVector::DistSquared2D(Corner, *Door.RoomApproach) < 1.0;
             if (bHallwayEnd)
             {
@@ -117,17 +125,36 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         for (int32 Index = 1; Index < WalkingPoints.Num(); ++Index)
         {
             Length += FVector::Distance(WalkingPoints[Index - 1], WalkingPoints[Index]);
+            if (WalkingPoints[Index].Equals(ClosingPosition))
+            {
+                ThresholdDistance = Length;
+            }
+        }
+        const double Angle = FMath::DegreesToRadians(PillowStarsDoorway::EntrySwingDegrees);
+        const FVector Hinge = Door.Threshold + Door.Inward * (PillowStarsDoorway::HingeDepthCm * UnitsPerCentimeter)
+            + Door.Right() * (-Door.Width * 0.5 + PillowStarsDoorway::HingeInsetCm * UnitsPerCentimeter);
+        const FVector Tip = Hinge + (Door.Inward * FMath::Sin(Angle) + Door.Right() * FMath::Cos(Angle))
+            * (Door.Width - 2.0 * UnitsPerCentimeter);
+        for (double Travel = 0.0; Travel < ThresholdDistance; Travel += 3.0 * UnitsPerCentimeter)
+        {
+            FVector Heading;
+            const FVector Position = Sample(Travel, Heading);
+            if (FMath::PointDistToSegmentSquared(Position, Hinge, Tip) < FMath::Square(18.0 * UnitsPerCentimeter))
+            {
+                *this = {};
+                return false;
+            }
         }
         return true;
     };
-    if (!ClearSegment(Start, AcrossThreshold))
+    if (!ClearSegment(Start, AcrossThreshold) || !ClearSegment(AcrossThreshold, AroundLeaf)
+        || !ClearSegment(AroundLeaf, ClosingPosition))
     {
         return false;
     }
 
-    Points = {Start, AcrossThreshold};
-    ThresholdDistance = FVector::Distance(Start, AcrossThreshold);
-    FVector Inside = AcrossThreshold;
+    Points = {Start, AcrossThreshold, AroundLeaf, ClosingPosition};
+    FVector Inside = ClosingPosition;
     if (Door.RoomApproach.IsSet())
     {
         const FVector Approach = OnFloor(Door.RoomApproach.GetValue());

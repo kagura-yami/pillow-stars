@@ -25,9 +25,10 @@ bool FPillowStarsEntrancePathTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("The route avoids the straight line blocked by the dresser"),
         Path.Length > FVector::Distance(Path.Points[0], FVector(Destination.X, Destination.Y, Threshold.Z)) + 8.0);
     FVector ThroughDoor;
-    const FVector BeyondSwing = Path.Sample(Path.ThresholdDistance, ThroughDoor);
-    TestTrue(TEXT("The return phase waits until the entire body clears the leaf's inward swing"),
-        ((BeyondSwing - Threshold) | Door.Inward) >= Door.Width + 40.0);
+    const FVector AtClosingStand = Path.Sample(Path.ThresholdDistance, ThroughDoor);
+    TestTrue(TEXT("The route goes around the open leaf tip before entering the room-side closing stance"),
+        AtClosingStand.Equals(PillowStarsDoorway::ClosingStand(Door, 1.0), 0.05)
+        && ((Path.Points[1] - Threshold) | Door.Inward) > 110.0);
 
     bool bFlooredAndClear = true;
     for (double Travel = 0.0; Travel <= Path.Length; Travel += 1.0)

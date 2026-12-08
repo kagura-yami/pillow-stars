@@ -16,7 +16,6 @@ enum EDoorPart : uint8
 };
 
 constexpr int32 ArcSegments = 24;
-constexpr double SwingDegrees = 96.0;
 
 UStaticMesh* MakeArchedSlab(UObject* Outer, UMaterialInterface* Material, double Width, double Height)
 {
@@ -144,7 +143,8 @@ bool UPillowStarsEntranceDoor::ShowAt(const FPillowStarsDoorway& Door, double Un
     const bool bArched = Door.bArched && ArchedSlab != nullptr;
     const double Spring = bArched ? Height - Half : Height;
     SetWorldTransform(FTransform(Door.Inward.Rotation(), Door.Threshold, FVector(UnitsPerCentimeter)));
-    Hinge->SetRelativeLocation(FVector(1.8, -Half + 1.0, 0.0));
+    Hinge->SetRelativeLocation(FVector(PillowStarsDoorway::HingeDepthCm, -Half + PillowStarsDoorway::HingeInsetCm, 0.0));
+    ClosingPalm = FVector(3.0, Width * 0.33, FMath::Clamp(Height * 0.54, 105.0, 113.0));
 
     const auto Place = [this](EDoorPart Which, const FVector& Center, const FVector& Size)
     {
@@ -202,18 +202,23 @@ void UPillowStarsEntranceDoor::SetOpen(double Fraction)
 {
     if (Hinge)
     {
-        Hinge->SetRelativeRotation(FRotator(0.0, -SwingDegrees * FMath::Clamp(Fraction, 0.0, 1.0), 0.0));
+        Hinge->SetRelativeRotation(FRotator(0.0, -PillowStarsDoorway::HingeSwingDegrees * FMath::Clamp(Fraction, 0.0, 1.0), 0.0));
     }
 }
 
 double UPillowStarsEntranceDoor::GetOpen() const
 {
-    return Hinge ? -Hinge->GetRelativeRotation().Yaw / SwingDegrees : 0.0;
+    return Hinge ? -Hinge->GetRelativeRotation().Yaw / PillowStarsDoorway::HingeSwingDegrees : 0.0;
 }
 
 FVector UPillowStarsEntranceDoor::GetHandleLocation() const
 {
     return Handle ? Handle->GetComponentLocation() : GetComponentLocation();
+}
+
+FVector UPillowStarsEntranceDoor::GetClosingPalm() const
+{
+    return Hinge ? Hinge->GetComponentTransform().TransformPosition(ClosingPalm) : GetComponentLocation();
 }
 
 void UPillowStarsEntranceDoor::Hide()

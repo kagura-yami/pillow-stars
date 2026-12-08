@@ -76,6 +76,22 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
         Rig->RefreshBoneTransforms();
     };
 
+    const FTransform DoorFloor = FTransform::Identity;
+    if (TestTrue(TEXT("The companion can greet at the doorway"), Companion->BeginDoorEntrance(DoorFloor)))
+    {
+        Companion->SetDoorEntranceFrame(DoorFloor, 0.0, 0.0, 0.0, 0.72);
+        for (int32 Frame = 0; Frame < 12; ++Frame) { Tick(); }
+        const float DoorSmile = Rig->GetMorphTarget(Smile);
+        TestTrue(TEXT("She smiles gently with relaxed open eyes at the doorway"), DoorSmile > 0.15f && DoorSmile < 0.27f
+            && Rig->GetMorphTarget(Excited) < 0.01f && Rig->GetMorphTarget(Blink) < 0.05f);
+        Companion->SetDoorEntranceFrame(DoorFloor, 0.0, 0.0, 0.0, 0.0);
+        Tick();
+        const float FadingSmile = Rig->GetMorphTarget(Smile);
+        for (int32 Frame = 0; Frame < 12; ++Frame) { Tick(); }
+        TestTrue(TEXT("The doorway smile settles smoothly back to neutral"), FadingSmile > 0.05f
+            && FadingSmile < DoorSmile && Rig->GetMorphTarget(Smile) < 0.01f);
+    }
+
     Companion->Place(Seat, FVector::ForwardVector);
     Companion->SetAutonomous(true);
     Companion->SetActivityContext(Mattress, false, 0.55f);

@@ -302,6 +302,7 @@ private:
         EPhase Phase = EPhase::CrossThreshold;
         double BlockedTime = 0.0;
         bool bWalking = false;
+        bool bDoorRetired = false;
     } DoorArrival;
     double RestOpportunityAt = 0.0;
     bool bCompanionSleepingAudio = false;

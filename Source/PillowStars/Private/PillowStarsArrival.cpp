@@ -23,8 +23,9 @@ namespace
 constexpr double ReachSeconds = 0.92;
 constexpr double OpenSeconds = 1.42;
 constexpr double PlantSeconds = 0.34;
+constexpr double ClosingReachSeconds = 0.42;
 constexpr double CloseSeconds = 1.42;
-constexpr double LatchPause = 0.22;
+constexpr double HandReleaseSeconds = 0.34;
 constexpr double WalkSpeed = 84.0;
 constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
@@ -192,14 +193,14 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
 {
     using EPhase = FDoorArrival::EPhase;
     FDoorArrival& Arrival = DoorArrival;
-    if (Arrival.Door.IsSet() && Arrival.Door->RoomApproach.IsSet())
+    if (!Arrival.bDoorRetired && Arrival.Door.IsSet() && Arrival.Door->RoomApproach.IsSet())
     {
         const bool bOccluded = !PillowStarsDoorway::IsDoorVisibleThroughHall(*Arrival.Door, Viewer);
         const bool bLatched = Arrival.Phase != EPhase::CrossThreshold && Arrival.Phase != EPhase::SettleDoor;
         if (bOccluded && bLatched)
         {
             EntranceDoor->Hide();
-            Arrival.Door.Reset();
+            Arrival.bDoorRetired = true;
         }
         else
         {
@@ -217,7 +218,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     if (Arrival.Phase == EPhase::CrossThreshold)
     {
         // The wrist pushes the first few degrees, then releases as the leaf coasts open.
-        EntranceDoor->SetOpen(FMath::SmoothStep(0.36, OpenSeconds, Arrival.Elapsed));
+        EntranceDoor->SetOpen(PillowStarsDoorway::EntryOpenFraction * FMath::SmoothStep(0.36, OpenSeconds, Arrival.Elapsed));
         if (Arrival.Elapsed < ReachSeconds)
         {
             const double Reach = FMath::SmoothStep(0.0, 0.34, Arrival.Elapsed)
@@ -259,16 +260,20 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
 
     if (Arrival.Phase == EPhase::SettleDoor)
     {
-        // Hold the leaf open while the last step plants, then slow the last part of the hinge return.
-        const double ClosingTime = Arrival.PhaseSeconds - PlantSeconds;
-        const double Return = 0.86 * FMath::SmoothStep(0.0, 0.96, ClosingTime);
-        const double Latch = 0.14 * FMath::SmoothStep(0.70, CloseSeconds, ClosingTime);
-        EntranceDoor->SetOpen(1.0 - Return - Latch);
+        // Plant the step, make contact with the inside face, then keep the palm with the moving leaf until it latches.
+        const double ReachTime = Arrival.PhaseSeconds - PlantSeconds;
+        const double ClosingTime = ReachTime - ClosingReachSeconds;
+        const double Swing = FMath::SmoothStep(0.0, CloseSeconds, ClosingTime);
+        EntranceDoor->SetOpen(PillowStarsDoorway::EntryOpenFraction * (1.0 - Swing));
+        const double Reach = FMath::SmoothStep(0.0, ClosingReachSeconds, ReachTime)
+            * (1.0 - FMath::SmoothStep(CloseSeconds, CloseSeconds + HandReleaseSeconds, ClosingTime));
         const double Plant = FMath::Min(Arrival.PhaseSeconds / PlantSeconds, 0.99999);
-        Companion->SetDoorEntranceFrame(Arrival.FloorPose, Plant, 0.42, 0.0, 0.0, {}, true, Arrival.FloorPose);
-        if (ClosingTime >= CloseSeconds + LatchPause)
+        Companion->SetDoorEntranceFrame(Arrival.FloorPose, Plant, 0.42, Reach, 0.0, EntranceDoor->GetClosingPalm(),
+            true, Arrival.FloorPose, true);
+        if (ClosingTime >= CloseSeconds + HandReleaseSeconds)
         {
-            ChangePhase(EPhase::Greet);
+            Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, 0.0);
+            ChangePhase(EPhase::FaceRoom);
         }
     }
     else if (Arrival.Phase == EPhase::Greet)
@@ -280,7 +285,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         {
             if (Arrival.Path.Length > Arrival.Travel + UE_SMALL_NUMBER)
             {
-                ChangePhase(EPhase::FaceRoom);
+                ChangePhase(EPhase::Walk);
             }
             else
             {
@@ -293,8 +298,9 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         const bool bFaceBed = Arrival.Phase == EPhase::FaceBed;
         if (Arrival.TurnSteps == 0)
         {
-            FVector Facing = Arrival.FloorPose.GetUnitAxis(EAxis::X);
-            Arrival.Path.Sample(Arrival.Travel + 18.0 * Unit, Facing);
+            FVector Segment;
+            const FVector Ahead = Arrival.Path.Sample(Arrival.Travel + 18.0 * Unit, Segment);
+            const FVector Facing = (Ahead - Arrival.FloorPose.GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Arrival.Door->Inward);
             const double TargetYaw = bFaceBed ? Arrival.Seat->Rotator().Yaw : Facing.Rotation().Yaw;
             Arrival.TurnStartYaw = Arrival.FloorPose.Rotator().Yaw;
             Arrival.TurnAngle = FRotator::NormalizeAxis(TargetYaw - Arrival.TurnStartYaw);
@@ -306,7 +312,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 }
                 else
                 {
-                    ChangePhase(EPhase::Walk);
+                    ChangePhase(EPhase::Greet);
                 }
             }
             else
@@ -335,7 +341,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
                 }
                 else
                 {
-                    ChangePhase(EPhase::Walk);
+                    ChangePhase(EPhase::Greet);
                 }
             }
         }

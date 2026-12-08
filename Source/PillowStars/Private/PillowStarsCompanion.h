@@ -56,6 +56,7 @@ struct FPillowCompanionEntrancePose
     double FootLift[2]{};
     TOptional<FVector> DoorHandle;
     int32 DoorHand = 1;
+    bool bClosingDoor = false;
     double StepPhase = 0.0;
     double Elapsed = 0.0;
     double TurnWeight = 0.0;
@@ -176,7 +177,7 @@ public:
     bool BeginDoorEntrance(const FTransform& FloorPose);
     void SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
         double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
-        const TOptional<FTransform>& AnticipatedFloor = {});
+        const TOptional<FTransform>& AnticipatedFloor = {}, bool bClosingDoor = false);
     void SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction);
     void BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed);
     void FinishEntranceStanding();

@@ -640,7 +640,8 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         RotateJoint(Standing, Leg.End, FootRotation * Standing[Leg.End].GetRotation().Inverse());
     }
 
-    RotateJoint(Standing, ChestIndex, FRotator(-6.0 * Step.Peek - 1.7 * Stride, -8.0 * Sway * Stride,
+    const double ReachLean = Step.bClosingDoor ? 14.0 : 6.0;
+    RotateJoint(Standing, ChestIndex, FRotator(-ReachLean * Step.Peek - 1.7 * Stride, -8.0 * Sway * Stride,
         2.5 * Step.Peek + 2.8 * Sway * Stride).Quaternion());
     RotateJoint(Standing, HeadIndex, FRotator(3.6 * Step.Peek + 1.0 * Stride,
         -7.0 * Step.Peek + 3.3 * Sway * Stride, -7.0 * Step.Peek - 0.8 * Sway * Stride).Quaternion());
@@ -657,8 +658,9 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         if (Side == Step.DoorHand && Step.DoorHandle.IsSet())
         {
             const FVector Reach = (Handle - Shoulder).GetSafeNormal();
-            Target = FMath::Lerp(Target, Handle - Reach * 5.0, FMath::SmoothStep(0.0, 0.8, Step.Peek));
-            HandFacing = FMath::Lerp(HandFacing, Reach, Step.Peek);
+            const FVector WristOffset = Step.bClosingDoor ? Reach * 3.5 + FVector(0.0, 0.0, 3.0) : Reach * 5.0;
+            Target = FMath::Lerp(Target, Handle - WristOffset, FMath::SmoothStep(0.0, 0.8, Step.Peek));
+            HandFacing = FMath::Lerp(HandFacing, Step.bClosingDoor ? Reach * 0.65 + FVector::UpVector : Reach, Step.Peek);
         }
         else if (Side == 1 && Step.Wave > 0.0)
         {
@@ -1245,6 +1247,7 @@ void UPillowStarsCompanion::SetDoorWalkFrame(const FTransform& FloorPose, double
     EntrancePose.Peek = 0.0;
     EntrancePose.Wave = 0.0;
     EntrancePose.DoorHandle.Reset();
+    EntrancePose.bClosingDoor = false;
     for (int32 Side = 0; Side < 2; ++Side)
     {
         const double Sign = Side == 0 ? -1.0 : 1.0;
@@ -1266,7 +1269,7 @@ void UPillowStarsCompanion::SettleWalkFeet()
 
 void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight,
     double PeekAlpha, double WaveAlpha, const TOptional<FVector>& DoorHandle, bool bTurningInPlace,
-    const TOptional<FTransform>& AnticipatedFloor)
+    const TOptional<FTransform>& AnticipatedFloor, bool bClosingDoor)
 {
     if (!bEntering || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TurnStep))
     {
@@ -1379,6 +1382,7 @@ void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, do
         EntrancePose.DoorHand = Floor.InverseTransformPosition(*DoorHandle).Y > 0.0 ? 1 : 0;
     }
     EntrancePose.DoorHandle = DoorHandle.IsSet() && !DoorHandle->ContainsNaN() ? DoorHandle : TOptional<FVector>{};
+    EntrancePose.bClosingDoor = bClosingDoor;
     EntrancePose.StepPhase = (Phase + SwingFoot) * PI;
     SetWorldLocationAndRotation(Floor.GetLocation(), Floor.GetRotation());
     MotionRig->Entrance = EntrancePose;
