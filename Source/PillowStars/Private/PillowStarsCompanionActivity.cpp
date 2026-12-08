@@ -10,7 +10,6 @@ namespace
 {
 const FName BlinkMorph(TEXT("Blink"));
 const FName SmileMorph(TEXT("CompanionSmile"));
-const FName ExcitedMorph(TEXT("CompanionExcited"));
 constexpr float MaxActivityStep = 1.0f / 15.0f;
 constexpr float ReadingStartSeconds = 1.1f;
 constexpr float ReadingEndSeconds = 24.0f;
@@ -48,7 +47,7 @@ void UPillowStarsCompanion::ResetActivity()
 {
     BedActivityTime = 0.0f;
     BedAction = EPillowCompanionBedAction::None;
-    SmileWeight = ExcitedWeight = SmileTarget = ExcitedTarget = 0.0f;
+    SmileWeight = SmileTarget = 0.0f;
     NearbyGestureCooldown = InvitationCooldown = 0.0f;
     bWelcomedUser = bUserNearby = bAnnounceSeatInvitation = false;
     InvitationPoint = FVector::ZeroVector;
@@ -185,7 +184,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     MotionRig->GestureHead = FQuat::Identity;
     MotionRig->GestureWave = 0.0;
     MotionRig->GestureStretch = 0.0;
-    SmileTarget = ExcitedTarget = 0.0f;
+    SmileTarget = 0.0f;
 
     const bool bAvailable = !bEntering && !bResting && !IsTransitioningPose() && BedAction == EPillowCompanionBedAction::None;
     const bool bSeated = bAvailable && !bStanding && CurrentPose == EPillowCompanionPose::Seated;
@@ -301,25 +300,24 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const float Greeting = bWave ? Envelope : 0.0f;
     const float FriendlyCue = static_cast<float>(FMath::Max3(Activity.Invite, Activity.Lean, Activity.Reach));
     const bool bExpressiveTouch = bAutonomous && bPettingNow;
-    SmileTarget = FMath::Max3(Greeting * 0.83f, FriendlyCue * 0.74f, bExpressiveTouch ? 0.72f : 0.0f);
+    SmileTarget = FMath::Max3(Greeting * 0.50f, FriendlyCue * 0.45f, bExpressiveTouch ? 0.52f : 0.0f);
     if (bAutonomous && bSeated && bNearby)
     {
         SmileTarget = FMath::Max(SmileTarget, 0.17f);
     }
-    ExcitedTarget = FMath::Max(Greeting * FMath::SmoothStep(0.18f, 0.80f, Greeting), bExpressiveTouch ? 0.82f : 0.0f);
 }
 
 void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink)
 {
     const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxActivityStep);
     SmileWeight = FMath::FInterpTo(SmileWeight, SmileTarget, Step, 7.5f);
-    ExcitedWeight = FMath::FInterpTo(ExcitedWeight, ExcitedTarget, Step, 9.0f);
     const bool bSleepFace = bResting || BedAction == EPillowCompanionBedAction::Sleep
         || (!bAutonomous && CurrentPose != EPillowCompanionPose::Seated && StepPose != EPillowCompanionPose::Seated);
-    ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, bSleepFace ? 1.0f : Blink, FMath::Max(0.0f, DeltaSeconds), 3.8f);
-    MotionRig->SetMorphTarget(SmileMorph, SmileWeight * (1.0f - ExcitedWeight));
-    MotionRig->SetMorphTarget(ExcitedMorph, ExcitedWeight);
-    MotionRig->SetMorphTarget(BlinkMorph, FMath::Max(ClosedEyes, TouchBlink) * (1.0f - ExcitedWeight));
+    ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, bSleepFace ? 1.0f : 0.0f, FMath::Max(0.0f, DeltaSeconds), 3.8f);
+    // Awake blinks already have their own timing curve. Ease the eyelids only for sustained closure.
+    const float LidClosure = bSleepFace ? ClosedEyes : FMath::Max3(ClosedEyes, Blink, TouchBlink);
+    MotionRig->SetMorphTarget(SmileMorph, SmileWeight * (1.0f - LidClosure));
+    MotionRig->SetMorphTarget(BlinkMorph, LidClosure);
 
     FVector Head, LeftHand, RightHand;
     if (ActivityProps && MotionRig->GetActivityAnchors(Head, LeftHand, RightHand))

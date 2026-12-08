@@ -314,9 +314,7 @@ private:
     float ActivityVolume = 1.0f;
     float BedActivityTime = 0.0f;
     float SmileWeight = 0.0f;
-    float ExcitedWeight = 0.0f;
     float SmileTarget = 0.0f;
-    float ExcitedTarget = 0.0f;
     EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;

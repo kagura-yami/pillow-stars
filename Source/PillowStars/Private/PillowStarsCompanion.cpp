@@ -1849,7 +1849,10 @@ float UPillowStarsCompanion::AdvanceHandReaction(float DeltaSeconds)
     const float Degrees = bPettingReaction ? (bSeated ? 5.0f : 3.0f) : (bSeated ? 8.0f : 4.0f);
     const FQuat Target(HandReactionAxis, FMath::DegreesToRadians(Degrees * Release));
     MotionRig->HeadReaction = FQuat::Slerp(InitialHeadReaction, Target, Attack);
-    return (bPettingReaction ? 0.70f : 1.0f) * Attack * Release;
+    // A stroke keeps its relaxed head tilt after the brief blink ends.
+    return bPettingReaction
+        ? FMath::SmoothStep(0.0f, 0.07f, HandReactionAge) * (1.0f - FMath::SmoothStep(0.095f, 0.21f, HandReactionAge))
+        : Attack * Release;
 }
 
 void UPillowStarsCompanion::ResetHandReaction()
@@ -2050,7 +2053,8 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     }
     ElapsedSeconds += DeltaSeconds;
     const float BlinkTime = FMath::Fmod(ElapsedSeconds, 7.3f);
-    const float Blink = 1.0f - FMath::SmoothStep(0.0f, 0.14f, FMath::Abs(BlinkTime - 6.85f));
+    const float Blink = FMath::SmoothStep(6.74f, 6.82f, BlinkTime)
+        * (1.0f - FMath::SmoothStep(6.86f, 6.99f, BlinkTime));
     const float Rest = 1.0f - FMath::SmoothStep(0.23f, 0.92f, SessionVisibility);
     const float Breath = FMath::Sin(ElapsedSeconds * (2.0f * PI / 10.0f));
     if (UsesAuthoredModel())

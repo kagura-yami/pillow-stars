@@ -70,7 +70,7 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     const FName Smile(TEXT("CompanionSmile"));
     const FName Excited(TEXT("CompanionExcited"));
     const FName Blink(TEXT("Blink"));
-    for (const FName Morph : {Smile, Excited, Blink})
+    for (const FName Morph : {Smile, Blink})
     {
         TestNotNull(FString::Printf(TEXT("The skeletal asset has the %s morph"), *Morph.ToString()),
             Rig->GetSkeletalMeshAsset()->FindMorphTarget(Morph));
@@ -109,6 +109,8 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     const FVector FirstShoe = Rig->GetBoneLocation(LeftFoot);
     float PeakSmile = 0.0f;
     float PeakExcited = 0.0f;
+    float PeakBlink = 0.0f;
+    bool bEyesReopened = false;
     double PeakWave = 0.0;
     double PeakInvitation = 0.0;
     double ShoeTravel = 0.0;
@@ -118,8 +120,11 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     for (int32 Frame = 0; Frame < 320; ++Frame)
     {
         Tick();
+        const float LidClosure = Rig->GetMorphTarget(Blink);
+        PeakBlink = FMath::Max(PeakBlink, LidClosure);
+        bEyesReopened |= PeakBlink > 0.95f && LidClosure < 0.05f;
         PeakWave = FMath::Max(PeakWave, Rig->GestureWave);
-        if (Rig->GestureWave > 0.2)
+        if (Rig->GestureWave > 0.6 && LidClosure < 0.05f)
         {
             PeakSmile = FMath::Max(PeakSmile, Rig->GetMorphTarget(Smile));
             PeakExcited = FMath::Max(PeakExcited, Rig->GetMorphTarget(Excited));
@@ -133,8 +138,9 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
             PatHeight = FMath::Min(PatHeight, FMath::Abs(PatHand.Z - (Mattress.Center.Z + Mattress.HalfExtents.Z)));
         }
     }
-    TestTrue(FString::Printf(TEXT("She starts a smiling, excited wave herself (wave %.2f, smile %.2f, excited %.2f)"),
-        PeakWave, PeakSmile, PeakExcited), PeakWave > 0.8 && PeakSmile > 0.12f && PeakExcited > 0.8f);
+    TestTrue(FString::Printf(TEXT("She starts an open-eyed wave with a gentle smile (wave %.2f, smile %.2f, eye squeeze %.2f)"),
+        PeakWave, PeakSmile, PeakExcited), PeakWave > 0.8 && PeakSmile > 0.30f && PeakSmile <= 0.55f && PeakExcited < 0.01f);
+    TestTrue(TEXT("An awake blink closes and reopens the eyelids without holding a squint"), bEyesReopened);
     TestTrue(FString::Printf(TEXT("She dangles a leg and pats an available spot (wrist %.1f cm from the mattress)"), PatHeight),
         ShoeTravel > 0.5 && bInvited && PeakInvitation > 0.7 && PatHeight < 6.0
         && Companion->GetComponentLocation().Equals(Seat, 0.01));
@@ -170,7 +176,8 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
         Companion->ReactToHandContact(true, Head + FVector(0.0, 0.0, 6.0));
         for (int32 Frame = 0; Frame < 7; ++Frame) { Tick(); }
         TestTrue(TEXT("A stroke on the head produces a warm happy expression"),
-            Rig->GetMorphTarget(Smile) > 0.1f && Rig->GetMorphTarget(Excited) > 0.55f);
+            Rig->GetMorphTarget(Smile) > 0.10f && Rig->GetMorphTarget(Blink) < 0.05f
+            && Rig->GetMorphTarget(Excited) < 0.01f);
     }
 
     Companion->SetRoomBrightness(0.5f);
