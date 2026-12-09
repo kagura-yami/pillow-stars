@@ -1,17 +1,58 @@
 Pillow Stars / 枕边星窗
 
-海浪 / Ocean: Oceanwavescrushing.ogg — Luftrum, CC BY 3.0.
-https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg
-https://creativecommons.org/licenses/by/3.0/
+Sound effects adapted for Pillow Stars from the following Pixabay recordings.
+Prepared as short loops and positional game cues using excerpting, filtering,
+level adjustment, layering, resampling and crossfades. License summary:
+https://pixabay.com/service/license-summary/
 
-溪水 / Brook: Brook sound.ogg — TwoWings, CC BY 3.0.
-https://commons.wikimedia.org/wiki/File:Brook_sound.ogg
-https://creativecommons.org/licenses/by/3.0/
+窗边细雨 / Window rain
+rain_on_window — pillonoise
+https://pixabay.com/sound-effects/household-rain-on-window-77620/
+Rain Sounds Ambience — DRAGON-STUDIO
+https://pixabay.com/sound-effects/nature-rain-sounds-ambience-351115/
 
-夜虫 / Night insects: Ringing cricket winding down.ogg — Jidanni, CC BY-SA 4.0.
-https://commons.wikimedia.org/wiki/File:Ringing_cricket_winding_down.ogg
-https://creativecommons.org/licenses/by-sa/4.0/
-The adapted cricket loop is also provided under CC BY-SA 4.0.
+海浪 / Ocean
+Baltic Sea Beach Waves Distant — SoundReality
+https://pixabay.com/sound-effects/nature-baltic-sea-beach-waves-distant-611955/
+Sea gently lapping waves far away seagulls — JonathanSlatterMusic
+https://pixabay.com/sound-effects/nature-sea-gently-lapping-waves-far-away-seagulls-486892/
 
-Changes to all three recordings: excerpted, filtered, level-adjusted,
-resampled, and crossfaded into stereo loops for the game.
+溪水 / Brook
+Creek Flowing Ambience — Alex_Jauk
+https://pixabay.com/sound-effects/nature-creek-flowing-ambience-216683/
+
+夜虫 / Night insects
+Night Ambience — cclaretc
+https://pixabay.com/sound-effects/nature-night-ambience-17064/
+Night Forest with Frogs and Crickets for Sleep — Eryliaa
+https://pixabay.com/de/sound-effects/natur-night-forest-with-frogs-and-crickets-for-sleep-451153/
+
+林风 / Forest wind
+Windy Forest And Birds Ambience — Alex_Jauk
+https://pixabay.com/sound-effects/nature-windy-forest-and-birds-ambience-211720/
+Sound of Rustling leaves in a light breeze HD — MIGHTUSER
+https://pixabay.com/sound-effects/nature-sound-of-rustling-leaves-in-a-light-breeze-hd-260729/
+
+篝火 / Campfire
+Fire In The Night Forest — SoundReality
+https://pixabay.com/sound-effects/nature-fire-in-the-night-forest-226199/
+
+木门门闩 / Door latch
+Old wooden door with a latch, Opening and closing — STRACHszydło
+https://pixabay.com/sound-effects/film-special-effects-old-wooden-door-with-a-latch-opening-and-closing-544539/
+
+木地板脚步 / Wood footsteps
+Footsteps on wood floor — IENBA
+https://pixabay.com/sound-effects/household-footsteps-on-wood-floor-14735/
+
+梳刷 / Head stroke
+Brushing sweeping hair slow abstract 06 — TRP
+https://pixabay.com/sound-effects/film-special-effects-brushing-sweeping-hair-slow-abstract-06-94366/
+
+布料轻擦 / Cloth touch
+Cloth rub(props sound) — u_9h36r6afbs
+https://pixabay.com/sound-effects/film-special-effects-cloth-rubprops-sound-315887/
+
+翻页 / Page turn
+Page Turns, Book Close — FunWithSound
+https://pixabay.com/sound-effects/household-page-turns-book-close-31535/

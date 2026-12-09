@@ -9,6 +9,7 @@
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
+#include "Sound/SoundWave.h"
 
 #if PLATFORM_ANDROID
 #include "Engine/Engine.h"
@@ -21,10 +22,13 @@ DEFINE_LOG_CATEGORY_STATIC(LogPillowArrival, Log, All);
 namespace
 {
 constexpr double ReachSeconds = 0.92;
+constexpr double UnlatchSeconds = 0.36;
 constexpr double OpenSeconds = 1.42;
 constexpr double PlantSeconds = 0.34;
 constexpr double ClosingReachSeconds = 0.38;
 constexpr double CloseSeconds = 1.12;
+// The closing recording has a brief leaf movement before the latch transient.
+constexpr double CloseCuePhase = PlantSeconds + ClosingReachSeconds + CloseSeconds - 0.27;
 constexpr double WalkSpeed = 84.0;
 constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
@@ -48,6 +52,62 @@ TOptional<double> NearbyGreetingYaw(const FTransform& Floor, const FVector& View
     }
     return Direction.Rotation().Yaw;
 }
+}
+
+void APillowStarsPawn::BuildArrivalAudio(double Unit)
+{
+    if (DoorAudio)
+    {
+        return;
+    }
+    const auto MakeEmitter = [this, Unit](double Radius, double Falloff)
+    {
+        UAudioComponent* Audio = NewObject<UAudioComponent>(this);
+        Audio->SetupAttachment(GetRootComponent());
+        Audio->SetAbsolute(true, true, true);
+        Audio->bAutoActivate = false;
+        Audio->bOverrideAttenuation = true;
+        Audio->AttenuationOverrides.bSpatialize = true;
+        Audio->AttenuationOverrides.AttenuationShapeExtents = FVector(Radius * Unit, 0.0, 0.0);
+        Audio->AttenuationOverrides.FalloffDistance = static_cast<float>(Falloff * Unit);
+        Audio->RegisterComponent();
+        return Audio;
+    };
+    DoorAudio = MakeEmitter(55.0, 560.0);
+    FootstepAudio = MakeEmitter(30.0, 400.0);
+    DoorOpenSound = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_DoorOpen.S_DoorOpen"));
+    DoorCloseSound = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_DoorClose.S_DoorClose"));
+    for (const TCHAR* Path : {
+        TEXT("/Game/PillowStars/Audio/S_FootstepWood1.S_FootstepWood1"),
+        TEXT("/Game/PillowStars/Audio/S_FootstepWood2.S_FootstepWood2"),
+        TEXT("/Game/PillowStars/Audio/S_FootstepWood3.S_FootstepWood3")})
+    {
+        if (USoundWave* Sound = LoadObject<USoundWave>(nullptr, Path))
+        {
+            FootstepSounds.Add(Sound);
+        }
+    }
+}
+
+void APillowStarsPawn::PlayArrivalSound(UAudioComponent* Audio, USoundWave* Sound, const FVector& Location)
+{
+    if (Audio && Sound && Volume > UE_KINDA_SMALL_NUMBER)
+    {
+        Audio->Stop();
+        Audio->SetWorldLocation(Location);
+        Audio->SetVolumeMultiplier(Volume);
+        Audio->SetSound(Sound);
+        Audio->Play();
+    }
+}
+
+void APillowStarsPawn::PlayArrivalFootstep(const TOptional<FVector>& Contact)
+{
+    if (Contact && !FootstepSounds.IsEmpty())
+    {
+        PlayArrivalSound(FootstepAudio, FootstepSounds[DoorArrival.NextFootstepSound], *Contact);
+        DoorArrival.NextFootstepSound = (DoorArrival.NextFootstepSound + 1) % FootstepSounds.Num();
+    }
 }
 
 void APillowStarsPawn::SummonCompanion()
@@ -199,6 +259,7 @@ bool APillowStarsPawn::TryStartDoorArrival()
     Arrival.bWalking = true;
     Arrival.Door = Door;
     DoorArrival = MoveTemp(Arrival);
+    BuildArrivalAudio(Unit);
     if (Panel->IsVisible())
     {
         TogglePanel();
@@ -233,12 +294,17 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     }
     const double Unit = GetWorldSettings()->WorldToMeters * 0.01;
     const double Step = FMath::Clamp(static_cast<double>(DeltaSeconds), 0.0, 0.05);
+    const double PreviousElapsed = Arrival.Elapsed;
     Arrival.Elapsed += Step;
 
     if (Arrival.Phase == EPhase::CrossThreshold)
     {
         // The wrist pushes the first few degrees, then releases as the leaf coasts open.
-        EntranceDoor->SetOpen(PillowStarsDoorway::EntryOpenFraction * FMath::SmoothStep(0.36, OpenSeconds, Arrival.Elapsed));
+        EntranceDoor->SetOpen(PillowStarsDoorway::EntryOpenFraction * FMath::SmoothStep(UnlatchSeconds, OpenSeconds, Arrival.Elapsed));
+        if (PreviousElapsed < UnlatchSeconds && Arrival.Elapsed >= UnlatchSeconds)
+        {
+            PlayArrivalSound(DoorAudio, DoorOpenSound, EntranceDoor->GetHandleLocation());
+        }
         if (Arrival.Elapsed < ReachSeconds)
         {
             const double Reach = FMath::SmoothStep(0.0, 0.34, Arrival.Elapsed)
@@ -248,6 +314,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         }
     }
 
+    const double PreviousPhaseSeconds = Arrival.PhaseSeconds;
     Arrival.PhaseSeconds += Step;
     const auto ChangePhase = [&Arrival](EPhase Phase)
     {
@@ -287,8 +354,12 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         const double Reach = FMath::SmoothStep(0.0, ClosingReachSeconds, ReachTime)
             * (1.0 - FMath::SmoothStep(PillowStarsDoorway::HandDrivenClosingFraction, 0.34, Swing));
         const double Plant = FMath::Min(Arrival.PhaseSeconds / PlantSeconds, 0.99999);
-        Companion->SetDoorEntranceFrame(Arrival.FloorPose, Plant, 0.42, Reach, 0.0, EntranceDoor->GetClosingPalm(),
-            true, Arrival.FloorPose, true);
+        PlayArrivalFootstep(Companion->SetDoorEntranceFrame(Arrival.FloorPose, Plant, 0.42, Reach, 0.0,
+            EntranceDoor->GetClosingPalm(), true, Arrival.FloorPose, true));
+        if (PreviousPhaseSeconds < CloseCuePhase && Arrival.PhaseSeconds >= CloseCuePhase)
+        {
+            PlayArrivalSound(DoorAudio, DoorCloseSound, EntranceDoor->GetHandleLocation());
+        }
         if (ClosingTime >= CloseSeconds)
         {
             Companion->SetDoorEntranceFrame(Arrival.FloorPose, 0.0, 0.0, 0.0, 0.0);
@@ -373,7 +444,8 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
             const FRotator Heading = FMath::RInterpConstantTo(Arrival.FloorPose.Rotator(), HeadingDirection.Rotation(), Step, 115.0);
             Arrival.FloorPose = FTransform(Heading, Next);
         }
-        Companion->SetDoorWalkFrame(Arrival.FloorPose, (Arrival.Travel - Arrival.WalkStartTravel) / Unit, Arrival.Speed / CornerSpeed);
+        PlayArrivalFootstep(Companion->SetDoorWalkFrame(Arrival.FloorPose, (Arrival.Travel - Arrival.WalkStartTravel) / Unit,
+            Arrival.Speed / CornerSpeed));
 
         if (Arrival.Travel >= StopAt - UE_SMALL_NUMBER)
         {
@@ -422,7 +494,7 @@ bool APillowStarsPawn::AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw
     const double BodyStep = WholeStep + FMath::SmoothStep(0.0, 1.0, FMath::Clamp(Progress - WholeStep, 0.0, 1.0));
     Arrival.FloorPose.SetRotation(RotationAt(BodyStep).Quaternion());
     const FTransform FootTarget(RotationAt(WholeStep + 1.0), Arrival.FloorPose.GetLocation());
-    Companion->SetDoorEntranceFrame(Arrival.FloorPose, Step, 0.42, 0.0, 0.0, {}, true, FootTarget);
+    PlayArrivalFootstep(Companion->SetDoorEntranceFrame(Arrival.FloorPose, Step, 0.42, 0.0, 0.0, {}, true, FootTarget));
     if (Turn.Time < EndTime)
     {
         return false;
@@ -436,6 +508,14 @@ bool APillowStarsPawn::AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw
 
 void APillowStarsPawn::CancelDoorArrival()
 {
+    if (DoorAudio)
+    {
+        DoorAudio->Stop();
+    }
+    if (FootstepAudio)
+    {
+        FootstepAudio->Stop();
+    }
     DoorArrival = {};
     EntranceDoor->Hide();
     bAwaitingDoorSummon = false;

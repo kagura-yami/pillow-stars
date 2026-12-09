@@ -62,8 +62,19 @@ constexpr double MaximumPanelScale = DefaultPanelScale * 1.6;
 const FName TintParameter(TEXT("Tint"));
 constexpr float GrabHoldTime = 0.24f;
 constexpr double ControllerReleaseGrace = 0.045;
-constexpr EPillowControl RecordingControls[] = {EPillowControl::Ocean, EPillowControl::Brook, EPillowControl::Crickets};
-const TCHAR* const RecordingAssets[] = {TEXT("S_Ocean"), TEXT("S_Brook"), TEXT("S_Crickets")};
+struct FRecording
+{
+    EPillowControl Control;
+    const TCHAR* Asset;
+};
+
+constexpr FRecording AmbienceRecordings[] = {
+    {EPillowControl::Ocean, TEXT("S_Ocean")},
+    {EPillowControl::Brook, TEXT("S_Brook")},
+    {EPillowControl::Crickets, TEXT("S_Crickets")},
+    {EPillowControl::ForestWind, TEXT("S_ForestWind")},
+    {EPillowControl::Campfire, TEXT("S_Campfire")},
+};
 
 #if PLATFORM_ANDROID
 PillowStarsBedsidePlacement::FTrackingReference GetPlacementTrackingReference(IOpenXRHMD& Hmd)
@@ -223,12 +234,12 @@ void APillowStarsPawn::BeginPlay()
     SetSound(Noise, TEXT("S_WhiteNoise"));
     SetSound(Rain, TEXT("S_Rain"));
     SetSound(Purr, TEXT("S_Purr"));
-    for (const TCHAR* Asset : RecordingAssets)
+    for (const FRecording& Ambience : AmbienceRecordings)
     {
         UAudioComponent* Recording = NewObject<UAudioComponent>(this);
         Recording->bAutoActivate = false;
         Recording->SetupAttachment(GetRootComponent());
-        SetSound(Recording, Asset);
+        SetSound(Recording, Ambience.Asset);
         Recording->RegisterComponent();
         Recordings.Add(Recording);
     }
@@ -1038,7 +1049,9 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::Timer: CycleTimer(); break;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
-    case EPillowControl::Crickets: ToggleRecording(Control); break;
+    case EPillowControl::Crickets:
+    case EPillowControl::ForestWind:
+    case EPillowControl::Campfire: ToggleRecording(Control); break;
     case EPillowControl::Goodnight: EndSession(); break;
     case EPillowControl::Close: TogglePanel(); break;
     default: break;
@@ -1066,7 +1079,9 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Timer: return TimerMinutes > 0;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
-    case EPillowControl::Crickets: return ActiveRecording == Control;
+    case EPillowControl::Crickets:
+    case EPillowControl::ForestWind:
+    case EPillowControl::Campfire: return ActiveRecording == Control;
     default: return false;
     }
 }
@@ -1949,7 +1964,7 @@ void APillowStarsPawn::ToggleRecording(EPillowControl Control)
     ActiveRecording = ActiveRecording == Control ? EPillowControl::None : Control;
     for (int32 Index = 0; Index < Recordings.Num(); ++Index)
     {
-        StartTrack(Recordings[Index], RecordingControls[Index] == ActiveRecording);
+        StartTrack(Recordings[Index], AmbienceRecordings[Index].Control == ActiveRecording);
     }
 }
 
@@ -2067,9 +2082,12 @@ void APillowStarsPawn::EndSession()
 void APillowStarsPawn::SetVolume(float Value)
 {
     Volume = FMath::Clamp(Value, 0.0f, 1.0f);
-    for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get()})
+    for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get(), DoorAudio.Get(), FootstepAudio.Get()})
     {
-        Track->SetVolumeMultiplier(Volume);
+        if (Track)
+        {
+            Track->SetVolumeMultiplier(Volume);
+        }
     }
     for (UAudioComponent* Recording : Recordings)
     {

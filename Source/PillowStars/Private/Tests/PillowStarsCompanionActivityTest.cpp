@@ -12,6 +12,7 @@
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
+#include "Sound/SoundBase.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsCompanionActivityTest, "PillowStars.Companion.Activity",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -43,17 +44,22 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     UStaticMeshComponent* Book = nullptr;
     UWidgetComponent* SleepBubble = nullptr;
     UAudioComponent* SleepVoice = nullptr;
+    UAudioComponent* InteractionAudio = nullptr;
     if (Props)
     {
         for (USceneComponent* Child : Props->GetAttachChildren())
         {
             if (UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Child)) { Book = Mesh; }
             if (UWidgetComponent* Bubble = Cast<UWidgetComponent>(Child)) { SleepBubble = Bubble; }
-            if (UAudioComponent* Voice = Cast<UAudioComponent>(Child)) { SleepVoice = Voice; }
+            if (UAudioComponent* Audio = Cast<UAudioComponent>(Child))
+            {
+                if (Audio->GetFName() == TEXT("PillowCompanionFoley")) { InteractionAudio = Audio; }
+                else { SleepVoice = Audio; }
+            }
         }
     }
-    if (!TestTrue(TEXT("The rig, reading book and sleep cues are registered"), Rig && Rig->GetSkeletalMeshAsset()
-        && Book && Book->GetStaticMesh() && SleepBubble && SleepVoice && SleepVoice->GetSound()))
+    if (!TestTrue(TEXT("The rig, props and local audio sources are registered"), Rig && Rig->GetSkeletalMeshAsset()
+        && Book && Book->GetStaticMesh() && SleepBubble && SleepVoice && SleepVoice->GetSound() && InteractionAudio))
     {
         Owner->Destroy();
         return false;
@@ -75,6 +81,10 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     {
         Companion->Advance(0.05f, Viewer);
         Rig->RefreshBoneTransforms();
+    };
+    const auto HasInteractionSound = [InteractionAudio](FName Name)
+    {
+        return InteractionAudio->GetSound() && InteractionAudio->GetSound()->GetFName() == Name;
     };
 
     const FTransform DoorFloor = FTransform::Identity;
@@ -147,10 +157,22 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     if (TestTrue(TEXT("The seated companion exposes her head to touch"), Companion->GetHandContactTargets(Head, Chest)))
     {
         Companion->ReactToHandContact(true, Head + FVector(0.0, 0.0, 6.0));
+        TestTrue(TEXT("A head stroke starts spatial brushing audio at the head with session volume"),
+            HasInteractionSound(TEXT("S_PetStroke")) && InteractionAudio->GetComponentLocation().Equals(Head, 0.01)
+            && FMath::IsNearlyEqual(InteractionAudio->VolumeMultiplier, 0.55f * 0.72f));
         for (int32 Frame = 0; Frame < 7; ++Frame) { Tick(); }
         TestTrue(TEXT("A stroke on the head produces a warm happy expression"),
             Rig->GetMorphTarget(Smile) > 0.10f && Rig->GetMorphTarget(Blink) < 0.05f
             && Rig->GetMorphTarget(Excited) < 0.01f);
+        Companion->GetHandContactTargets(Head, Chest);
+        Companion->ReactToHandContact(false, Chest);
+        TestTrue(TEXT("An immediate second touch keeps the active brushing clip"), HasInteractionSound(TEXT("S_PetStroke")));
+
+        for (int32 Frame = 0; Frame < 45; ++Frame) { Tick(); }
+        Companion->GetHandContactTargets(Head, Chest);
+        Companion->ReactToHandContact(false, Chest);
+        TestTrue(TEXT("A later torso poke uses the cloth sound at the chest"),
+            HasInteractionSound(TEXT("S_ClothTouch")) && InteractionAudio->GetComponentLocation().Equals(Chest, 0.01));
     }
 
     Companion->SetRoomBrightness(0.5f);
@@ -204,6 +226,16 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     Companion->SetPillowOccluder({});
     TestTrue(TEXT("Removing the pillow keeps the mattress mask active"), UsesPillowMask(Book, 0.0f) && UsesPillowMask(Rig, 0.0f));
 
+    TestFalse(TEXT("The book stays quiet while the opening pose settles"), HasInteractionSound(TEXT("S_PageTurn")));
+    for (int32 Frame = 0; Frame < 155 && !HasInteractionSound(TEXT("S_PageTurn")); ++Frame) { Tick(); }
+    TestTrue(TEXT("Sustained reading starts an individual page sound at the visible book"),
+        HasInteractionSound(TEXT("S_PageTurn")) && Book->IsVisible()
+        && InteractionAudio->GetComponentLocation().Equals(Book->GetComponentLocation(), 0.01));
+    Companion->SetActivityContext(Mattress, false, 0.0f);
+    Tick();
+    TestTrue(TEXT("Muting the page sound leaves the reading prop visible"), !InteractionAudio->IsPlaying() && Book->IsVisible());
+    Companion->SetActivityContext(Mattress, false, 0.55f);
+
     Companion->SetRoomBrightness(0.0f);
     Tick();
     TestTrue(TEXT("A fully dark room puts the book away and returns her to awake rest"),
@@ -241,7 +273,7 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
 
     Companion->Clear();
     TestTrue(TEXT("Removing the companion clears the book and both sleep cues"),
-        !Book->IsVisible() && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
+        !Book->IsVisible() && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying() && !InteractionAudio->IsPlaying());
 
     Companion->Place(Seat, FVector::ForwardVector);
     const FPillowStarsBedOccluder EdgeMattress{FVector(-75.0, 0.0, 39.0), FVector::ForwardVector, FVector(85.0, 92.0, 11.0)};

@@ -96,6 +96,8 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::Ocean: return LOCTEXT("Ocean", "海浪");
     case EPillowControl::Brook: return LOCTEXT("Brook", "溪水");
     case EPillowControl::Crickets: return LOCTEXT("Crickets", "夜虫");
+    case EPillowControl::ForestWind: return LOCTEXT("ForestWind", "林风");
+    case EPillowControl::Campfire: return LOCTEXT("Campfire", "篝火");
     case EPillowControl::Timer: return Session.IsValid() ? Session->GetTimerLabel() : FText::GetEmpty();
     case EPillowControl::Goodnight: return LOCTEXT("Goodnight", "晚安");
     case EPillowControl::Close: return LOCTEXT("Close", "收起");

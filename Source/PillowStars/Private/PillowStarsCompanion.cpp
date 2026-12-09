@@ -1266,14 +1266,15 @@ bool UPillowStarsCompanion::BeginDoorEntrance(const FTransform& FloorPose, const
     return true;
 }
 
-void UPillowStarsCompanion::SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction)
+TOptional<FVector> UPillowStarsCompanion::SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction)
 {
     if (!bEntering || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TravelCm))
     {
-        return;
+        return {};
     }
 
     const FTransform Floor(FaceViewer(FloorPose.GetUnitAxis(EAxis::X)), FloorPose.GetLocation());
+    const double PreviousCycle = EntrancePose.bWalking ? EntrancePose.WalkCycle : WalkStartPhase;
     const double Cycle = WalkStartPhase + FMath::Max(0.0, TravelCm) / WalkCycleCm;
     if (!EntrancePose.bWalking || Cycle < EntrancePose.WalkCycle)
     {
@@ -1299,6 +1300,21 @@ void UPillowStarsCompanion::SetDoorWalkFrame(const FTransform& FloorPose, double
         TargetFootLift[Side] = 0.0;
     }
     SetWorldLocationAndRotation(Floor.GetLocation(), Floor.GetRotation());
+    if (Cycle > PreviousCycle)
+    {
+        static const FName ShoeBones[]{FName(TEXT("J_Bip_L_Foot")), FName(TEXT("J_Bip_R_Foot"))};
+        for (int32 Side = 0; Side < UE_ARRAY_COUNT(WalkFootTiming); ++Side)
+        {
+            const double Touch = WalkFootTiming[Side].Touch / WalkClipFrames;
+            if (FMath::FloorToInt(Cycle - Touch) > FMath::FloorToInt(PreviousCycle - Touch))
+            {
+                FVector Contact = MotionRig->GetBoneLocation(ShoeBones[Side]);
+                Contact.Z = Floor.GetLocation().Z;
+                return Contact;
+            }
+        }
+    }
+    return {};
 }
 
 void UPillowStarsCompanion::SettleWalkFeet()
@@ -1310,13 +1326,13 @@ void UPillowStarsCompanion::SettleWalkFeet()
     }
 }
 
-void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight,
+TOptional<FVector> UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight,
     double PeekAlpha, double WaveAlpha, const TOptional<FVector>& DoorHandle, bool bTurningInPlace,
     const TOptional<FTransform>& AnticipatedFloor, bool bClosingDoor)
 {
     if ((!bEntering && !bStanding) || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TurnStep))
     {
-        return;
+        return {};
     }
     const bool bWasWalking = EntrancePose.bWalking;
     SettleWalkFeet();
@@ -1324,6 +1340,9 @@ void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, do
     const double Progress = FMath::Max(0.0, TurnStep);
     const int32 Step = FMath::FloorToInt(Progress);
     const double Phase = Progress - Step;
+    const int32 PreviousStep = EntranceStep;
+    const int32 PreviousSwingFoot = SwingFoot;
+    const double PreviousPhase = EntrancePose.StepPhase / PI - PreviousSwingFoot;
     const auto ShoeYaw = [](const FQuat& Heading, int32 Side)
     {
         return Heading * FRotator(0.0, Side == 0 ? -4.0 : 4.0, 0.0).Quaternion();
@@ -1429,6 +1448,12 @@ void UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, do
     EntrancePose.StepPhase = (Phase + SwingFoot) * PI;
     SetWorldLocationAndRotation(Floor.GetLocation(), Floor.GetRotation());
     MotionRig->Entrance = EntrancePose;
+    if (Moving > UE_SMALL_NUMBER && !bChangedMode && PreviousStep != INDEX_NONE && PreviousPhase < TouchDown
+        && ((Step == PreviousStep && Phase >= TouchDown) || Step == PreviousStep + 1))
+    {
+        return EntrancePose.Feet[PreviousSwingFoot];
+    }
+    return {};
 }
 
 void UPillowStarsCompanion::BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed)
@@ -1812,6 +1837,12 @@ void UPillowStarsCompanion::ReactToHandContact(bool bPetting, const FVector& Con
     InitialHeadReaction = MotionRig->HeadReaction;
     bPettingReaction = bPetting;
     HandReactionAge = 0.0f;
+    const bool bClothContact = !bPetting
+        && FVector::DistSquared(ContactWorldPosition, ChestCenter) < FVector::DistSquared(ContactWorldPosition, HeadCenter);
+    if (ActivityProps && !bResting && (bPetting || bClothContact))
+    {
+        ActivityProps->PlayTouchSound(bPetting, bPetting ? HeadCenter : ChestCenter, ActivityVolume);
+    }
 }
 
 float UPillowStarsCompanion::AdvanceHandReaction(float DeltaSeconds)
@@ -1931,6 +1962,10 @@ void UPillowStarsCompanion::SetSessionFade(float Visibility)
         if (bResting)
         {
             ResetHandReaction();
+            if (ActivityProps)
+            {
+                ActivityProps->StopInteractionAudio();
+            }
             UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion entered its resting pose before fade completion."));
         }
     }
@@ -1992,6 +2027,10 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     }
     if (!bViewerTracked)
     {
+        if (ActivityProps)
+        {
+            ActivityProps->StopInteractionAudio();
+        }
         UpdateVisibility();
         return;
     }

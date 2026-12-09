@@ -15,9 +15,9 @@ TOOLS = unreal.AssetToolsHelpers.get_asset_tools()
 GRAPH = unreal.MaterialEditingLibrary
 
 
-def import_asset(filename, folder, name):
+def import_asset(filename, folder, name, media_directory=MEDIA):
     task = unreal.AssetImportTask()
-    task.set_editor_property("filename", str(MEDIA / filename))
+    task.set_editor_property("filename", str(media_directory / filename))
     task.set_editor_property("destination_path", folder)
     task.set_editor_property("destination_name", name)
     task.set_editor_property("automated", True)
@@ -133,6 +133,8 @@ def create_celestial_star_material():
 
 def create_recordings():
     for name in ("S_Ocean", "S_Brook", "S_Crickets"):
+        if LIBRARY.does_asset_exist(f"{AUDIO}/{name}"):
+            continue
         sound = import_asset(name + ".wav", AUDIO, name)
         sound.set_editor_property("sound_asset_compression_type", unreal.SoundAssetCompressionType.PCM)
         sound.set_editor_property("looping", True)
@@ -188,6 +190,8 @@ def create():
     create_input_assets()
 
     for name in ["S_WhiteNoise", "S_Rain", "S_Purr", "S_Goodnight"]:
+        if name == "S_Rain" and LIBRARY.does_asset_exist(f"{AUDIO}/{name}"):
+            continue
         sound = import_asset(name + ".wav", AUDIO, name)
         sound.set_editor_property("sound_asset_compression_type", unreal.SoundAssetCompressionType.PCM)
         sound.set_editor_property("looping", name != "S_Goodnight")

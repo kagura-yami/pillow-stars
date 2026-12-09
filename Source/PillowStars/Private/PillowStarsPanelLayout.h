@@ -31,6 +31,8 @@ enum class EPillowControl : uint8
     CompanionSupine,
     CompanionSide,
     CompanionProne,
+    ForestWind,
+    Campfire,
 };
 
 struct FPillowControlBounds
@@ -62,11 +64,13 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::MoonScene,      532,  63, 157,  70},
     {EPillowControl::Constellations, 728,  63, 148,  70},
     {EPillowControl::Meteors,        891,  63, 163,  70},
-    {EPillowControl::Rain,            25, 157, 157,  70},
-    {EPillowControl::Noise,          194, 157, 157,  70},
-    {EPillowControl::Ocean,          363, 157, 157,  70},
-    {EPillowControl::Brook,          532, 157, 157,  70},
-    {EPillowControl::Crickets,       701, 157, 157,  70},
+    {EPillowControl::Rain,            25, 157, 112,  70},
+    {EPillowControl::Noise,          146, 157, 112,  70},
+    {EPillowControl::Ocean,          267, 157, 112,  70},
+    {EPillowControl::Brook,          388, 157, 112,  70},
+    {EPillowControl::Crickets,       509, 157, 112,  70},
+    {EPillowControl::ForestWind,     630, 157, 112,  70},
+    {EPillowControl::Campfire,       751, 157, 112,  70},
     {EPillowControl::Companion,      870, 157,  89,  70},
     {EPillowControl::BedsidePlacement, 963, 157, 91,  70},
     {EPillowControl::BedsideLower,   224,   8,  82,  39},

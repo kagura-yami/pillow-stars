@@ -127,6 +127,9 @@ private:
     bool TryStartDoorArrival();
     void AdvanceDoorArrival(float DeltaSeconds, const FVector& Viewer);
     bool AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw, bool bClearToTurn = true);
+    void BuildArrivalAudio(double Unit);
+    void PlayArrivalSound(UAudioComponent* Audio, USoundWave* Sound, const FVector& Location);
+    void PlayArrivalFootstep(const TOptional<FVector>& Contact);
     void CancelDoorArrival();
     void UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
         bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose = nullptr,
@@ -220,6 +223,11 @@ private:
     UPROPERTY() TObjectPtr<UAudioComponent> Noise;
     UPROPERTY() TObjectPtr<UAudioComponent> Rain;
     UPROPERTY() TObjectPtr<UAudioComponent> Purr;
+    UPROPERTY() TObjectPtr<UAudioComponent> DoorAudio;
+    UPROPERTY() TObjectPtr<UAudioComponent> FootstepAudio;
+    UPROPERTY() TObjectPtr<USoundWave> DoorOpenSound;
+    UPROPERTY() TObjectPtr<USoundWave> DoorCloseSound;
+    UPROPERTY() TArray<TObjectPtr<USoundWave>> FootstepSounds;
     UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Recordings;
     UPROPERTY() TObjectPtr<UMaterialInterface> TintMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PreviewShade;
@@ -314,6 +322,7 @@ private:
         double WalkStartTravel = 0.0;
         double Speed = 0.0;
         double PhaseSeconds = 0.0;
+        int32 NextFootstepSound = 0;
         EPhase Phase = EPhase::CrossThreshold;
         bool bWalking = false;
         bool bDoorRetired = false;

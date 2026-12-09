@@ -40,7 +40,7 @@
 
 星空模式会间隔播放几颗安静的流星，也可以立即手动播放一轮。路径采用双子座流星雨的辐射点，流星从辐射区向外划过，尾迹渐隐。星座连线默认关闭。
 
-「房间透视」控制现实画面的合成强度，范围为 0% 到 100%，默认 100% 使用原生透视。0% 隐去透视画面。陪伴角色随滑块一起调暗，在低亮度保留轮廓。各场景有独立的星月光效。「音量」控制应用内所有声音。三种环境录音互相淡入淡出，可以和细雨、白噪音、陪伴呼噜声搭配。录音署名随 APK 分发，详情见 `Content/AudioCredits/ATTRIBUTION.txt`。
+「房间透视」控制现实画面的合成强度，范围为 0% 到 100%，默认 100% 使用原生透视。0% 隐去透视画面。陪伴角色随滑块一起调暗，在低亮度保留轮廓。各场景有独立的星月光效。「音量」控制应用内所有声音。海浪、溪水、夜虫、林风和篝火可相互切换并淡入淡出，也可以叠加窗边细雨、白噪音和陪伴呼噜声。门闩、木地板脚步、抚摸和翻页声从动作发生的位置传来。录音署名随 APK 分发，详见 `Content/AudioCredits/ATTRIBUTION.txt`。
 
 ## 开发
 
@@ -100,7 +100,9 @@ gh release view "v$Version" --json url,isDraft,assets
 
 ### 资源与桌面回归
 
-音效和面板字体由 `Scripts/GenerateMedia.py` 生成。`Scripts/CreateAssets.py` 创建星点材质和 XR 输入映射。更新资源时，用 `UnrealEditor-Cmd.exe` 启动项目并传入 `-run=pythonscript -script=绝对路径/CreateAssets.py -AllowCommandletAudio -NullRHI -Unattended`。
+白噪音、呼噜声、晚安提示音和面板字体由 `Scripts/GenerateMedia.py` 生成。`Scripts/CreateAssets.py` 创建星点材质和 XR 输入映射。更新资源时，用 `UnrealEditor-Cmd.exe` 启动项目并传入 `-run=pythonscript -script=绝对路径/CreateAssets.py -AllowCommandletAudio -NullRHI -Unattended`。
+
+更新录制音效时，运行 `python Scripts/PrepareSoundPack.py "音效.zip 的完整路径"`，然后用同样的编辑器参数执行 `Scripts/ImportSoundPack.py`。原始录音由本地 ZIP 提供，工程使用裁剪、混音和淡入淡出处理后的音效。
 
 编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙坐姿和躺姿的睁眼、合眼版本。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
 

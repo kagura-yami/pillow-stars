@@ -24,6 +24,9 @@ const FColor PagePalette[SurfaceCount] = {FColor::FromHex(TEXT("80545E")), FColo
     FColor::FromHex(TEXT("EBD2B0")), FColor::FromHex(TEXT("9D7E6A"))};
 const FVector2D SleepCanvas(142.0, 78.0);
 constexpr float SleepVoiceGain = 0.80f;
+constexpr float FirstPageTurnSeconds = 5.5f;
+constexpr float PageTurnInterval = 8.0f;
+constexpr float PageTurnGain = 0.72f;
 const FSlateRoundedBoxBrush Cloud(FLinearColor(FColor::FromHex(TEXT("333044"))), 30.0f,
     FLinearColor(FColor::FromHex(TEXT("756C88"))), 1.2f);
 const FSlateRoundedBoxBrush Puff(FLinearColor(FColor::FromHex(TEXT("655E75"))), 7.0f);
@@ -185,15 +188,58 @@ void UPillowStarsCompanionProps::Build()
     SleepBubble->SetSlateWidget(Canvas);
     SleepBubble->RegisterComponent();
 
-    SleepBreath = NewObject<UAudioComponent>(Owner);
-    SleepBreath->SetupAttachment(this);
+    const auto MakeSpatialAudio = [Owner, this](FName Name, float Radius, float Falloff)
+    {
+        UAudioComponent* Audio = NewObject<UAudioComponent>(Owner, Name);
+        Audio->SetupAttachment(this);
+        Audio->bAutoActivate = false;
+        Audio->bOverrideAttenuation = true;
+        Audio->AttenuationOverrides.bSpatialize = true;
+        Audio->AttenuationOverrides.AttenuationShapeExtents = FVector(Radius, 0.0, 0.0);
+        Audio->AttenuationOverrides.FalloffDistance = Falloff;
+        Audio->RegisterComponent();
+        return Audio;
+    };
+    SleepBreath = MakeSpatialAudio(TEXT("PillowSleepBreath"), 35.0f, 170.0f);
     SleepBreath->SetSound(LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_CompanionSleep.S_CompanionSleep")));
-    SleepBreath->bAutoActivate = false;
-    SleepBreath->bOverrideAttenuation = true;
-    SleepBreath->AttenuationOverrides.bSpatialize = true;
-    SleepBreath->AttenuationOverrides.AttenuationShapeExtents = FVector(35.0, 0.0, 0.0);
-    SleepBreath->AttenuationOverrides.FalloffDistance = 170.0f;
-    SleepBreath->RegisterComponent();
+    InteractionAudio = MakeSpatialAudio(TEXT("PillowCompanionFoley"), 30.0f, 145.0f);
+    HeadStroke = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_PetStroke.S_PetStroke"));
+    ClothTouch = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_ClothTouch.S_ClothTouch"));
+    PageTurn = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_PageTurn.S_PageTurn"));
+    NextPageTurnSeconds = FirstPageTurnSeconds;
+}
+
+void UPillowStarsCompanionProps::PlayInteractionSound(USoundWave* Sound, const FVector& Position, float Gain, float Volume)
+{
+    if (!InteractionAudio || !Sound || Volume <= UE_KINDA_SMALL_NUMBER)
+    {
+        return;
+    }
+    StopInteractionAudio();
+    InteractionGain = Gain;
+    InteractionAudio->SetSound(Sound);
+    InteractionAudio->SetWorldLocation(Position);
+    InteractionAudio->SetVolumeMultiplier(Volume * Gain);
+    InteractionAudio->Play();
+}
+
+void UPillowStarsCompanionProps::PlayTouchSound(bool bHeadStroke, const FVector& Position, float Volume)
+{
+    USoundWave* Sound = bHeadStroke ? HeadStroke.Get() : ClothTouch.Get();
+    if (!Sound || TouchSoundCooldown > 0.0f || Volume <= UE_KINDA_SMALL_NUMBER)
+    {
+        return;
+    }
+    PlayInteractionSound(Sound, Position, bHeadStroke ? 0.72f : 0.58f, Volume);
+    TouchSoundCooldown = FMath::Max(0.85f, Sound->GetDuration() + 0.08f);
+}
+
+void UPillowStarsCompanionProps::StopInteractionAudio()
+{
+    if (InteractionAudio && InteractionAudio->IsPlaying())
+    {
+        InteractionAudio->Stop();
+    }
 }
 
 void UPillowStarsCompanionProps::SetBedOccluders(const FPillowStarsBedOccluder& Bed, const FPillowStarsBedOccluder& Pillow,
@@ -240,8 +286,9 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     }
 
     const FVector Across = (RightHand - LeftHand).GetSafeNormal2D();
-    const bool bShowBook = bReading && !bSleeping && Brightness > UE_KINDA_SMALL_NUMBER && !Head.ContainsNaN() && !LeftHand.ContainsNaN()
-        && !RightHand.ContainsNaN() && FVector::DistSquared2D(LeftHand, RightHand) > FMath::Square(7.0);
+    const bool bShowBook = Book && Book->GetStaticMesh() && bReading && !bSleeping && Brightness > UE_KINDA_SMALL_NUMBER
+        && !Head.ContainsNaN() && !LeftHand.ContainsNaN() && !RightHand.ContainsNaN()
+        && FVector::DistSquared2D(LeftHand, RightHand) > FMath::Square(7.0);
     if (Book)
     {
         Book->SetVisibility(bShowBook);
@@ -260,6 +307,41 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
                 {
                     BookMaterials[Index]->SetVectorParameterValue(TintParameter, FLinearColor(PagePalette[Index]) * Gain);
                 }
+            }
+        }
+    }
+
+    TouchSoundCooldown = FMath::Max(0.0f, TouchSoundCooldown - DeltaSeconds);
+    if (bShowBook)
+    {
+        NextPageTurnSeconds -= DeltaSeconds;
+        if (NextPageTurnSeconds <= 0.0f)
+        {
+            PlayInteractionSound(PageTurn.Get(), Book->GetComponentLocation(), PageTurnGain, Volume);
+            NextPageTurnSeconds = PageTurnInterval;
+        }
+    }
+    else
+    {
+        NextPageTurnSeconds = FirstPageTurnSeconds;
+    }
+    if (InteractionAudio && InteractionAudio->IsPlaying())
+    {
+        const bool bPageSound = InteractionAudio->GetSound() == PageTurn.Get();
+        if (Volume <= UE_KINDA_SMALL_NUMBER || (bPageSound && !bShowBook))
+        {
+            StopInteractionAudio();
+        }
+        else
+        {
+            if (bPageSound)
+            {
+                InteractionAudio->SetWorldLocation(Book->GetComponentLocation());
+            }
+            const float Level = Volume * InteractionGain;
+            if (!FMath::IsNearlyEqual(InteractionAudio->VolumeMultiplier, Level))
+            {
+                InteractionAudio->SetVolumeMultiplier(Level);
             }
         }
     }
@@ -330,6 +412,9 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
 
 void UPillowStarsCompanionProps::Clear()
 {
+    StopInteractionAudio();
+    TouchSoundCooldown = 0.0f;
+    NextPageTurnSeconds = FirstPageTurnSeconds;
     if (SleepBreath)
     {
         SleepBreath->Stop();

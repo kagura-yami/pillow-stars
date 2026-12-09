@@ -274,7 +274,7 @@ struct FPillowStarsPanelTestAccess
 
     static bool HasRecordings(const APillowStarsPawn& Pawn)
     {
-        return Pawn.Recordings.Num() == 3 && Algo::AllOf(Pawn.Recordings, [](const UAudioComponent* Recording)
+        return Pawn.Recordings.Num() == 5 && Algo::AllOf(Pawn.Recordings, [](const UAudioComponent* Recording)
         {
             return Recording && Recording->Sound;
         });
@@ -1028,6 +1028,13 @@ bool FCheckDesktopSession::Update()
         PanelTest::Click(*Pawn, Origin, EPillowControl::Brook);
         Check->TestFalse(TEXT("Switching recording deselects the previous recording"), Pawn->IsControlSelected(EPillowControl::Ocean));
         Check->TestTrue(TEXT("Brook ambience can be selected"), Pawn->IsControlSelected(EPillowControl::Brook));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::ForestWind);
+        Check->TestTrue(TEXT("The forest wind replaces the selected brook track"),
+            Pawn->IsControlSelected(EPillowControl::ForestWind) && !Pawn->IsControlSelected(EPillowControl::Brook));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Campfire);
+        Check->TestTrue(TEXT("A campfire can replace the forest wind"),
+            Pawn->IsControlSelected(EPillowControl::Campfire) && !Pawn->IsControlSelected(EPillowControl::ForestWind));
+        Check->TestTrue(TEXT("All ambience controls fit the panel"), CapturePreview(*Player, TEXT("Ambience.png")));
 
         Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
         Check->TestTrue(TEXT("Both seated companion meshes load at runtime"), PanelTest::HasAuthoredCompanion(*Pawn));

@@ -79,8 +79,9 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     const auto Walk = [&](double Distance)
     {
         const FTransform Floor(FVector(Distance, 0.0, 0.0));
-        Companion->SetDoorWalkFrame(Floor, Distance, 1.0);
+        const TOptional<FVector> Contact = Companion->SetDoorWalkFrame(Floor, Distance, 1.0);
         Tick();
+        return Contact;
     };
     const FVector Handle(33.0, 26.0, 106.0);
     Companion->SetDoorEntranceFrame(FTransform::Identity, 0.0, 0.0, 1.0, 0.0, Handle);
@@ -117,12 +118,18 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         FVector2D WristSwing;
     };
     TArray<FWalkSample> Samples;
+    int32 WalkContacts = 0;
+    bool bWalkContactsOnFloor = true;
     FBox PelvisBounds(ForceInit);
     FBox2D WristBounds(ForceInit);
     for (int32 Frame = 0; Frame <= 2 * FramesPerCycle; ++Frame)
     {
         const double TravelCm = Travel + CycleCm * Frame / FramesPerCycle;
-        Walk(TravelCm);
+        if (const TOptional<FVector> Contact = Walk(TravelCm))
+        {
+            ++WalkContacts;
+            bWalkContactsOnFloor &= FMath::IsNearlyZero(Contact->Z) && FMath::Abs(Contact->X - TravelCm) < 70.0;
+        }
         if (Frame >= WarmupFrames)
         {
             const FWalkSample Sample{{Rig->GetBoneLocation(LeftFoot), Rig->GetBoneLocation(RightFoot)}, Rig->GetBoneLocation(Hips),
@@ -181,6 +188,9 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     // The room route can approach the mattress from the opposite direction of the eventual seat.
     const double TurnDistance = Travel + 2.0 * CycleCm;
     const FVector TurnCenter(TurnDistance, 0.0, 0.0);
+    TestTrue(TEXT("Two recorded gait cycles emit four floor contacts for audio"), WalkContacts == 4 && bWalkContactsOnFloor);
+    TestFalse(TEXT("An unchanged walk frame does not emit another contact"),
+        Companion->SetDoorWalkFrame(FTransform(TurnCenter), TurnDistance, 1.0).IsSet());
     for (int32 Frame = 0; Frame < 22; ++Frame)
     {
         Companion->SetDoorEntranceFrame(FTransform(TurnCenter), 0.0, 0.0, 0.0, 0.0);
@@ -189,6 +199,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     double MinimumWidth = TNumericLimits<double>::Max();
     double MaximumHeadingJump = 0.0;
     double PriorHeading = Companion->GetComponentRotation().Yaw;
+    int32 TurnContacts = 0;
     for (int32 Frame = 0; Frame <= 126; ++Frame)
     {
         const double Progress = Frame / 126.0;
@@ -197,7 +208,10 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         const auto HeadingAt = [](double Fraction) { return 104.0 * FMath::SmoothStep(0.0, 1.0, Fraction); };
         const FTransform Floor(FRotator(0.0, HeadingAt(Progress), 0.0), TurnCenter);
         const FTransform Plant(FRotator(0.0, HeadingAt(PlantProgress), 0.0), TurnCenter);
-        Companion->SetDoorEntranceFrame(Floor, LogicalStep, 0.42, 0.0, 0.0, {}, true, Plant);
+        if (const TOptional<FVector> Contact = Companion->SetDoorEntranceFrame(Floor, LogicalStep, 0.42, 0.0, 0.0, {}, true, Plant))
+        {
+            TurnContacts += FMath::IsNearlyZero(Contact->Z);
+        }
         Tick();
         const FVector Between = Rig->GetBoneLocation(RightFoot) - Rig->GetBoneLocation(LeftFoot);
         MinimumWidth = FMath::Min(MinimumWidth, Between | Companion->GetRightVector());
@@ -209,6 +223,7 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         MinimumWidth > 8.0);
     TestTrue(FString::Printf(TEXT("The turn has no heading snap (%.1f degrees max per frame)"), MaximumHeadingJump),
         MaximumHeadingJump < 4.5 && FMath::Abs(FMath::FindDeltaAngleDegrees(PriorHeading, 104.0)) < 4.0);
+    TestEqual(TEXT("Each of the three turning steps emits one floor contact for audio"), TurnContacts, 3);
     TestTrue(TEXT("The standing rig keeps the bed mask through the walk and turn"), HasBedMask());
 
     Companion->FinishEntranceStanding();
