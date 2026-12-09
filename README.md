@@ -26,6 +26,8 @@
 | 读取房间与扫描 | OS 6 开发包中点「召唤」读取已有房间。点「空间扫描」授权并打开系统扫描 |  |
 
 真机没有可用的床位时，点「召唤」会显示「选位中」。从床外指向床沿，把光点调到床面高度，看到「点击确认位置」后再短按扳机或捏合。
+
+面板上方的「场景」「声音」「陪伴」可以直接切换。用握把或「按住移动」区域拖动面板，食指扳机和捏合用来选择。陪伴页可选角色、召唤、收回和重新定位床沿。
 | 给角色发指令 | 指向角色并按扳机或捏合，松开后从头边气泡选「坐一会」「一起躺」「换个睡姿」或「打招呼」 | 鼠标点击角色，再选气泡 |
 | 与陪伴互动 | 在头显里开启手部追踪。用手掌或指尖在头顶轻扫，或伸出食指轻戳头部、胸前 |  |
 | 结束 | 面板「晚安」，或按住 B／Y 约一秒 | Esc |
@@ -107,6 +109,10 @@ gh release view "v$Version" --json url,isDraft,assets
 编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙坐姿和躺姿的睁眼、合眼版本。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
 
 更新骨骼动画时，用 `blender -b --python Scripts/BakeCompanionMotion.py -- <VRM路径> Saved/VRMCompanion/Motion` 导出共享骨架和三段动画，然后用相同的 UE 命令行参数执行 `ImportCompanionMotion.py`。导入脚本检查材质、单位、朝向和片段接点。
+
+个人角色从拥有使用授权的 VRM 0 文件导入。先生成维多利亚的参考骨架和动画，再运行 `blender -b --python Scripts/PrepareAvatarRig.py -- <VRM路径> Saved/AvatarRoster/Eku`。其余角色使用 `Lime`、`Chiffon`、`Chocolat` 作为输出目录，之后执行 `ImportLocalAvatars.py`。个人角色位于 Git 忽略的 `Content/PillowStars/LocalAvatars`，可以在编辑器中选择。
+
+使用 `BuildPico4.ps1 -IncludeLocalAvatars` 或 `BuildSpacePro.ps1 -IncludeLocalAvatars` 构建个人测试包。输出在 `Artifacts/Personal`。默认构建使用公开版的资源范围，并输出到 `Artifacts/Android`。
 
 导入录音前运行 `python Scripts/PrepareAmbience.py`，需要 FFmpeg 和 NumPy。APK 中的录音可离线播放。
 

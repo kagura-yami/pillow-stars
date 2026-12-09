@@ -10,28 +10,37 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SCanvas.h"
-#include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "PillowStarsPanel"
 
 namespace
 {
-const FLinearColor Ink(FColor::FromHex(TEXT("CFD1D5")));
-const FLinearColor SecondaryInk(FColor::FromHex(TEXT("9CA1AC")));
-const FLinearColor WarmInk(FColor::FromHex(TEXT("E9CDAD")));
-const FSlateRoundedBoxBrush Row(FLinearColor(FColor::FromHex(TEXT("1A1C22"))), 19.0f);
-const FSlateRoundedBoxBrush Handle(FLinearColor(FColor::FromHex(TEXT("262932"))), 18.0f);
-const FSlateRoundedBoxBrush Hover(FLinearColor(FColor::FromHex(TEXT("313542"))), 12.0f);
-const FSlateRoundedBoxBrush Down(FLinearColor(FColor::FromHex(TEXT("4B4138"))), 12.0f);
-const FSlateRoundedBoxBrush Choice(FLinearColor(FColor::FromHex(TEXT("302B29"))), 12.0f);
-const FSlateRoundedBoxBrush Accent(FLinearColor(FColor::FromHex(TEXT("BE9D7B"))), 2.0f);
-const FSlateRoundedBoxBrush Grip(FLinearColor(FColor::FromHex(TEXT("9FA3AF"))), 2.0f);
-const FSlateRoundedBoxBrush SliderTrack(FLinearColor(FColor::FromHex(TEXT("555962"))), 4.0f);
-const FSlateRoundedBoxBrush SliderFill(FLinearColor(FColor::FromHex(TEXT("AE9378"))), 4.0f);
-const FSlateRoundedBoxBrush SliderThumb(FLinearColor(FColor::FromHex(TEXT("E0C6A9"))), 10.0f);
+const FLinearColor Ink(FColor::FromHex(TEXT("EBECF1")));
+const FLinearColor SecondaryInk(FColor::FromHex(TEXT("AFB4C3")));
+const FLinearColor WarmInk(FColor::FromHex(TEXT("F2D7B6")));
+const FLinearColor OnPrimary(FColor::FromHex(TEXT("251E19")));
+const FSlateRoundedBoxBrush Surface(FLinearColor(FColor::FromHex(TEXT("171920"))), 24.0f);
+const FSlateRoundedBoxBrush Divider(FLinearColor(FColor::FromHex(TEXT("30333F"))), 1.0f);
+const FSlateRoundedBoxBrush ControlSurface(FLinearColor(FColor::FromHex(TEXT("242731"))), 11.0f);
+const FSlateRoundedBoxBrush Hover(FLinearColor(FColor::FromHex(TEXT("373B48"))), 11.0f);
+const FSlateRoundedBoxBrush Down(FLinearColor(FColor::FromHex(TEXT("49404B"))), 11.0f);
+const FSlateRoundedBoxBrush Choice(FLinearColor(FColor::FromHex(TEXT("46382F"))), 11.0f);
+const FSlateRoundedBoxBrush ChoiceHover(FLinearColor(FColor::FromHex(TEXT("544337"))), 11.0f);
+const FSlateRoundedBoxBrush Primary(FLinearColor(FColor::FromHex(TEXT("D0AD88"))), 11.0f);
+const FSlateRoundedBoxBrush PrimaryHover(FLinearColor(FColor::FromHex(TEXT("EACEAB"))), 11.0f);
+const FSlateRoundedBoxBrush PrimaryDown(FLinearColor(FColor::FromHex(TEXT("B89372"))), 11.0f);
+const FSlateRoundedBoxBrush Grip(FLinearColor(FColor::FromHex(TEXT("A6ABBA"))), 2.0f);
+const FSlateRoundedBoxBrush SliderTrack(FLinearColor(FColor::FromHex(TEXT("505563"))), 4.0f);
+const FSlateRoundedBoxBrush SliderFill(FLinearColor(FColor::FromHex(TEXT("C09975"))), 4.0f);
+const FSlateRoundedBoxBrush SliderThumb(FLinearColor(FColor::FromHex(TEXT("E8CAAA"))), 10.0f);
 const FSlateRoundedBoxBrush ActiveThumb(FLinearColor(FColor::FromHex(TEXT("FAE4CB"))), 10.0f);
 const FSlateNoResource Empty;
+
+bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
+{
+    return Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsPlacingCompanion();
+}
 }
 
 FSlateFontInfo SPillowStarsPanel::Font(int32 Size) const
@@ -43,16 +52,15 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
 {
     switch (Control)
     {
-    case EPillowControl::Move:
-        if (const APillowStarsPawn* Pawn = Session.Get())
-        {
-            FText Hint = Pawn->GetCompanionPlacementHint();
-            if (!Hint.IsEmpty())
-            {
-                return Hint;
-            }
-        }
-        return LOCTEXT("Move", "按住移动");
+    case EPillowControl::Move: return LOCTEXT("Move", "按住移动");
+    case EPillowControl::PageScene: return LOCTEXT("PageScene", "场景");
+    case EPillowControl::PageAudio: return LOCTEXT("PageAudio", "声音");
+    case EPillowControl::PageCompanion: return LOCTEXT("PageCompanion", "陪伴");
+    case EPillowControl::AvatarVictoria: return LOCTEXT("AvatarVictoria", "维多利亚");
+    case EPillowControl::AvatarEku: return LOCTEXT("AvatarEku", "Eku");
+    case EPillowControl::AvatarLime: return LOCTEXT("AvatarLime", "Lime");
+    case EPillowControl::AvatarChiffon: return LOCTEXT("AvatarChiffon", "Chiffon");
+    case EPillowControl::AvatarChocolat: return LOCTEXT("AvatarChocolat", "Chocolat");
     case EPillowControl::NightScene: return LOCTEXT("NightScene", "夜间");
     case EPillowControl::Stars: return LOCTEXT("Stars", "星空");
     case EPillowControl::RainScene: return LOCTEXT("RainScene", "雨夜");
@@ -70,12 +78,12 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
             }
             if (Pawn->IsCompanionOn())
             {
-                return LOCTEXT("CompanionSummoned", "已召唤");
+                return LOCTEXT("DismissCompanion", "收回");
             }
         }
         return LOCTEXT("SummonCompanion", "召唤");
     case EPillowControl::BedsidePlacement: return Session.IsValid() && Session->IsPlacingCompanion()
-        ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "床侧");
+        ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "选床沿");
     case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");
     case EPillowControl::BedsideHigher: return LOCTEXT("RaiseBedside", "升高");
     case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
@@ -107,90 +115,71 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
 
 TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
 {
-    const auto GetBrush = [WeakSession = Session, Control]() -> const FSlateBrush*
+    const bool bTab = Control == EPillowControl::PageScene || Control == EPillowControl::PageAudio
+        || Control == EPillowControl::PageCompanion;
+    const auto GetBrush = [WeakSession = Session, Control, bTab]() -> const FSlateBrush*
     {
         const APillowStarsPawn* Pawn = WeakSession.Get();
+        if (Pawn && UsesPrimaryStyle(*Pawn, Control))
+        {
+            if (Pawn->IsControlPressed(Control))
+            {
+                return &PrimaryDown;
+            }
+            return Pawn->IsControlHovered(Control) ? &PrimaryHover : &Primary;
+        }
         if (Pawn && Pawn->IsControlPressed(Control))
         {
             return &Down;
+        }
+        if (Pawn && Pawn->IsControlSelected(Control))
+        {
+            return Pawn->IsControlHovered(Control) ? &ChoiceHover : &Choice;
         }
         if (Pawn && Pawn->IsControlHovered(Control))
         {
             return &Hover;
         }
-        if (Control == EPillowControl::Move)
-        {
-            return Pawn && Pawn->IsPlacingCompanion() ? &Choice : &Handle;
-        }
-        if (PillowPanelLayout::IsCompanionPoseControl(Control))
-        {
-            return Pawn && Pawn->IsControlSelected(Control) ? &Choice : &Handle;
-        }
-        return Pawn && Pawn->IsControlSelected(Control) ? static_cast<const FSlateBrush*>(&Choice) : &Empty;
+        return bTab || Control == EPillowControl::Close ? static_cast<const FSlateBrush*>(&Empty) : &ControlSurface;
     };
 
     if (Control == EPillowControl::Move)
     {
-        return SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
+        return SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0).HAlign(HAlign_Center).VAlign(VAlign_Center)
         [
-            SNew(SBox)
-            .WidthOverride_Lambda([WeakSession = Session]()
-            {
-                const APillowStarsPawn* Pawn = WeakSession.Get();
-                return FOptionalSize(Pawn && Pawn->IsPlacingCompanion() ? 295.0f : 230.0f);
-            })
-            .HeightOverride(39)
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 13, 0)
             [
-                SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0).HAlign(HAlign_Center).VAlign(VAlign_Center)
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 15, 0)
-                    [
-                        SNew(SBox).WidthOverride(31).HeightOverride(4)
-                        [ SNew(SBorder).BorderImage(&Grip).Padding(0) ]
-                    ]
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [
-                        SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); }).Font(Font(19))
-                        .ColorAndOpacity_Lambda([WeakSession = Session]() -> FSlateColor
-                        {
-                            const APillowStarsPawn* Pawn = WeakSession.Get();
-                            return Pawn && Pawn->IsPlacingCompanion() ? WarmInk : SecondaryInk;
-                        })
-                    ]
-                ]
+                SNew(SBox).WidthOverride(29).HeightOverride(4)
+                [ SNew(SBorder).BorderImage(&Grip).Padding(0) ]
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+            [
+                SNew(STextBlock).Text(GetControlLabel(Control)).Font(Font(21)).ColorAndOpacity(SecondaryInk)
             ]
         ];
     }
 
-    return SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0)
+    return SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0).HAlign(HAlign_Center).VAlign(VAlign_Center)
     [
-        SNew(SOverlay)
-        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0, 0, 0, 4)
-        [
-            SNew(STextBlock)
-            .Text_Lambda([this, Control] { return GetControlLabel(Control); })
-            .Font(Font(Control == EPillowControl::Companion ? 20 : 26))
-            .ColorAndOpacity_Lambda([WeakSession = Session, Control]() -> FSlateColor
+        SNew(STextBlock)
+        .Text_Lambda([this, Control] { return GetControlLabel(Control); })
+        .Font(Font(bTab ? 24 : 26))
+        .ColorAndOpacity_Lambda([WeakSession = Session, Control, bTab]() -> FSlateColor
+        {
+            if (const APillowStarsPawn* Pawn = WeakSession.Get())
             {
-                const APillowStarsPawn* Pawn = WeakSession.Get();
-                if (Pawn && (Pawn->IsControlSelected(Control) || Pawn->IsControlPressed(Control)))
+                if (UsesPrimaryStyle(*Pawn, Control))
+                {
+                    return OnPrimary;
+                }
+                if (Pawn->IsControlSelected(Control))
                 {
                     return WarmInk;
                 }
-                return Control == EPillowControl::Close ? SecondaryInk : Ink;
-            })
-        ]
-        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0, 0, 0, 7)
-        [
-            SNew(SBox).WidthOverride(21).HeightOverride(3)
-            .Visibility_Lambda([WeakSession = Session, Control]
-            {
-                const APillowStarsPawn* Pawn = WeakSession.Get();
-                return Pawn && Pawn->IsControlSelected(Control) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
-            })
-            [ SNew(SBorder).BorderImage(&Accent).Padding(0) ]
-        ]
+            }
+            return bTab || Control == EPillowControl::Close ? SecondaryInk : Ink;
+        })
     ];
 }
 
@@ -254,17 +243,22 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         FPaths::ProjectContentDir() / TEXT("Fonts/PillowSans.otf"), EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
 
     TSharedRef<SCanvas> Canvas = SNew(SCanvas);
-    Canvas->AddSlot().Position(FVector2D(16, 54)).Size(FVector2D(688, 88))
-    [ SNew(SBorder).BorderImage(&Row).Padding(0) ];
-    Canvas->AddSlot().Position(FVector2D(713, 54)).Size(FVector2D(351, 88))
-    [ SNew(SBorder).BorderImage(&Row).Padding(0) ];
-    Canvas->AddSlot().Position(FVector2D(16, 148)).Size(FVector2D(1048, 88))
-    [ SNew(SBorder).BorderImage(&Row).Padding(0) ];
-    for (const int32 X : {16, 363, 714})
+    Canvas->AddSlot().Position(FVector2D::ZeroVector).Size(PillowPanelLayout::Size)
+    [ SNew(SBorder).BorderImage(&Surface).Padding(0) ];
+    for (const int32 Y : {81, 301})
     {
-        Canvas->AddSlot().Position(FVector2D(X, 245)).Size(FVector2D(340, 82))
-        [ SNew(SBorder).BorderImage(&Row).Padding(0) ];
+        Canvas->AddSlot().Position(FVector2D(26, Y)).Size(FVector2D(1028, 2))
+        [ SNew(SBorder).BorderImage(&Divider).Padding(0) ];
     }
+    Canvas->AddSlot().Position(FVector2D(266, 99)).Size(FVector2D(2, 144))
+    [
+        SNew(SBorder).BorderImage(&Divider).Padding(0)
+        .Visibility_Lambda([WeakSession = Session]
+        {
+            const APillowStarsPawn* Pawn = WeakSession.Get();
+            return Pawn && Pawn->GetPanelPage() == EPillowPanelPage::Audio ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+        })
+    ];
 
     for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
     {
@@ -279,6 +273,17 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
             [ PillowPanelLayout::IsSlider(Control) ? MakeSlider(Bounds) : MakeControl(Control) ]
         ];
     }
+
+    Canvas->AddSlot().Position(FVector2D(29, 258)).Size(FVector2D(462, 38))
+    [
+        SNew(STextBlock).Font(Font(22)).ColorAndOpacity(WarmInk).Visibility(EVisibility::HitTestInvisible)
+        .Text_Lambda([WeakSession = Session]
+        {
+            const APillowStarsPawn* Pawn = WeakSession.Get();
+            return Pawn && Pawn->GetPanelPage() == EPillowPanelPage::Companion
+                ? Pawn->GetCompanionPlacementHint() : FText::GetEmpty();
+        })
+    ];
 
     ChildSlot
     [

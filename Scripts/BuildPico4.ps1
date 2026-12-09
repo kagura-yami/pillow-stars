@@ -3,10 +3,16 @@ param(
     [Parameter(Mandatory)]
     [string]$EngineRoot,
 
-    [string]$ProjectRoot = (Join-Path $PSScriptRoot '..')
+    [string]$ProjectRoot = (Join-Path $PSScriptRoot '..'),
+
+    [switch]$IncludeLocalAvatars
 )
 
 $ErrorActionPreference = 'Stop'
+if ($IncludeLocalAvatars) {
+    & (Join-Path $PSScriptRoot 'BuildSpacePro.ps1') -ProjectRoot $ProjectRoot -EngineRoot $EngineRoot -Target Pico4 -IncludeLocalAvatars
+    return
+}
 $projectRootPath = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $engineRootPath = (Resolve-Path -LiteralPath $EngineRoot).ProviderPath
 $projectFile = Join-Path $projectRootPath 'PillowStars.uproject'

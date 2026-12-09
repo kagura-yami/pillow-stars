@@ -82,6 +82,7 @@ public:
     bool IsCompanionLying() const;
     bool IsBedTooSmallForLying() const { return bBedTooSmallForLying; }
     bool IsControlVisible(EPillowControl Control) const;
+    EPillowPanelPage GetPanelPage() const { return PanelPage; }
     FText GetCompanionPlacementHint() const;
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
@@ -136,6 +137,8 @@ private:
         bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
     void UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds);
     void CancelPanelPointer();
+    void SetPanelPage(EPillowPanelPage Page);
+    void SelectCompanionAvatar(EPillowControl Control);
     void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
     void ActivateControl(EPillowControl Control);
@@ -266,7 +269,6 @@ private:
     FCompanionHit PressedCompanionTarget;
     bool bDragging = false;
     bool bGrabHasPose = false;
-    float HeldSeconds = 0.0f;
     FVector GrabStartPosition = FVector::ZeroVector;
     FVector GrabOffset = FVector::ZeroVector;
     double GrabDistance = 0.0;
@@ -279,6 +281,10 @@ private:
     bool bSimulatorRoom = false;
     bool bTriedTrackedHandAssets = false;
     EPillowScene Scene = EPillowScene::Stars;
+    EPillowPanelPage PanelPage = EPillowPanelPage::Scene;
+    EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
+    TSet<EPillowControl> AvailableAvatars;
+    FText AvatarSelectionError;
     EPillowControl ActiveRecording = EPillowControl::None;
     bool bConstellations = false;
     bool bNoise = false;

@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
     [string]$ProjectRoot = 'C:\Dev\Projects\PillowStars',
-    [string]$EngineRoot = 'C:\Apps\UE\UE_5.6'
+    [string]$EngineRoot = 'C:\Apps\UE\UE_5.6',
+    [switch]$IncludeLocalAvatars,
+    [ValidateSet('SpacePro', 'Pico4')][string]$Target = 'SpacePro'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,8 +21,19 @@ if (!$projectVersion) {
     throw 'ProjectVersion was missing from Config\DefaultGame.ini.'
 }
 
-$staging = Join-Path $ProjectRoot 'Intermediate\SpacePro\arm64'
-$archive = Join-Path $ProjectRoot "Artifacts\Android\SpacePro\$projectVersion"
+$localContent = Join-Path $ProjectRoot 'Content\PillowStars\LocalAvatars'
+if ($IncludeLocalAvatars) {
+    if (!(Get-ChildItem -LiteralPath $localContent -Filter 'CompanionRig.uasset' -File -Recurse -ErrorAction SilentlyContinue)) {
+        throw "Import companion models into $localContent before making a personal build."
+    }
+    $staging = Join-Path $ProjectRoot "Intermediate\LocalAvatars\$Target"
+    $archive = Join-Path $ProjectRoot "Artifacts\Personal\$Target\$projectVersion"
+}
+else {
+    $staging = Join-Path $ProjectRoot "Intermediate\$Target\arm64"
+    $archive = if ($Target -eq 'SpacePro') { Join-Path $ProjectRoot "Artifacts\Android\SpacePro\$projectVersion" }
+        else { Join-Path $ProjectRoot "Artifacts\Android\$projectVersion" }
+}
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 Copy-Item -LiteralPath $projectFile -Destination $staging -Force
 
@@ -38,22 +51,38 @@ foreach ($directory in @('Config', 'Source', 'Content')) {
             throw "Copy destination cannot use a reparse point at $path."
         }
     }
-    & robocopy $source $destination /MIR /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+    $exclude = if ($directory -eq 'Content' -and !$IncludeLocalAvatars) { @('/XD', $localContent) } else { @() }
+    & robocopy $source $destination /MIR /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP @exclude
     if ($LASTEXITCODE -gt 7) {
         throw "Copy failed for $directory with robocopy status $LASTEXITCODE."
     }
 }
 
-$platformSettings = Get-Content -LiteralPath (Join-Path $ProjectRoot 'Config\Variants\SpacePro\AndroidEngine.ini') -Raw
-$platformSettings += "`r`n[/Script/AndroidRuntimeSettings.AndroidRuntimeSettings]`r`nVersionDisplayName=$projectVersion-spacepro`r`n"
-Set-Content -LiteralPath (Join-Path $staging 'Config\Android\AndroidEngine.ini') -Value $platformSettings -Encoding UTF8
-Add-Content -LiteralPath (Join-Path $staging 'Config\DefaultGame.ini') -Value "`r`n[PillowStars.OS6]`r`nEnabled=True`r`n" -Encoding UTF8
+$stagedGameConfig = Join-Path $staging 'Config\DefaultGame.ini'
+if ($IncludeLocalAvatars) {
+    $publicRule = '+DirectoriesToNeverCook=(Path="/Game/PillowStars/LocalAvatars")'
+    if (!$projectSettings.Contains($publicRule)) { throw 'Missing LocalAvatars packaging configuration.' }
+    Set-Content -LiteralPath $stagedGameConfig -Encoding utf8NoBOM -Value (
+        $projectSettings.Replace($publicRule, '+DirectoriesToAlwaysCook=(Path="/Game/PillowStars/LocalAvatars")'))
+}
+
+$stagedAndroidConfig = Join-Path $staging 'Config\Android\AndroidEngine.ini'
+if ($Target -eq 'SpacePro') {
+    $platformSettings = Get-Content -LiteralPath (Join-Path $ProjectRoot 'Config\Variants\SpacePro\AndroidEngine.ini') -Raw
+    $variant = if ($IncludeLocalAvatars) { 'spacepro-personal' } else { 'spacepro' }
+    $platformSettings += "`r`n[/Script/AndroidRuntimeSettings.AndroidRuntimeSettings]`r`nVersionDisplayName=$projectVersion-$variant`r`n"
+    Set-Content -LiteralPath $stagedAndroidConfig -Value $platformSettings -Encoding UTF8
+    Add-Content -LiteralPath $stagedGameConfig -Value "`r`n[PillowStars.OS6]`r`nEnabled=True`r`n" -Encoding UTF8
+}
+elseif ($IncludeLocalAvatars) {
+    Add-Content -LiteralPath $stagedAndroidConfig -Value "`r`n[/Script/AndroidRuntimeSettings.AndroidRuntimeSettings]`r`nVersionDisplayName=$projectVersion-personal`r`n" -Encoding UTF8
+}
 
 $stagedProject = Join-Path $staging $projectName
 & $automationTool BuildCookRun "-project=$stagedProject" -nop4 -targetplatform=Android -cookflavor=ASTC `
     -clientconfig=Development -build -cook -stage -pak -package -archive "-archivedirectory=$archive" `
     -unattended -utf8output -NoCompileUAT '-UbtArgs=-NoUBA -MaxParallelActions=3'
 if ($LASTEXITCODE -ne 0) {
-    throw "Space Pro APK build failed with status $LASTEXITCODE."
+    throw "$Target APK build failed with status $LASTEXITCODE."
 }
-Get-ChildItem -LiteralPath $archive -Filter '*.apk' -File
+Get-ChildItem -LiteralPath $archive -Filter '*.apk' -File -Recurse

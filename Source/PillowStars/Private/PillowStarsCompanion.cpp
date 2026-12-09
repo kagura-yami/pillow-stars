@@ -44,13 +44,8 @@ constexpr TCHAR AwakePosePath[] = TEXT("/Game/PillowStars/Companion/SeatedOpen.S
 constexpr TCHAR RestPosePath[] = TEXT("/Game/PillowStars/Companion/SeatedClosed.SeatedClosed");
 constexpr TCHAR LyingAwakePath[] = TEXT("/Game/PillowStars/Companion/LyingOpen.LyingOpen");
 constexpr TCHAR LyingRestPath[] = TEXT("/Game/PillowStars/Companion/LyingClosed.LyingClosed");
-constexpr TCHAR MotionRigPath[] = TEXT("/Game/PillowStars/Companion/Motion/CompanionRig.CompanionRig");
-constexpr TCHAR NaturalWalkPath[] = TEXT("/Game/PillowStars/Companion/Motion/NaturalWalk.NaturalWalk");
-const TCHAR* const PoseClipPaths[] = {
-    TEXT("/Game/PillowStars/Companion/Motion/SeatToBack.SeatToBack"),
-    TEXT("/Game/PillowStars/Companion/Motion/BackToSide.BackToSide"),
-    TEXT("/Game/PillowStars/Companion/Motion/SideToProne.SideToProne")
-};
+constexpr TCHAR DefaultMotionFolder[] = TEXT("/Game/PillowStars/Companion/Motion");
+const TCHAR* const PoseClipNames[] = {TEXT("SeatToBack"), TEXT("BackToSide"), TEXT("SideToProne")};
 const FLinearColor CloudColor(0.115f, 0.087f, 0.069f);
 const FLinearColor FaceColor(0.18f, 0.135f, 0.101f);
 const FLinearColor EyeColor(0.018f, 0.011f, 0.009f);
@@ -82,6 +77,43 @@ constexpr double WalkClipFrames = 39.0;
 constexpr double SoleClearance = 0.38;
 constexpr double HipRecoveryCmPerSecond = 16.0;
 constexpr double FloorCorrectionBlendCm = 0.55;
+
+struct FCompanionMotionAssets
+{
+    USkeletalMesh* Mesh = nullptr;
+    TArray<TObjectPtr<UAnimSequence>> Clips;
+    UAnimSequence* Walk = nullptr;
+};
+
+bool LoadCompanionMotion(const FString& Folder, FCompanionMotionAssets& Assets, bool bRequireWalk)
+{
+    const auto PathFor = [&Folder](const TCHAR* Asset)
+    {
+        return Folder / FString::Printf(TEXT("%s.%s"), Asset, Asset);
+    };
+    Assets.Mesh = LoadObject<USkeletalMesh>(nullptr, *PathFor(TEXT("CompanionRig")), nullptr, LOAD_NoWarn);
+    if (!Assets.Mesh || !Assets.Mesh->FindMorphTarget(BlinkMorph))
+    {
+        return false;
+    }
+    const auto LoadClip = [&Assets, &PathFor](const TCHAR* Name) -> UAnimSequence*
+    {
+        UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, *PathFor(Name), nullptr, LOAD_NoWarn);
+        return Clip && Clip->GetSkeleton() == Assets.Mesh->GetSkeleton() && Clip->GetPlayLength() > UE_KINDA_SMALL_NUMBER
+            ? Clip : nullptr;
+    };
+    for (const TCHAR* Name : PoseClipNames)
+    {
+        UAnimSequence* Clip = LoadClip(Name);
+        if (!Clip)
+        {
+            return false;
+        }
+        Assets.Clips.Add(Clip);
+    }
+    Assets.Walk = LoadClip(TEXT("NaturalWalk"));
+    return Assets.Walk || !bRequireWalk;
+}
 
 double ViewerPartRetreatWeight(int32 Part)
 {
@@ -287,7 +319,11 @@ void UPillowStarsCompanionRig::FindContactBones()
     const FReferenceSkeleton& Skeleton = GetSkeletalMeshAsset()->GetRefSkeleton();
     ReferencePose.SetNum(Skeleton.GetNum());
     Parents.SetNum(Skeleton.GetNum());
+    Subtrees.Reset();
     Subtrees.SetNum(Skeleton.GetNum());
+    HeadChildren.Reset();
+    UpperBodyBones.Reset();
+    HeadAndNeckBones.Reset();
     const auto BuildLimb = [&](const TCHAR* Side, const TCHAR* Upper, const TCHAR* Lower, const TCHAR* End,
         const TCHAR* Extension)
     {
@@ -1111,7 +1147,12 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
     }
 
     BuildMotionRig();
+    RebuildAuthoredMaterials();
+}
 
+void UPillowStarsCompanion::RebuildAuthoredMaterials()
+{
+    AuthoredMaterials.Reset();
     TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Instances;
     UMeshComponent* PoseMeshes[] = {AwakePose, RestPose, LyingAwakePose, LyingRestPose, MotionRig};
     for (UMeshComponent* Pose : PoseMeshes)
@@ -1120,6 +1161,7 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
         {
             continue;
         }
+        Pose->EmptyOverrideMaterials();
         for (int32 Index = 0; Index < Pose->GetNumMaterials(); ++Index)
         {
             UMaterialInterface* Material = Pose->GetMaterial(Index);
@@ -1142,30 +1184,17 @@ void UPillowStarsCompanion::BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMe
 
 void UPillowStarsCompanion::BuildMotionRig()
 {
-    USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, MotionRigPath, nullptr, LOAD_NoWarn);
-    if (!Mesh || !Mesh->FindMorphTarget(BlinkMorph))
+    FCompanionMotionAssets Assets;
+    if (!LoadCompanionMotion(DefaultMotionFolder, Assets, false))
     {
         return;
     }
 
-    for (const TCHAR* Path : PoseClipPaths)
-    {
-        UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, Path, nullptr, LOAD_NoWarn);
-        if (!Clip || Clip->GetSkeleton() != Mesh->GetSkeleton() || Clip->GetPlayLength() <= UE_KINDA_SMALL_NUMBER)
-        {
-            PoseClips.Reset();
-            return;
-        }
-        PoseClips.Add(Clip);
-    }
-    NaturalWalk = LoadObject<UAnimSequence>(nullptr, NaturalWalkPath, nullptr, LOAD_NoWarn);
-    if (NaturalWalk && (NaturalWalk->GetSkeleton() != Mesh->GetSkeleton() || NaturalWalk->GetPlayLength() <= UE_KINDA_SMALL_NUMBER))
-    {
-        NaturalWalk = nullptr;
-    }
+    PoseClips = MoveTemp(Assets.Clips);
+    NaturalWalk = Assets.Walk;
     MotionRig = NewObject<UPillowStarsCompanionRig>(GetOwner());
     MotionRig->SetupAttachment(AuthoredPivot);
-    MotionRig->SetSkeletalMeshAsset(Mesh);
+    MotionRig->SetSkeletalMeshAsset(Assets.Mesh);
     // Bed fit and render visibility both use the measured endpoint envelopes.
     SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
     LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
@@ -1185,6 +1214,32 @@ void UPillowStarsCompanion::BuildMotionRig()
     ActivityProps->RegisterComponent();
     ActivityProps->Build();
     UE_LOG(LogPillowStarsCompanion, Display, TEXT("Loaded the companion motion rig and all three pose transitions."));
+}
+
+bool UPillowStarsCompanion::SetAvatarRig(const FString& AssetFolder)
+{
+    const bool bDefaultAvatar = AssetFolder.IsEmpty();
+    FCompanionMotionAssets Assets;
+    if (!MotionRig || !LoadCompanionMotion(bDefaultAvatar ? FString(DefaultMotionFolder) : AssetFolder, Assets, !bDefaultAvatar))
+    {
+        return false;
+    }
+
+    Clear();
+    ActiveClip = nullptr;
+    PoseClips = MoveTemp(Assets.Clips);
+    NaturalWalk = Assets.Walk;
+    MotionRig->SetSkeletalMesh(Assets.Mesh, true);
+    MotionRig->FindContactBones();
+    const FBox BodyEnvelope = SeatedBounds + LyingBounds;
+    const FBox RenderEnvelope = bDefaultAvatar ? BodyEnvelope
+        : BodyEnvelope + FBox(FVector(-110.0, -85.0, -80.0), FVector(110.0, 85.0, 110.0));
+    MotionRig->SetAuthoredMotionBounds(RenderEnvelope.ExpandBy(FVector(MaximumSpineRetreat, MaximumSpineRetreat, 16.0)));
+    RebuildAuthoredMaterials();
+    ApplyRoomLighting();
+    UpdateBedOcclusion(true);
+    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Selected companion rig %s."), *Assets.Mesh->GetPathName());
+    return true;
 }
 
 bool UPillowStarsCompanion::SupportsPose(EPillowCompanionPose Pose) const

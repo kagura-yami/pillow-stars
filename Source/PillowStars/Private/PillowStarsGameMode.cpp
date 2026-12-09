@@ -14,6 +14,7 @@
 #include "PillowStarsSceneScan.h"
 #include "PillowStarsSky.h"
 #include "PillowStarsTrackedHand.h"
+#include "Algo/Find.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/InputComponent.h"
@@ -28,6 +29,7 @@
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
 #include "MotionControllerComponent.h"
 #include "OpenXRBlueprintFunctionLibrary.h"
 #include "Sound/SoundWave.h"
@@ -60,7 +62,6 @@ constexpr double MaximumPanelDistance = 310.0;
 constexpr double MinimumPanelScale = DefaultPanelScale * 0.65;
 constexpr double MaximumPanelScale = DefaultPanelScale * 1.6;
 const FName TintParameter(TEXT("Tint"));
-constexpr float GrabHoldTime = 0.24f;
 constexpr double ControllerReleaseGrace = 0.045;
 struct FRecording
 {
@@ -74,6 +75,19 @@ constexpr FRecording AmbienceRecordings[] = {
     {EPillowControl::Crickets, TEXT("S_Crickets")},
     {EPillowControl::ForestWind, TEXT("S_ForestWind")},
     {EPillowControl::Campfire, TEXT("S_Campfire")},
+};
+
+struct FLocalAvatar
+{
+    EPillowControl Control;
+    const TCHAR* Folder;
+};
+
+constexpr FLocalAvatar LocalAvatars[] = {
+    {EPillowControl::AvatarEku, TEXT("/Game/PillowStars/LocalAvatars/Eku")},
+    {EPillowControl::AvatarLime, TEXT("/Game/PillowStars/LocalAvatars/Lime")},
+    {EPillowControl::AvatarChiffon, TEXT("/Game/PillowStars/LocalAvatars/Chiffon")},
+    {EPillowControl::AvatarChocolat, TEXT("/Game/PillowStars/LocalAvatars/Chocolat")},
 };
 
 #if PLATFORM_ANDROID
@@ -221,6 +235,14 @@ void APillowStarsPawn::BeginPlay()
     BuildSky();
     Atmosphere->Build(bOS6Preview ? 1.8f : 1.0f);
     Companion->Build();
+    AvailableAvatars.Add(EPillowControl::AvatarVictoria);
+    for (const FLocalAvatar& Avatar : LocalAvatars)
+    {
+        if (FPackageName::DoesPackageExist(FString(Avatar.Folder) / TEXT("CompanionRig")))
+        {
+            AvailableAvatars.Add(Avatar.Control);
+        }
+    }
     CompanionDialogue->Build();
     PointerMaterial = MakeTint(Tint(TEXT("C7C8CA")));
     PointerDot = AddPart(GetRootComponent(), Sphere, FVector::ZeroVector, FVector(0.9), FRotator::ZeroRotator, PointerMaterial);
@@ -723,11 +745,10 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     Hit.bOnPlane = true;
     Hit.bOnPanel = Hit.Pixel.X >= 0.0 && Hit.Pixel.Y >= 0.0
         && Hit.Pixel.X < PillowPanelLayout::Size.X && Hit.Pixel.Y < PillowPanelLayout::Size.Y;
-    Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel);
-    if (!IsControlVisible(Hit.Control))
+    if (Hit.bOnPanel)
     {
-        Hit.Control = EPillowControl::None;
-        Hit.bOnPanel = false;
+        Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel, PanelPage,
+            [this](EPillowControl Control) { return IsControlVisible(Control); });
     }
     return Hit;
 }
@@ -846,11 +867,11 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         }
         bSeatTargeted = false;
     }
-    if (bPressed && !bPanelPressActive && Hit.bOnPanel)
+    if (bPressed && !bPanelPressActive && Hit.bOnPanel
+        && (bImmediateGrab || Hit.Control != EPillowControl::None))
     {
         bPanelPressActive = true;
         PressedControl = bImmediateGrab ? EPillowControl::Move : Hit.Control;
-        HeldSeconds = 0.0f;
         GrabDistance = Hit.Distance;
         GrabStartPosition = Controls->GetComponentLocation();
         bGrabHasPose = TrackingPose != nullptr;
@@ -870,12 +891,8 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     {
         SetSliderValue(PressedControl, PillowPanelLayout::SliderFraction(PressedControl, Hit.Pixel.X));
     }
-    if (bPanelPressActive && !bSliding && !bPressed && !bReleased)
-    {
-        HeldSeconds += DeltaSeconds;
-    }
     if (bPanelPressActive && !bSliding && !bDragging && !bReleased
-        && (bImmediateGrab || PressedControl == EPillowControl::Move || HeldSeconds >= GrabHoldTime))
+        && (bImmediateGrab || PressedControl == EPillowControl::Move))
     {
         bDragging = true;
         UE_LOG(LogPillowPanel, Display, TEXT("Bedside panel grab started (%s)."), bGrabHasPose ? TEXT("tracked pose") : TEXT("ray"));
@@ -1024,11 +1041,61 @@ void APillowStarsPawn::SetBedsideTargetReady(bool bReady)
     }
 }
 
+void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
+{
+    if (PanelPage != Page)
+    {
+        PanelPage = Page;
+        AvatarSelectionError = FText::GetEmpty();
+        if (Page != EPillowPanelPage::Companion)
+        {
+            BedsidePlaneZ.Reset();
+            SetBedsideTargetReady(false);
+        }
+        Panel->RequestRenderUpdate();
+    }
+}
+
+void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
+{
+    if (Control == SelectedAvatar || !AvailableAvatars.Contains(Control))
+    {
+        return;
+    }
+    const FLocalAvatar* Avatar = Algo::FindBy(LocalAvatars, Control, &FLocalAvatar::Control);
+    const bool bReplaceAtBed = bCompanion && ConfirmedBedsideSeat.IsSet() && bBedsideViewValid
+        && !Companion->IsEntering() && !Companion->IsStanding() && !IsPlacingCompanion();
+    if (Companion->SetAvatarRig(Avatar ? FString(Avatar->Folder) : FString()))
+    {
+        SelectedAvatar = Control;
+        AvatarSelectionError = FText::GetEmpty();
+        ClearCompanion();
+        StartTrack(Purr, false);
+        if (bReplaceAtBed)
+        {
+            PlaceConfirmedBedsideSeat();
+        }
+    }
+    else
+    {
+        AvatarSelectionError = LOCTEXT("AvatarUnavailable", "角色加载失败");
+    }
+    Panel->RequestRenderUpdate();
+}
+
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
     UE_LOG(LogPillowPanel, Display, TEXT("Bedside control confirmed: %d."), static_cast<int32>(Control));
     switch (Control)
     {
+    case EPillowControl::PageScene: SetPanelPage(EPillowPanelPage::Scene); break;
+    case EPillowControl::PageAudio: SetPanelPage(EPillowPanelPage::Audio); break;
+    case EPillowControl::PageCompanion: SetPanelPage(EPillowPanelPage::Companion); break;
+    case EPillowControl::AvatarVictoria:
+    case EPillowControl::AvatarEku:
+    case EPillowControl::AvatarLime:
+    case EPillowControl::AvatarChiffon:
+    case EPillowControl::AvatarChocolat: SelectCompanionAvatar(Control); break;
     case EPillowControl::Stars: SelectScene(EPillowScene::Stars); break;
     case EPillowControl::NightScene: UseNightMode(); break;
     case EPillowControl::RainScene: SelectScene(EPillowScene::Rain); break;
@@ -1037,7 +1104,10 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::Meteors: PlayMeteorShower(); break;
     case EPillowControl::Rain: ToggleRain(); break;
     case EPillowControl::Noise: ToggleNoise(); break;
-    case EPillowControl::Companion: SummonCompanion(); break;
+    case EPillowControl::Companion:
+        if (bCompanion) { ToggleCompanion(); }
+        else { SummonCompanion(); }
+        break;
     case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
     case EPillowControl::BedsideLower: AdjustBedsideHeight(-5.0); break;
     case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
@@ -1062,6 +1132,14 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 {
     switch (Control)
     {
+    case EPillowControl::PageScene: return PanelPage == EPillowPanelPage::Scene;
+    case EPillowControl::PageAudio: return PanelPage == EPillowPanelPage::Audio;
+    case EPillowControl::PageCompanion: return PanelPage == EPillowPanelPage::Companion;
+    case EPillowControl::AvatarVictoria:
+    case EPillowControl::AvatarEku:
+    case EPillowControl::AvatarLime:
+    case EPillowControl::AvatarChiffon:
+    case EPillowControl::AvatarChocolat: return SelectedAvatar == Control;
     case EPillowControl::Stars: return IsStarMode();
     case EPillowControl::NightScene: return Scene == EPillowScene::Night;
     case EPillowControl::RainScene: return Scene == EPillowScene::Rain;
@@ -1088,6 +1166,14 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 
 bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
 {
+    if (const TOptional<EPillowPanelPage> Page = PillowPanelLayout::GetControlPage(Control); Page && *Page != PanelPage)
+    {
+        return false;
+    }
+    if (Control >= EPillowControl::AvatarVictoria && Control <= EPillowControl::AvatarChocolat)
+    {
+        return AvailableAvatars.Contains(Control);
+    }
     if (Control == EPillowControl::SceneScan)
     {
         return bOS6Preview;
@@ -1108,7 +1194,7 @@ FText APillowStarsPawn::GetCompanionPlacementHint() const
 {
     if (!IsPlacingCompanion())
     {
-        return FText::GetEmpty();
+        return AvatarSelectionError;
     }
     if (!bBedsideViewValid)
     {
@@ -1626,6 +1712,7 @@ void APillowStarsPawn::ToggleBedsidePlacement()
 void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
 {
     LeaveGoodnight();
+    SetPanelPage(EPillowPanelPage::Companion);
     SetBedsideTargetReady(false);
     PlacementPose = Pose;
     BedsideStartEyeZ = View->GetComponentLocation().Z;

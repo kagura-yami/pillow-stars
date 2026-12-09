@@ -16,6 +16,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -26,8 +27,10 @@
 #include "InputKeyEventArgs.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/Parse.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/SWidget.h"
 
@@ -257,9 +260,23 @@ struct FPillowStarsPanelTestAccess
 
     static void Click(APillowStarsPawn& Pawn, const FVector& Origin, EPillowControl Control)
     {
-        const FVector Target = Center(Pawn, Control);
-        Point(Pawn, Origin, Target, true);
-        Point(Pawn, Origin, Target, false, true);
+        const auto ClickVisible = [&](EPillowControl Button)
+        {
+            const FVector Target = Center(Pawn, Button);
+            Point(Pawn, Origin, Target, true);
+            Point(Pawn, Origin, Target, false, true);
+        };
+        const TOptional<EPillowPanelPage> Page = PillowPanelLayout::GetControlPage(Control);
+        if (Page && *Page != Pawn.GetPanelPage())
+        {
+            switch (*Page)
+            {
+            case EPillowPanelPage::Scene: ClickVisible(EPillowControl::PageScene); break;
+            case EPillowPanelPage::Audio: ClickVisible(EPillowControl::PageAudio); break;
+            case EPillowPanelPage::Companion: ClickVisible(EPillowControl::PageCompanion); break;
+            }
+        }
+        ClickVisible(Control);
     }
 
     static void RebaseGrab(APillowStarsPawn& Pawn, const FTransform& Pose)
@@ -388,6 +405,56 @@ struct FPillowStarsPanelTestAccess
         }
     }
 
+    static void CheckLocalAvatars(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        if (!FParse::Param(FCommandLine::Get(), TEXT("PillowRequireLocalAvatars")))
+        {
+            return;
+        }
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const FVector Seat = Eye + FVector(186.0, -160.0, -68.0);
+        Pawn.ConfirmedBedsideSeat = Seat;
+        Pawn.ConfirmedBedsideFacing = (Eye - Seat).GetSafeNormal2D();
+        Pawn.PlaceConfirmedBedsideSeat();
+        UPillowStarsCompanionRig* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+        if (!Test.TestNotNull(TEXT("The existing avatar rig is ready for switching"), Rig))
+        {
+            Pawn.ConfirmedBedsideSeat.Reset();
+            Pawn.ClearCompanion();
+            return;
+        }
+        const struct
+        {
+            EPillowControl Control;
+            const TCHAR* RigPath;
+        } Avatars[] = {
+            {EPillowControl::AvatarEku, TEXT("/LocalAvatars/Eku/")},
+            {EPillowControl::AvatarLime, TEXT("/LocalAvatars/Lime/")},
+            {EPillowControl::AvatarChiffon, TEXT("/LocalAvatars/Chiffon/")},
+            {EPillowControl::AvatarChocolat, TEXT("/LocalAvatars/Chocolat/")},
+            {EPillowControl::AvatarVictoria, TEXT("/Companion/Motion/")},
+        };
+        for (const auto& Avatar : Avatars)
+        {
+            if (Test.TestTrue(FString::Printf(TEXT("Avatar option is visible: %s"), Avatar.RigPath),
+                Pawn.IsControlVisible(Avatar.Control)))
+            {
+                Click(Pawn, Eye, Avatar.Control);
+                Pawn.Companion->Advance(0.05f, Eye);
+                Rig->RefreshBoneTransforms();
+                const USkeletalMesh* Mesh = Rig->GetSkeletalMeshAsset();
+                FVector Head;
+                Test.TestTrue(FString::Printf(TEXT("Switch at the same bed anchor: %s"), Avatar.RigPath),
+                    Pawn.IsControlSelected(Avatar.Control) && Mesh && Mesh->GetPathName().Contains(Avatar.RigPath)
+                    && Mesh->FindMorphTarget(TEXT("Blink")) && Pawn.Companion->GetActionAnchor(Head)
+                    && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
+            }
+        }
+        Pawn.ConfirmedBedsideSeat.Reset();
+        Pawn.ClearCompanion();
+        Pawn.StartTrack(Pawn.Purr, false);
+    }
+
     static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> CaptureSummon)
     {
         const FVector Eye = Pawn.View->GetComponentLocation();
@@ -412,6 +479,11 @@ struct FPillowStarsPanelTestAccess
         Test.TestEqual(TEXT("Raise adjusts the candidate plane"), Pawn.BedsidePlaneZ.Get(0.0), StartingHeight + 5.0);
         Click(Pawn, Eye, EPillowControl::BedsidePlacement);
         Test.TestFalse(TEXT("Cancel leaves the current companion placement alone"), Pawn.IsPlacingCompanion() || Pawn.IsCompanionOn());
+
+        Click(Pawn, Eye, EPillowControl::BedsidePlacement);
+        Click(Pawn, Eye, EPillowControl::PageAudio);
+        Test.TestTrue(TEXT("Leaving the companion page cancels the pending bedside placement"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Audio && !Pawn.IsPlacingCompanion());
 
         Click(Pawn, Eye, EPillowControl::BedsidePlacement);
         FVector Edge = Eye + FVector(170.0, 185.0, 0.0);
@@ -620,6 +692,14 @@ bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectSt
     return bSaved && (Comparison || (bExpectStars ? StarsInUpperView > 12 : LitPixels > 500));
 }
 
+bool CapturePanelPreview(APlayerController& Player, const APillowStarsPawn& Pawn, const TCHAR* Name)
+{
+    UWidgetComponent* Widget = FPillowStarsPanelTestAccess::GetPanel(Pawn);
+    Widget->TickComponent(0.0f, LEVELTICK_All, &Widget->PrimaryComponentTick);
+    const FVector Eye = Player.PlayerCameraManager->GetCameraLocation();
+    return CapturePreview(Player, Name, false, nullptr, (Widget->GetComponentLocation() - Eye).Rotation(), 58.0f);
+}
+
 int32 CountCompanionPixels(const TArray<FColor>& Pixels, const TArray<FColor>& Background,
     const FIntRect& Region = FIntRect(340, 45, 1100, 855))
 {
@@ -751,8 +831,10 @@ bool FCheckDesktopSession::Update()
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel]()
     {
         Check->TestFalse(TEXT("1 selects night without stars"), Pawn->IsStarMode());
-        Check->TestTrue(TEXT("Tab reveals the control strip"), Panel->IsVisible());
-        Check->TestTrue(TEXT("The revealed controls render"), CapturePreview(*Player, TEXT("Night.png")));
+        Check->TestTrue(TEXT("Tab reveals the panel on the scene page"),
+            Panel->IsVisible() && Pawn->GetPanelPage() == EPillowPanelPage::Scene
+            && Pawn->IsControlSelected(EPillowControl::PageScene));
+        Check->TestTrue(TEXT("The revealed scene controls render"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelScene.png")));
         const FVector2D DesiredSize = Panel->GetSlateWidget()->GetDesiredSize();
         const FVector2D DrawSize = Panel->GetDrawSize();
         Check->TestTrue(TEXT("The panel fits its draw surface"), DesiredSize.X <= DrawSize.X && DesiredSize.Y <= DrawSize.Y);
@@ -772,9 +854,18 @@ bool FCheckDesktopSession::Update()
         for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
         {
             PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, Bounds.Control));
-            Check->TestEqual(TEXT("The XR ray picks visible controls and skips inactive height controls"),
+            Check->TestEqual(TEXT("The XR ray hits controls only on the visible page"),
                 Pawn->IsControlHovered(Bounds.Control), Pawn->IsControlVisible(Bounds.Control));
         }
+
+        PanelTest::Click(*Pawn, Origin, EPillowControl::PageAudio);
+        Check->TestTrue(TEXT("The audio tab selects its page and hides scene actions"),
+            Pawn->GetPanelPage() == EPillowPanelPage::Audio
+            && Pawn->IsControlSelected(EPillowControl::PageAudio) && !Pawn->IsControlSelected(EPillowControl::PageScene)
+            && Pawn->IsControlVisible(EPillowControl::Noise) && !Pawn->IsControlVisible(EPillowControl::Stars)
+            && Pawn->IsControlVisible(EPillowControl::BrightnessSlider) && Pawn->IsControlVisible(EPillowControl::VolumeSlider));
+        PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, EPillowControl::Stars));
+        Check->TestFalse(TEXT("A covered scene control cannot be hit from the audio page"), Pawn->IsControlHovered(EPillowControl::Stars));
 
         const FVector Noise = PanelTest::Center(*Pawn, EPillowControl::Noise);
         PanelTest::Point(*Pawn, Origin, Noise, true);
@@ -806,7 +897,7 @@ bool FCheckDesktopSession::Update()
         PanelTest::Point(*Pawn, Origin, MovedNoise, true);
         PanelTest::Point(*Pawn, Origin, MovedNoise, false, true);
 
-        const FVector BeforePhysicalGrab = Panel->GetComponentLocation();
+        const FVector BeforeLongPress = Panel->GetComponentLocation();
         const FVector OrdinaryButton = PanelTest::Center(*Pawn, EPillowControl::Noise);
         const FTransform GripStart(FQuat::Identity, Origin);
         const FTransform TranslatedGrip(FQuat::Identity, Origin + FVector(0.0, 34.0, 10.0));
@@ -816,9 +907,10 @@ bool FCheckDesktopSession::Update()
             PanelTest::Point(*Pawn, Origin, OrdinaryButton, false, false, &TranslatedGrip);
         }
         PanelTest::Point(*Pawn, Origin, OrdinaryButton, false, true, &TranslatedGrip);
-        Check->TestTrue(TEXT("Holding over a button follows hand translation even with an unchanged pointer ray"),
-            FVector::Distance(BeforePhysicalGrab, Panel->GetComponentLocation()) > 30.0);
-        Check->TestTrue(TEXT("Releasing a long press does not activate the original button"), Pawn->IsNoiseOn());
+        Check->TestTrue(TEXT("Holding a button with a tracked trigger leaves the panel in place"),
+            Panel->GetComponentLocation().Equals(BeforeLongPress, 0.01));
+        Check->TestFalse(TEXT("Releasing the held trigger over its original button still toggles it"), Pawn->IsNoiseOn());
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Noise);
 
         Pawn->Recenter();
         const FVector AimHandle = PanelTest::Center(*Pawn, EPillowControl::Move);
@@ -878,7 +970,7 @@ bool FCheckDesktopSession::Update()
         PanelTest::Point(*Pawn, Origin, GripTarget, true, false, &GripStart, true);
         PanelTest::Point(*Pawn, Origin, GripTarget, false, false, &TranslatedGrip);
         PanelTest::Point(*Pawn, Origin, GripTarget, false, true, &TranslatedGrip);
-        Check->TestTrue(TEXT("The dedicated squeeze moves the panel before the trigger hold threshold"),
+        Check->TestTrue(TEXT("Squeezing the grip over a button moves the panel immediately"),
             FVector::Distance(BeforeSqueeze, Panel->GetComponentLocation()) > 5.0);
         Check->TestTrue(TEXT("Releasing squeeze over a button leaves it alone"), Pawn->IsNoiseOn());
 
@@ -1034,18 +1126,25 @@ bool FCheckDesktopSession::Update()
         PanelTest::Click(*Pawn, Origin, EPillowControl::Campfire);
         Check->TestTrue(TEXT("A campfire can replace the forest wind"),
             Pawn->IsControlSelected(EPillowControl::Campfire) && !Pawn->IsControlSelected(EPillowControl::ForestWind));
-        Check->TestTrue(TEXT("All ambience controls fit the panel"), CapturePreview(*Player, TEXT("Ambience.png")));
+        Check->TestTrue(TEXT("All ambience controls fit the audio page"),
+            CapturePanelPreview(*Player, *Pawn, TEXT("PanelAudio.png")));
 
         Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
         Check->TestTrue(TEXT("Both seated companion meshes load at runtime"), PanelTest::HasAuthoredCompanion(*Pawn));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::PageCompanion);
+        Check->TestTrue(TEXT("The companion tab exposes the default avatar and the summon action"),
+            Pawn->GetPanelPage() == EPillowPanelPage::Companion
+            && Pawn->IsControlSelected(EPillowControl::PageCompanion)
+            && Pawn->IsControlVisible(EPillowControl::AvatarVictoria)
+            && Pawn->IsControlSelected(EPillowControl::AvatarVictoria)
+            && Pawn->IsControlVisible(EPillowControl::Companion)
+            && !Pawn->IsControlVisible(EPillowControl::Campfire));
+        Check->TestTrue(TEXT("The companion picker renders"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelCompanion.png")));
+        PanelTest::CheckLocalAvatars(*Check, *Pawn);
         PanelTest::CheckBedsidePlacement(*Check, *Pawn, [&]
         {
-            UWidgetComponent* Widget = PanelTest::GetPanel(*Pawn);
-            Widget->TickComponent(0.0f, LEVELTICK_All, &Widget->PrimaryComponentTick);
-            const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
-            const FVector PanelOrigin = Widget->GetComponentLocation();
             Check->TestTrue(TEXT("The initial summon guidance renders on the panel"),
-                CapturePreview(*Player, TEXT("SummonBedside.png"), false, nullptr, (PanelOrigin - Eye).Rotation(), 58.0f));
+                CapturePanelPreview(*Player, *Pawn, TEXT("SummonBedside.png")));
         });
         Pawn->ToggleCompanion();
         Check->TestTrue(TEXT("The seated preview is available for placement and occlusion checks"), PanelTest::HasPlacedCompanion(*Pawn));

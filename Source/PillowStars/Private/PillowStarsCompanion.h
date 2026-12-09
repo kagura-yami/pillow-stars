@@ -179,6 +179,7 @@ public:
     static constexpr double WalkStartPhase = 9.62 / 39.0;
 
     void Build();
+    bool SetAvatarRig(const FString& AssetFolder);
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     bool BeginDoorEntrance(const FTransform& FloorPose, const FPillowStarsBedOccluder& Bed = {});
     TOptional<FVector> SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
@@ -225,6 +226,7 @@ public:
 private:
     void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
     void BuildMotionRig();
+    void RebuildAuthoredMaterials();
     void SetMotionFrame(UAnimSequence* Clip, float Time);
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
