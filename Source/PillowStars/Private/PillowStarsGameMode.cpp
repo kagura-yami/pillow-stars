@@ -731,6 +731,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     CompanionDialogue->SetHovered(CompanionHit.Directive);
     if (bCompanionPressActive || CompanionHit.IsValid())
     {
+        SetBedsideTargetReady(false);
         HoveredControl = EPillowControl::None;
         if (bPressed && CompanionHit.IsValid())
         {
@@ -770,6 +771,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     }
     if (!Panel->IsVisible())
     {
+        SetBedsideTargetReady(false);
         PointerDot->SetVisibility(false);
         PointerBeam->SetVisibility(false);
         return;
@@ -816,6 +818,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         bSeatTargeted = bSeatTargeted
             && Companion->HasPlacementClearance(CandidateSeat, CandidateFacing, Eye, IsPlacingLyingPose());
     }
+    SetBedsideTargetReady(bSeatTargeted);
     HoveredControl = Hit.Control;
     if (bSeatTargeted && bPressed && !bImmediateGrab)
     {
@@ -830,6 +833,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
             ConfirmedBedsideFacing = CandidateFacing;
             PlaceConfirmedBedsideSeat();
         }
+        bSeatTargeted = false;
     }
     if (bPressed && !bPanelPressActive && Hit.bOnPanel)
     {
@@ -984,6 +988,7 @@ void APillowStarsPawn::UpdateMousePanel(bool bPressed, bool bReleased, float Del
 
 void APillowStarsPawn::CancelPanelPointer()
 {
+    SetBedsideTargetReady(false);
     bCompanionPressActive = false;
     PressedCompanionTarget = {};
     CompanionDialogue->SetHovered(EPillowCompanionDirective::None);
@@ -997,6 +1002,15 @@ void APillowStarsPawn::CancelPanelPointer()
     bCapturedAimRay = false;
     PointerDot->SetVisibility(false);
     PointerBeam->SetVisibility(false);
+}
+
+void APillowStarsPawn::SetBedsideTargetReady(bool bReady)
+{
+    if (bBedsideTargetReady != bReady)
+    {
+        bBedsideTargetReady = bReady;
+        Panel->RequestRenderUpdate();
+    }
 }
 
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
@@ -1042,7 +1056,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Constellations: return AreConstellationsVisible();
     case EPillowControl::Rain: return IsRainOn();
     case EPillowControl::Noise: return IsNoiseOn();
-    case EPillowControl::Companion: return IsCompanionOn();
+    case EPillowControl::Companion: return IsCompanionOn() || (IsPlacingCompanion() && !IsPlacingLyingPose());
     case EPillowControl::BedsidePlacement: return IsPlacingCompanion();
     case EPillowControl::SceneScan: return SceneScan->IsBusy();
     case EPillowControl::CompanionPose: return IsPlacingLyingPose();
@@ -1073,6 +1087,24 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
 bool APillowStarsPawn::IsCompanionLying() const
 {
     return bCompanion && Companion->GetCompanionPose() != EPillowCompanionPose::Seated;
+}
+
+FText APillowStarsPawn::GetCompanionPlacementHint() const
+{
+    if (!IsPlacingCompanion())
+    {
+        return FText::GetEmpty();
+    }
+    if (!bBedsideViewValid)
+    {
+        return LOCTEXT("AwaitPlacementTracking", "等待头显定位");
+    }
+    if (bBedsideTargetReady)
+    {
+        return LOCTEXT("ConfirmBedsidePoint", "点击确认位置");
+    }
+    return IsPlacingLyingPose() ? LOCTEXT("AimBedCenter", "从床尾指床心")
+        : LOCTEXT("PickBedsidePoint", "指向床沿，点击放置");
 }
 
 FText APillowStarsPawn::GetSceneScanLabel() const
@@ -1579,6 +1611,7 @@ void APillowStarsPawn::ToggleBedsidePlacement()
 void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
 {
     LeaveGoodnight();
+    SetBedsideTargetReady(false);
     PlacementPose = Pose;
     BedsideStartEyeZ = View->GetComponentLocation().Z;
     FVector SimulatorSeat;
@@ -1598,6 +1631,7 @@ void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
     {
         CaptureBedsideTrackingReference();
     }
+    UE_LOG(LogPillowPanel, Display, TEXT("Companion placement awaits a room position (pose %d)."), static_cast<int32>(Pose));
     Panel->RequestRenderUpdate();
 }
 
@@ -1737,6 +1771,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
     HandInputs[0].CompanionContact = {};
     HandInputs[1].CompanionContact = {};
     BedsidePlaneZ.Reset();
+    SetBedsideTargetReady(false);
     bCompanion = true;
     if (bImmediatePlacement)
     {

@@ -388,11 +388,20 @@ struct FPillowStarsPanelTestAccess
         }
     }
 
-    static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> CaptureSummon)
     {
         const FVector Eye = Pawn.View->GetComponentLocation();
-        Click(Pawn, Eye, EPillowControl::BedsidePlacement);
-        Test.TestTrue(TEXT("The bedside control enters placement"), Pawn.IsPlacingCompanion());
+        {
+            TGuardValue<bool> HeadsetMode(Pawn.bDeviceXR, true);
+            Click(Pawn, Eye, EPillowControl::Companion);
+            Point(Pawn, Eye, Eye - Pawn.View->GetForwardVector() * 160.0);
+            CaptureSummon();
+            Click(Pawn, Eye, EPillowControl::Companion);
+        }
+        const FText InitialHint = Pawn.GetCompanionPlacementHint();
+        Test.TestTrue(TEXT("Summoning without a known XR bed highlights the manual placement and explains the next step"),
+            Pawn.IsPlacingCompanion() && !Pawn.IsCompanionOn() && !InitialHint.IsEmpty()
+            && Pawn.IsControlSelected(EPillowControl::Companion));
         if (!Pawn.IsPlacingCompanion())
         {
             return;
@@ -409,8 +418,13 @@ struct FPillowStarsPanelTestAccess
         Edge.Z = Pawn.BedsidePlaneZ.Get(StartingHeight);
         const FVector Outward = (Eye - Edge).GetSafeNormal2D();
         const FVector Seat = Edge - Outward * PillowStarsBedsidePlacement::SeatInset;
+        Point(Pawn, Eye, Edge);
+        const FText ReadyHint = Pawn.GetCompanionPlacementHint();
+        Test.TestTrue(TEXT("A placeable target changes the hint to confirmation"),
+            !ReadyHint.IsEmpty() && !ReadyHint.EqualTo(InitialHint));
         Point(Pawn, Eye, Edge, true);
         Test.TestFalse(TEXT("A valid room selection completes placement"), Pawn.IsPlacingCompanion());
+        Test.TestTrue(TEXT("Placing the companion clears the selection hint"), Pawn.GetCompanionPlacementHint().IsEmpty());
         Test.TestTrue(TEXT("The companion is placed at the selected world location"),
             Pawn.Companion->IsPlaced() && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.1)
             && Pawn.Companion->GetForwardVector().Equals(Outward, 0.001));
@@ -1017,7 +1031,15 @@ bool FCheckDesktopSession::Update()
 
         Check->TestFalse(TEXT("The companion starts disabled"), PanelTest::HasPlacedCompanion(*Pawn));
         Check->TestTrue(TEXT("Both seated companion meshes load at runtime"), PanelTest::HasAuthoredCompanion(*Pawn));
-        PanelTest::CheckBedsidePlacement(*Check, *Pawn);
+        PanelTest::CheckBedsidePlacement(*Check, *Pawn, [&]
+        {
+            UWidgetComponent* Widget = PanelTest::GetPanel(*Pawn);
+            Widget->TickComponent(0.0f, LEVELTICK_All, &Widget->PrimaryComponentTick);
+            const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+            const FVector PanelOrigin = Widget->GetComponentLocation();
+            Check->TestTrue(TEXT("The initial summon guidance renders on the panel"),
+                CapturePreview(*Player, TEXT("SummonBedside.png"), false, nullptr, (PanelOrigin - Eye).Rotation(), 58.0f));
+        });
         Pawn->ToggleCompanion();
         Check->TestTrue(TEXT("The seated preview is available for placement and occlusion checks"), PanelTest::HasPlacedCompanion(*Pawn));
         Pawn->TogglePanel();

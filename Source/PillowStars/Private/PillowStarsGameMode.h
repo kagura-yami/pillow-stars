@@ -82,6 +82,7 @@ public:
     bool IsCompanionLying() const;
     bool IsBedTooSmallForLying() const { return bBedTooSmallForLying; }
     bool IsControlVisible(EPillowControl Control) const;
+    FText GetCompanionPlacementHint() const;
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
     FText GetVolumeLabel() const;
@@ -132,6 +133,7 @@ private:
         bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
     void UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds);
     void CancelPanelPointer();
+    void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
     void ActivateControl(EPillowControl Control);
     void BuildSky();
@@ -275,6 +277,7 @@ private:
     bool bRain = true;
     bool bCompanion = false;
     bool bBedsideViewValid = true;
+    bool bBedsideTargetReady = false;
     EPillowCompanionPose PlacementPose = EPillowCompanionPose::Seated;
     bool bBedTooSmallForLying = false;
     TOptional<double> BedsidePlaneZ;

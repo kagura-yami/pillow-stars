@@ -44,12 +44,15 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     switch (Control)
     {
     case EPillowControl::Move:
-        if (Session.IsValid() && Session->IsPlacingLyingPose())
+        if (const APillowStarsPawn* Pawn = Session.Get())
         {
-            return LOCTEXT("AimBedCenter", "从床尾指床心");
+            FText Hint = Pawn->GetCompanionPlacementHint();
+            if (!Hint.IsEmpty())
+            {
+                return Hint;
+            }
         }
-        return Session.IsValid() && Session->IsPlacingCompanion()
-        ? LOCTEXT("AimBedside", "从床外指向床沿") : LOCTEXT("Move", "按住移动");
+        return LOCTEXT("Move", "按住移动");
     case EPillowControl::NightScene: return LOCTEXT("NightScene", "夜间");
     case EPillowControl::Stars: return LOCTEXT("Stars", "星空");
     case EPillowControl::RainScene: return LOCTEXT("RainScene", "雨夜");
@@ -58,7 +61,19 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::Meteors: return LOCTEXT("Meteors", "流星");
     case EPillowControl::Rain: return LOCTEXT("Rain", "细雨");
     case EPillowControl::Noise: return LOCTEXT("Noise", "白噪音");
-    case EPillowControl::Companion: return LOCTEXT("SummonCompanion", "召唤");
+    case EPillowControl::Companion:
+        if (const APillowStarsPawn* Pawn = Session.Get())
+        {
+            if (Pawn->IsPlacingCompanion() && !Pawn->IsPlacingLyingPose())
+            {
+                return LOCTEXT("SelectingBedside", "选位中");
+            }
+            if (Pawn->IsCompanionOn())
+            {
+                return LOCTEXT("CompanionSummoned", "已召唤");
+            }
+        }
+        return LOCTEXT("SummonCompanion", "召唤");
     case EPillowControl::BedsidePlacement: return Session.IsValid() && Session->IsPlacingCompanion()
         ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "床侧");
     case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");
@@ -103,7 +118,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         }
         if (Control == EPillowControl::Move)
         {
-            return &Handle;
+            return Pawn && Pawn->IsPlacingCompanion() ? &Choice : &Handle;
         }
         if (PillowPanelLayout::IsCompanionPoseControl(Control))
         {
@@ -116,7 +131,13 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     {
         return SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
         [
-            SNew(SBox).WidthOverride(230).HeightOverride(39)
+            SNew(SBox)
+            .WidthOverride_Lambda([WeakSession = Session]()
+            {
+                const APillowStarsPawn* Pawn = WeakSession.Get();
+                return FOptionalSize(Pawn && Pawn->IsPlacingCompanion() ? 295.0f : 230.0f);
+            })
+            .HeightOverride(39)
             [
                 SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0).HAlign(HAlign_Center).VAlign(VAlign_Center)
                 [
@@ -127,7 +148,14 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
                         [ SNew(SBorder).BorderImage(&Grip).Padding(0) ]
                     ]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [ SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); }).Font(Font(19)).ColorAndOpacity(SecondaryInk) ]
+                    [
+                        SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); }).Font(Font(19))
+                        .ColorAndOpacity_Lambda([WeakSession = Session]() -> FSlateColor
+                        {
+                            const APillowStarsPawn* Pawn = WeakSession.Get();
+                            return Pawn && Pawn->IsPlacingCompanion() ? WarmInk : SecondaryInk;
+                        })
+                    ]
                 ]
             ]
         ];
@@ -140,7 +168,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         [
             SNew(STextBlock)
             .Text_Lambda([this, Control] { return GetControlLabel(Control); })
-            .Font(Font(26))
+            .Font(Font(Control == EPillowControl::Companion ? 20 : 26))
             .ColorAndOpacity_Lambda([WeakSession = Session, Control]() -> FSlateColor
             {
                 const APillowStarsPawn* Pawn = WeakSession.Get();
