@@ -246,7 +246,9 @@ void UPillowStarsCompanionDialogue::Advance(float DeltaSeconds, const FVector& W
     const FQuat DesiredRotation = FRotationMatrix::MakeFromXY(Facing, Right).ToQuat();
     const FQuat Rotation = bReanchor ? DesiredRotation : FMath::QInterpTo(GetComponentQuat(), DesiredRotation, DeltaSeconds, 15.0);
     const double Scale = FMath::Clamp(FVector::Dist(Viewer, HeadAnchor) * 0.00063, 0.080, 0.142);
-    SetWorldTransform(FTransform(Rotation, HeadAnchor + Facing * 7.0, FVector(Scale)));
+    const bool bMessage = HasMessage();
+    const FVector MessageLift = bMessage ? Rotation.GetUpVector() * (96.0 * Scale) : FVector::ZeroVector;
+    SetWorldTransform(FTransform(Rotation, HeadAnchor + Facing * (bMessage ? 13.0 : 7.0) + MessageLift, FVector(Scale)));
     bAnchored = true;
     if (!IsVisible())
     {

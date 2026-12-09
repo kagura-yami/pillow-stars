@@ -113,16 +113,27 @@ def bake_expressions(mesh, mesh_index, presets):
     if not keys:
         return
     basis = [point.co.copy() for point in keys.key_blocks[0].data]
+
+    def bound_shapes(preset):
+        return [(keys.key_blocks[entry["index"] + 1], entry["weight"] / 100.0)
+                for entry in presets.get(preset, ()) if entry["mesh"] == mesh_index]
+
+    # Local VRMs can bind the "fun" expression to the eyes. Use a mouth shape
+    # so the greeting can smile while its independent blink controls the lids.
+    smile = next((keys.key_blocks[name] for name in ("mouth_smile", "mouth_smile_1")
+                  if name in keys.key_blocks), None)
+    smile_shapes = (
+        [(smile, 1.0)] if smile else
+        [(shape, weight) for shape, weight in bound_shapes("fun") if shape.name.startswith("mouth_")]
+    )
     targets = {}
-    for name, preset in (("Blink", "blink"), ("CompanionSmile", "fun")):
-        entries = [entry for entry in presets.get(preset, ()) if entry["mesh"] == mesh_index]
-        if not entries:
+    for name, shapes in (("Blink", bound_shapes("blink")), ("CompanionSmile", smile_shapes)):
+        if not shapes:
             continue
         target = [point.copy() for point in basis]
-        for entry in entries:
-            value = entry["weight"] / 100.0
-            for index, vertex in enumerate(keys.key_blocks[entry["index"] + 1].data):
-                target[index] += (vertex.co - basis[index]) * value
+        for shape, weight in shapes:
+            for index, vertex in enumerate(shape.data):
+                target[index] += (vertex.co - basis[index]) * weight
         targets[name] = target
     for shape in reversed(list(keys.key_blocks)):
         mesh.shape_key_remove(shape)

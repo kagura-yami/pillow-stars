@@ -434,6 +434,11 @@ struct FPillowStarsPanelTestAccess
             {EPillowControl::AvatarChocolat, TEXT("/LocalAvatars/Chocolat/")},
             {EPillowControl::AvatarVictoria, TEXT("/Companion/Motion/")},
         };
+        const FName UpperArm(TEXT("J_Bip_R_UpperArm"));
+        const FName ElbowBone(TEXT("J_Bip_R_LowerArm"));
+        const FName WristBone(TEXT("J_Bip_R_Hand"));
+        const FName FingersBone(TEXT("J_Bip_R_Middle1"));
+        const auto Joint = [Rig](FName Bone) { return Rig->GetSocketTransform(Bone, RTS_Component).GetLocation(); };
         for (const auto& Avatar : Avatars)
         {
             if (Test.TestTrue(FString::Printf(TEXT("Avatar option is visible: %s"), Avatar.RigPath),
@@ -447,6 +452,41 @@ struct FPillowStarsPanelTestAccess
                 Test.TestTrue(FString::Printf(TEXT("Switch at the same bed anchor: %s"), Avatar.RigPath),
                     Pawn.IsControlSelected(Avatar.Control) && Mesh && Mesh->GetPathName().Contains(Avatar.RigPath)
                     && Mesh->FindMorphTarget(TEXT("Blink")) && Pawn.Companion->GetActionAnchor(Head)
+                    && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
+
+                Pawn.Companion->RequestGesture(EPillowCompanionGesture::Greet);
+                bool bCheckedWave = false;
+                bool bHeldOutsideShoulder = true;
+                double MinimumSwing = TNumericLimits<double>::Max();
+                double MaximumSwing = -TNumericLimits<double>::Max();
+                double LargestWristStep = 0.0;
+                FVector PreviousWrist = Joint(WristBone);
+                for (int32 Frame = 0; Frame < 46; ++Frame)
+                {
+                    Pawn.Companion->Advance(0.05f, Eye);
+                    Rig->RefreshBoneTransforms();
+                    const FVector Wrist = Joint(WristBone);
+                    LargestWristStep = FMath::Max(LargestWristStep, FVector::Distance(PreviousWrist, Wrist));
+                    PreviousWrist = Wrist;
+                    if (Rig->GestureWave >= 0.99)
+                    {
+                        const FVector Shoulder = Joint(UpperArm);
+                        const FVector Elbow = Joint(ElbowBone);
+                        const double UpperLength = FVector::Distance(Elbow, Shoulder);
+                        const FVector Fingers = (Joint(FingersBone) - Wrist).GetSafeNormal();
+                        const FVector Forearm = (Wrist - Elbow).GetSafeNormal();
+                        bCheckedWave = true;
+                        bHeldOutsideShoulder &= Wrist.Y - Shoulder.Y > 0.6 * UpperLength
+                            && FMath::Abs(Wrist.Z - Shoulder.Z) < 0.32 * UpperLength
+                            && Shoulder.Z - Elbow.Z > 0.8 * UpperLength && (Fingers | Forearm) > 0.94;
+                        MinimumSwing = FMath::Min(MinimumSwing, Fingers.Y);
+                        MaximumSwing = FMath::Max(MaximumSwing, Fingers.Y);
+                    }
+                }
+                Test.TestTrue(FString::Printf(TEXT("Greeting stays outside the shoulder and waves at the wrist: %s (swing %.2f, step %.2f cm)"),
+                    Avatar.RigPath, MaximumSwing - MinimumSwing, LargestWristStep),
+                    bCheckedWave && bHeldOutsideShoulder && MaximumSwing - MinimumSwing > 0.22
+                    && LargestWristStep < 10.0 && Rig->GestureWave < 0.01
                     && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
             }
         }

@@ -286,14 +286,15 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.Reading = FMath::FInterpTo(Activity.Reading, BedAction == EPillowCompanionBedAction::Read ? 1.0 : 0.0, Step, 6.0);
     Activity.Sleeping = FMath::FInterpTo(Activity.Sleeping, bAutonomous && BedAction == EPillowCompanionBedAction::Sleep ? 1.0 : 0.0, Step, 4.0);
 
-    const bool bWave = bAvailable && bGreeting && Facing > -0.16;
+    const bool bGreetingPose = bAvailable && bGreeting;
+    const bool bWave = bGreetingPose && (bSeated || bStanding);
     const bool bStretch = bSeated && ActiveGesture == EPillowCompanionGesture::Stretch;
     MotionRig->GesturePhase = GestureTime;
     MotionRig->GestureWave = bWave ? Envelope : 0.0;
     MotionRig->GestureStretch = bStretch ? Envelope * 0.76 : 0.0;
-    if (bWave || bStretch)
+    if (bGreetingPose || bStretch)
     {
-        MotionRig->GestureHead = FRotator(Envelope * (bWave ? 4.0 : -5.0), 0.0, -1.5 * Envelope).Quaternion();
+        MotionRig->GestureHead = FRotator(Envelope * (bGreetingPose ? 2.0 : -5.0), 0.0, -1.5 * Envelope).Quaternion();
     }
 
     if (bResting || BedAction == EPillowCompanionBedAction::Sleep)
@@ -306,7 +307,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         return;
     }
 
-    SmileTarget = FMath::Max3(bWave ? Envelope * 0.50f : 0.0f,
+    SmileTarget = FMath::Max3(bGreetingPose ? Envelope * 0.50f : 0.0f,
         static_cast<float>(Activity.Invite) * 0.45f, bAutonomous && bPettingNow ? 0.52f : 0.0f);
 }
 

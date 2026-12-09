@@ -758,11 +758,38 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
 
 void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
 {
-    if (GestureWave <= UE_KINDA_SMALL_NUMBER && GestureStretch <= UE_KINDA_SMALL_NUMBER)
+    if (GestureWave > UE_KINDA_SMALL_NUMBER)
+    {
+        const FLimb& Arm = Arms[1];
+        if (!Arm.IsValid() || !Pose.IsValidIndex(Arm.End))
+        {
+            return;
+        }
+
+        // Lift the forearm around the elbow and keep the hand at the outside of the shoulder.
+        // Use angular targets so each rig retains its own arm lengths and the elbow follows an arc.
+        const FVector Upper = (Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation()).GetSafeNormal();
+        const FVector Forearm = (Pose[Arm.End].GetLocation() - Pose[Arm.Lower].GetLocation()).GetSafeNormal();
+        const FVector RaisedUpper = FVector(0.30, 0.42, -0.86).GetSafeNormal();
+        const FVector RaisedForearm = FVector(0.28, 0.40, 0.87).GetSafeNormal();
+        const FQuat ShoulderTurn = FQuat::Slerp(FQuat::Identity,
+            FQuat::FindBetweenNormals(Upper, RaisedUpper), GestureWave);
+        const FQuat ForearmLift = FQuat::Slerp(FQuat::Identity,
+            FQuat::FindBetweenNormals(Forearm, RaisedForearm), GestureWave);
+        RotateJoint(Pose, Arm.Upper, ShoulderTurn);
+        const FVector LiftedForearm = ForearmLift.RotateVector(Forearm);
+        AimJoint(Pose, Arm.Lower, Arm.End, LiftedForearm);
+
+        const double WaveAngle = 13.0 * FMath::Sin(GesturePhase * 8.0);
+        const FVector Fingers = LiftedForearm.RotateAngleAxis(WaveAngle, FVector::ForwardVector);
+        AimActivityHand(Pose, 1, Fingers, -FVector::ForwardVector, GestureWave);
+        return;
+    }
+    if (GestureStretch <= UE_KINDA_SMALL_NUMBER)
     {
         return;
     }
-    RotateJoint(Pose, ChestIndex, FRotator(5.0 * GestureStretch, 0.0, -3.0 * GestureWave).Quaternion());
+    RotateJoint(Pose, ChestIndex, FRotator(5.0 * GestureStretch, 0.0, 0.0).Quaternion());
     for (int32 Side = 0; Side < 2; ++Side)
     {
         const FLimb& Arm = Arms[Side];
@@ -771,21 +798,16 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
             continue;
         }
         const double Sign = Side == 0 ? -1.0 : 1.0;
-        const double Weight = Side == 1 ? FMath::Max(GestureWave, GestureStretch) : GestureStretch;
-        if (Weight <= UE_KINDA_SMALL_NUMBER)
-        {
-            continue;
-        }
         const double Swing = FMath::Sin(GesturePhase * 5.8);
-        const FVector Reach = GestureStretch > GestureWave ? FVector(16.0, Sign * 29.0, 19.0)
-            : FVector(24.0, 15.0 + 5.0 * Swing, 7.0);
+        const FVector Reach(16.0, Sign * 29.0, 19.0);
         const FVector Original = Pose[Arm.End].GetLocation();
-        SolveLimb(Pose, Arm, FMath::Lerp(Original, Pose[Arm.Upper].GetLocation() + Reach, Weight),
+        SolveLimb(Pose, Arm, FMath::Lerp(Original, Pose[Arm.Upper].GetLocation() + Reach, GestureStretch),
             FVector(0.17, Sign, -0.75));
         if (Pose.IsValidIndex(Arm.Extension))
         {
             const FVector Fingers = (Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation()).GetSafeNormal();
-            AimJoint(Pose, Arm.End, Arm.Extension, FMath::Lerp(Fingers, FVector(0.28, Sign * (0.12 + 0.23 * Swing), 0.93), Weight));
+            AimJoint(Pose, Arm.End, Arm.Extension,
+                FMath::Lerp(Fingers, FVector(0.28, Sign * (0.12 + 0.23 * Swing), 0.93), GestureStretch));
         }
     }
 }
@@ -1949,6 +1971,10 @@ void UPillowStarsCompanion::SetAutonomous(bool bEnabled)
 void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
 {
     if (!bPlaced || bEntering || bResting || !MotionRig)
+    {
+        return;
+    }
+    if (Gesture == EPillowCompanionGesture::Greet && ActiveGesture == Gesture)
     {
         return;
     }
