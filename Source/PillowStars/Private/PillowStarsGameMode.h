@@ -121,7 +121,7 @@ private:
         bool IsValid() const { return bBody || static_cast<uint8>(Directive) != 0; }
     };
 
-    FPanelHit TracePanel(const FVector& Origin, const FVector& Direction) const;
+    FPanelHit TracePanel(const FVector& Origin, const FVector& Direction, bool bTestControls = true) const;
     FCompanionHit TraceCompanion(const FVector& Origin, const FVector& Direction, double MaxDistance) const;
     void AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid);
     void DeferCompanionRest();
@@ -138,11 +138,13 @@ private:
         bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
     void UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds);
     void CancelPanelPointer();
+    void SetPanelDragging(bool bActive);
     void SetPanelPage(EPillowPanelPage Page);
     void SelectCompanionAvatar(EPillowControl Control);
     void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
+    int32 GetTimerSeconds(double Now) const;
     void ActivateControl(EPillowControl Control);
     void BuildSky();
     void LeaveGoodnight();
@@ -274,6 +276,7 @@ private:
     bool bCompanionPressActive = false;
     FCompanionHit PressedCompanionTarget;
     bool bDragging = false;
+    int32 DragTimerSeconds = 0;
     bool bGrabHasPose = false;
     FVector GrabStartPosition = FVector::ZeroVector;
     FVector GrabOffset = FVector::ZeroVector;

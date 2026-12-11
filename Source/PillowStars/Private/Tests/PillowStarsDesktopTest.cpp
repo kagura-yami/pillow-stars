@@ -1003,6 +1003,9 @@ bool FCheckDesktopSession::Update()
         const FVector Handle = PanelTest::Center(*Pawn, EPillowControl::Move);
         PanelTest::Point(*Pawn, Origin, Handle, true);
         Check->TestTrue(TEXT("Pressing the handle keeps the original panel position"), Panel->GetComponentLocation().Equals(Before));
+        Check->TestTrue(TEXT("Grabbing the panel caches its texture and highlights only the handle"),
+            Panel->GetManuallyRedraw() && Pawn->IsControlPressed(EPillowControl::Move)
+            && !Pawn->IsControlHovered(EPillowControl::Move));
         const FVector Dragged = Handle + FVector(0.0, 48.0, 20.0);
         for (int32 Frame = 0; Frame < 30; ++Frame)
         {
@@ -1011,6 +1014,7 @@ bool FCheckDesktopSession::Update()
         PanelTest::Point(*Pawn, Origin, Dragged, false, true);
         const FVector After = Panel->GetComponentLocation();
         Check->TestTrue(TEXT("Holding the handle moves the panel along the tracked ray"), FVector::Distance(Before, After) > 28.0);
+        Check->TestFalse(TEXT("Releasing the handle restores live control painting"), Panel->GetManuallyRedraw());
         PanelTest::Point(*Pawn, Origin, Away);
         Check->TestTrue(TEXT("The panel stays put once the grab has been released"), Panel->GetComponentLocation().Equals(After));
         const FVector MovedNoise = PanelTest::Center(*Pawn, EPillowControl::Noise);

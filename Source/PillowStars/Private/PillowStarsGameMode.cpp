@@ -63,6 +63,8 @@ constexpr double MaximumPanelDistance = 310.0;
 constexpr double MinimumPanelScale = DefaultPanelScale * 0.65;
 constexpr double MaximumPanelScale = DefaultPanelScale * 1.6;
 const FName TintParameter(TEXT("Tint"));
+const FLinearColor PointerTargetTint(FColor::FromHex(TEXT("F0D5B5")));
+const FLinearColor PointerIdleTint(FColor::FromHex(TEXT("C7C8CA")));
 constexpr double ControllerReleaseGrace = 0.045;
 
 FTransform UprightPanelView(const FVector& Location, const FQuat& Orientation)
@@ -369,6 +371,15 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     if (TimerDeadline > 0.0 && Now >= TimerDeadline)
     {
         EndSession();
+    }
+    if (bDragging)
+    {
+        const int32 SecondsLeft = GetTimerSeconds(Now);
+        if (DragTimerSeconds != SecondsLeft)
+        {
+            DragTimerSeconds = SecondsLeft;
+            Panel->RequestRenderUpdate();
+        }
     }
     if (FadeDeadline > 0.0)
     {
@@ -757,7 +768,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
 }
 #endif
 
-APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, const FVector& Direction) const
+APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, const FVector& Direction, bool bTestControls) const
 {
     FPanelHit Hit;
     const FTransform& Transform = Panel->GetComponentTransform();
@@ -780,7 +791,7 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     Hit.bOnPlane = true;
     Hit.bOnPanel = Hit.Pixel.X >= 0.0 && Hit.Pixel.Y >= 0.0
         && Hit.Pixel.X < PillowPanelLayout::Size.X && Hit.Pixel.Y < PillowPanelLayout::Size.Y;
-    if (Hit.bOnPanel)
+    if (Hit.bOnPanel && bTestControls)
     {
         Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel, PanelPage,
             [this](EPillowControl Control) { return IsControlVisible(Control); });
@@ -792,7 +803,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose, bool bImmediateGrab,
     const FVector2D& PanelStick)
 {
-    FPanelHit Hit = Panel->IsVisible() ? TracePanel(Origin, Direction) : FPanelHit{};
+    FPanelHit Hit = Panel->IsVisible() && (!bDragging || bReleased) ? TracePanel(Origin, Direction) : FPanelHit{};
     const FCompanionHit CompanionHit = !bImmediateGrab && !bPanelPressActive
         ? TraceCompanion(Origin, Direction, Hit.bOnPanel ? Hit.Distance : PointerReach) : FCompanionHit{};
     CompanionDialogue->SetHovered(CompanionHit.Directive);
@@ -829,7 +840,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
             const FVector TowardView = (View->GetComponentLocation() - CompanionHit.Point).GetSafeNormal();
             PointerDot->SetWorldLocation(CompanionHit.Point + TowardView * 0.9);
             PointerDot->SetWorldScale3D(FVector(0.015));
-            PointerMaterial->SetVectorParameterValue(TintParameter, Tint(TEXT("F0D5B5")));
+            PointerMaterial->SetVectorParameterValue(TintParameter, PointerTargetTint);
             const FVector Start = Origin + Direction * 6.0;
             PointerBeam->SetWorldLocationAndRotation((Start + CompanionHit.Point) * 0.5, Direction.Rotation());
             PointerBeam->SetWorldScale3D(FVector(FVector::Distance(Start, CompanionHit.Point) / 100.0, 0.0026, 0.0026));
@@ -949,7 +960,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     if (bPanelPressActive && !bSliding && !bDragging && !bReleased
         && (bImmediateGrab || PressedControl == EPillowControl::Move))
     {
-        bDragging = true;
+        SetPanelDragging(true);
         UE_LOG(LogPillowPanel, Display, TEXT("Bedside panel grab started (%s)."), bGrabHasPose ? TEXT("tracked pose") : TEXT("ray"));
     }
 
@@ -987,15 +998,18 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         const FVector Position = FMath::Lerp(Controls->GetComponentLocation(), DesiredLocation, Blend);
         Controls->SetWorldLocationAndRotation(Position, Rotation);
         bPanelMoved = true;
-        Hit = TracePanel(Origin, Direction);
-        HoveredControl = Hit.Control;
     }
 
+    if (bDragging && !bReleased)
+    {
+        Hit = TracePanel(Origin, Direction, false);
+        HoveredControl = EPillowControl::None;
+    }
     if (bReleased)
     {
         const EPillowControl ReleasedControl = PressedControl;
         const bool bLetGoOfPanel = bDragging;
-        bDragging = false;
+        SetPanelDragging(false);
         bPanelPressActive = false;
         PressedControl = EPillowControl::None;
         CapturedHand = INDEX_NONE;
@@ -1033,7 +1047,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const bool bTargeted = bSeatTargeted || Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
     PointerDot->SetWorldLocation(End + TowardView * 0.9);
     PointerDot->SetWorldScale3D(FVector(bSeatTargeted ? 0.027 : (bTargeted ? 0.015 : 0.009)));
-    PointerMaterial->SetVectorParameterValue(TintParameter, Tint(bTargeted ? TEXT("F0D5B5") : TEXT("C7C8CA")));
+    PointerMaterial->SetVectorParameterValue(TintParameter, bTargeted ? PointerTargetTint : PointerIdleTint);
 
     if (bShowBeam)
     {
@@ -1042,6 +1056,19 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         PointerBeam->SetWorldLocationAndRotation((Start + End) * 0.5, Direction.Rotation());
         PointerBeam->SetWorldScale3D(FVector(Length / 100.0, 0.0026, 0.0026));
     }
+}
+
+void APillowStarsPawn::SetPanelDragging(bool bActive)
+{
+    if (bDragging == bActive)
+    {
+        return;
+    }
+    bDragging = bActive;
+    // During the grab the quad moves each frame. Only changing content needs a new Slate texture.
+    Panel->SetManuallyRedraw(bActive);
+    DragTimerSeconds = bActive ? GetTimerSeconds(FPlatformTime::Seconds()) : 0;
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::RebasePanelGrab(const FTransform& TrackingPose)
@@ -1078,7 +1105,7 @@ void APillowStarsPawn::CancelPanelPointer()
     HoveredControl = EPillowControl::None;
     PressedControl = EPillowControl::None;
     bPanelPressActive = false;
-    bDragging = false;
+    SetPanelDragging(false);
     bMouseDown = false;
     CapturedHand = INDEX_NONE;
     CapturedPress = EPanelPress::None;
@@ -1426,7 +1453,7 @@ void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orien
         PanelViewFrame = Target;
         return;
     }
-    if (bPanelPressActive || (!Panel->IsVisible() && !bPanelMoved))
+    if (bPanelPressActive || (!Panel->IsVisible() && !bPanelMoved) || PanelViewFrame.Equals(Target, 1.0e-5))
     {
         return;
     }
@@ -1454,6 +1481,7 @@ void APillowStarsPawn::SynchronizeMode()
     Sky->SetSkyVisibility(IsStarMode(), bConstellations);
     Atmosphere->Show(Scene == EPillowScene::Rain, Scene == EPillowScene::Moon);
     ApplyEnvironmentBrightness();
+    Panel->RequestRenderUpdate();
 #if PLATFORM_ANDROID
     if (bDeviceXR)
     {
@@ -1490,6 +1518,7 @@ void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
     {
         Brightness = Rounded;
         ApplyEnvironmentBrightness();
+        Panel->RequestRenderUpdate();
         if (bOS6Preview)
         {
             UE_LOG(LogPillowPanel, Display, TEXT("OS 6 room transmission %.0f%%"), Brightness * 100.0f);
@@ -1596,6 +1625,7 @@ void APillowStarsPawn::ToggleNoise()
     LeaveGoodnight();
     bNoise = !bNoise;
     StartTrack(Noise, bNoise);
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::ToggleRain()
@@ -1603,6 +1633,7 @@ void APillowStarsPawn::ToggleRain()
     LeaveGoodnight();
     bRain = !bRain;
     StartTrack(Rain, bRain);
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::ToggleCompanion()
@@ -2092,6 +2123,7 @@ void APillowStarsPawn::ClearCompanion()
     CurrentLyingPose.Reset();
     bBedTooSmallForLying = false;
     Companion->Clear();
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::RequestBedsideReferenceRefresh()
@@ -2255,6 +2287,7 @@ void APillowStarsPawn::CycleTimer()
     LeaveGoodnight();
     TimerMinutes = TimerMinutes == 0 ? 15 : (TimerMinutes == 15 ? 30 : 0);
     TimerDeadline = TimerMinutes > 0 ? FPlatformTime::Seconds() + TimerMinutes * 60.0 : 0.0;
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::Recenter()
@@ -2375,6 +2408,7 @@ void APillowStarsPawn::SetVolume(float Value)
     {
         Recording->SetVolumeMultiplier(Volume);
     }
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::IncreaseVolume()
@@ -2405,13 +2439,18 @@ void APillowStarsPawn::SelectReleased()
     }
 }
 
+int32 APillowStarsPawn::GetTimerSeconds(double Now) const
+{
+    return TimerMinutes == 0 ? 0 : FMath::Max(0, FMath::CeilToInt(TimerDeadline - Now));
+}
+
 FText APillowStarsPawn::GetTimerLabel() const
 {
     if (TimerMinutes == 0)
     {
         return LOCTEXT("TimerOff", "定时");
     }
-    const int32 Total = FMath::Max(0, FMath::CeilToInt(TimerDeadline - FPlatformTime::Seconds()));
+    const int32 Total = GetTimerSeconds(FPlatformTime::Seconds());
     return FText::Format(LOCTEXT("TimerOn", "{0}:{1}"), Total / 60, FText::FromString(FString::Printf(TEXT("%02d"), Total % 60)));
 }
 
