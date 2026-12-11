@@ -53,6 +53,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogPillowPanel, Log, All);
 namespace
 {
 constexpr float ControlDistance = 145.0f;
+constexpr float PanelFollowSpeed = 18.0f;
 constexpr double GoodnightFadeSeconds = 5.0;
 constexpr double PanelShortcutHoldSeconds = 0.85;
 constexpr float PointerReach = 420.0f;
@@ -63,6 +64,13 @@ constexpr double MinimumPanelScale = DefaultPanelScale * 0.65;
 constexpr double MaximumPanelScale = DefaultPanelScale * 1.6;
 const FName TintParameter(TEXT("Tint"));
 constexpr double ControllerReleaseGrace = 0.045;
+
+FTransform UprightPanelView(const FVector& Location, const FQuat& Orientation)
+{
+    const FRotator ViewRotation = Orientation.Rotator();
+    return FTransform(FRotator(FMath::ClampAngle(ViewRotation.Pitch, -80.0f, 80.0f), ViewRotation.Yaw, 0.0f), Location);
+}
+
 struct FRecording
 {
     EPillowControl Control;
@@ -302,8 +310,13 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         && GEngine->XRSystem->GetCurrentPose(IXRTrackingSystem::HMDDeviceId, TrackingOrientation, TrackingPosition);
     if (bViewValid)
     {
-        ViewerPosition = GEngine->XRSystem->GetTrackingToWorldTransform().TransformPosition(TrackingPosition);
-        bViewValid = !ViewerPosition.ContainsNaN();
+        const FTransform TrackingToWorld = GEngine->XRSystem->GetTrackingToWorldTransform();
+        ViewerPosition = TrackingToWorld.TransformPosition(TrackingPosition);
+        bViewValid = !ViewerPosition.ContainsNaN() && !TrackingOrientation.ContainsNaN();
+        if (bViewValid)
+        {
+            TrackingOrientation = TrackingToWorld.TransformRotation(TrackingOrientation);
+        }
     }
     bBedsideViewValid = bViewValid
         && (!(IsPlacingCompanion() || ConfirmedBedsideSeat || bUsingXRBedSeat) || RefreshBedsideTrackingReference(*Hmd, Now));
@@ -337,9 +350,14 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         }
         SynchronizeMode();
     }
+    if (bViewValid)
+    {
+        FollowPanelView(ViewerPosition, TrackingOrientation, DeltaSeconds);
+    }
     UpdateXRInteraction(DeltaSeconds, Now, bViewValid);
     UpdateSceneScan();
 #else
+    FollowPanelView(ViewerPosition, View->GetComponentQuat(), DeltaSeconds);
     UpdateMousePanel(false, false, DeltaSeconds);
 #endif
 
@@ -1394,10 +1412,35 @@ void APillowStarsPawn::BuildSky()
 
 void APillowStarsPawn::PositionControls()
 {
-    const FRotator ViewRotation = View->GetComponentRotation();
-    const FRotator Placement(FMath::ClampAngle(ViewRotation.Pitch, -80.0f, 80.0f), ViewRotation.Yaw, 0);
+    PanelViewFrame = UprightPanelView(View->GetComponentLocation(), View->GetComponentQuat());
     Controls->SetWorldLocationAndRotation(
-        View->GetComponentLocation() + Placement.RotateVector(FVector(ControlDistance, 0, -16)), Placement);
+        PanelViewFrame.TransformPosition(FVector(ControlDistance, 0, -16)), PanelViewFrame.GetRotation());
+}
+
+void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds)
+{
+    const FTransform Target = UprightPanelView(Viewer, Orientation);
+    if (bDragging)
+    {
+        // The grab owns the world pose. Use the latest view as the reference when the hand lets go.
+        PanelViewFrame = Target;
+        return;
+    }
+    if (bPanelPressActive || (!Panel->IsVisible() && !bPanelMoved))
+    {
+        return;
+    }
+
+    const float Blend = 1.0f - FMath::Exp(-PanelFollowSpeed * FMath::Min(DeltaSeconds, 0.1f));
+    const FRotator From = PanelViewFrame.Rotator();
+    const FRotator To = Target.Rotator();
+    const double Yaw = From.Yaw + FMath::FindDeltaAngleDegrees(From.Yaw, To.Yaw) * Blend;
+    const FRotator Rotation(FMath::Lerp(From.Pitch, To.Pitch, Blend), Yaw, 0.0);
+    const FTransform Followed(Rotation, FMath::Lerp(PanelViewFrame.GetLocation(), Viewer, Blend));
+    const FTransform Offset = Controls->GetComponentTransform().GetRelativeTransform(PanelViewFrame);
+    const FTransform Placement = Offset * Followed;
+    Controls->SetWorldLocationAndRotation(Placement.GetLocation(), Placement.GetRotation());
+    PanelViewFrame = Followed;
 }
 
 void APillowStarsPawn::SynchronizeMode()

@@ -279,6 +279,59 @@ struct FPillowStarsPanelTestAccess
         ClickVisible(Control);
     }
 
+    static void CheckPanelFollow(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        const FTransform Camera = Pawn.View->GetComponentTransform();
+        const FTransform Before = Pawn.Controls->GetComponentTransform();
+        const FVector Scale = Pawn.Panel->GetRelativeScale3D();
+        const FTransform Offset = Before.GetRelativeTransform(Pawn.PanelViewFrame);
+        const FRotator Turn(-24.0, Pawn.PanelViewFrame.Rotator().Yaw + 62.0, 17.0);
+        const FVector Eye = Camera.GetLocation() + FVector(12.0, -8.0, 3.0);
+        const FTransform Target(FRotator(Turn.Pitch, Turn.Yaw, 0.0), Eye);
+        const FTransform Expected = Offset * Target;
+        Pawn.FollowPanelView(Eye, Turn.Quaternion(), 1.0f / 90.0f);
+        const FTransform FirstStep = Pawn.Controls->GetComponentTransform();
+        Test.TestTrue(TEXT("A head turn moves the panel smoothly toward the new view"),
+            !FirstStep.Equals(Before, 0.1) && !FirstStep.Equals(Expected, 0.1)
+            && FMath::IsNearlyZero(Pawn.PanelViewFrame.Rotator().Roll, 0.01));
+
+        for (int32 Frame = 0; Frame < 90; ++Frame)
+        {
+            Pawn.FollowPanelView(Eye, Turn.Quaternion(), 1.0f / 90.0f);
+        }
+        Test.TestTrue(TEXT("The panel follows the new view with its adjusted offset, depth, and scale"),
+            Pawn.Controls->GetComponentTransform().Equals(Expected, 0.01)
+            && Pawn.Panel->GetRelativeScale3D().Equals(Scale)
+            && Pawn.View->GetComponentTransform().Equals(Camera));
+        Point(Pawn, Eye, Center(Pawn, EPillowControl::Noise));
+        Test.TestTrue(TEXT("A controller ray hits the relocated button"), Pawn.IsControlHovered(EPillowControl::Noise));
+
+        const FVector Slider = Center(Pawn, EPillowControl::BrightnessSlider);
+        const FTransform BeforePress = Pawn.Controls->GetComponentTransform();
+        const float Brightness = Pawn.GetSliderValue(EPillowControl::BrightnessSlider);
+        Point(Pawn, Eye, Slider, true);
+        Pawn.FollowPanelView(Eye, Camera.GetRotation(), 0.1f);
+        Test.TestTrue(TEXT("A held slider keeps the panel under the pointer through a head turn"),
+            Pawn.bPanelPressActive && Pawn.Controls->GetComponentTransform().Equals(BeforePress));
+        Point(Pawn, Eye, Slider, false, true);
+        Pawn.SetSliderValue(EPillowControl::BrightnessSlider, Brightness);
+        Pawn.FollowPanelView(Eye, Camera.GetRotation(), 1.0f / 90.0f);
+        Test.TestTrue(TEXT("The panel resumes following on slider release"),
+            !Pawn.Controls->GetComponentTransform().Equals(BeforePress, 0.1));
+
+        const FVector Handle = Center(Pawn, EPillowControl::Move);
+        const FTransform Grip((Handle - Eye).Rotation(), Eye);
+        Point(Pawn, Eye, Handle, true, false, &Grip, true);
+        const FTransform Grabbed = Pawn.Controls->GetComponentTransform();
+        Pawn.FollowPanelView(Eye, Turn.Quaternion(), 0.1f);
+        Test.TestTrue(TEXT("While grabbed, head movement does not move the panel"),
+            Pawn.bDragging && Pawn.Controls->GetComponentTransform().Equals(Grabbed));
+        Point(Pawn, Eye, Handle, false, true, &Grip);
+        Pawn.FollowPanelView(Eye, Turn.Quaternion(), 1.0f / 90.0f);
+        Test.TestTrue(TEXT("Releasing a grab keeps its placement relative to the latest view"),
+            !Pawn.bDragging && Pawn.Controls->GetComponentTransform().Equals(Grabbed));
+    }
+
     static void RebaseGrab(APillowStarsPawn& Pawn, const FTransform& Pose)
     {
         Pawn.RebasePanelGrab(Pose);
@@ -1093,6 +1146,7 @@ bool FCheckDesktopSession::Update()
             Panel->GetComponentTransform().Equals(ReleasedPanel));
         PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, EPillowControl::Noise));
         Check->TestTrue(TEXT("Button hits follow the resized panel"), Pawn->IsControlHovered(EPillowControl::Noise));
+        PanelTest::CheckPanelFollow(*Check, *Pawn);
 
         Pawn->Recenter();
         Panel->SetRelativeScale3D(InitialScale);

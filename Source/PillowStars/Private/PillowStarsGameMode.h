@@ -142,6 +142,7 @@ private:
     void SelectCompanionAvatar(EPillowControl Control);
     void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
+    void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
     void ActivateControl(EPillowControl Control);
     void BuildSky();
     void LeaveGoodnight();
@@ -278,6 +279,7 @@ private:
     FVector GrabOffset = FVector::ZeroVector;
     double GrabDistance = 0.0;
     double GrabDepthOffset = 0.0;
+    FTransform PanelViewFrame = FTransform::Identity;
     bool bPanelMoved = false;
     bool bMouseDown = false;
     bool bDeviceXR = false;
