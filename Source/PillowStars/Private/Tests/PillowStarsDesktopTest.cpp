@@ -251,6 +251,15 @@ struct FPillowStarsPanelTestAccess
         return FVector::ZeroVector;
     }
 
+    static bool TracePassesThroughPanelGap(APillowStarsPawn& Pawn, const FVector& Origin)
+    {
+        using namespace PillowPanelLayout;
+        const FVector2D Gap(Size.X * 0.5, (Window.Position.Y + Window.Size.Y + Navigation.Position.Y) * 0.5);
+        const FVector Direction = (OnPanel(Pawn, Gap) - Origin).GetSafeNormal();
+        const auto Hit = Pawn.TracePanel(Origin, Direction);
+        return Hit.bOnPlane && !Hit.bOnPanel && Hit.Control == EPillowControl::None;
+    }
+
     static void Point(APillowStarsPawn& Pawn, const FVector& Origin, const FVector& Point,
         bool bPress = false, bool bRelease = false, const FTransform* Pose = nullptr, bool bImmediateGrab = false,
         const FVector2D& Stick = FVector2D::ZeroVector)
@@ -757,12 +766,13 @@ struct FCompanionPreviewComparison
 
 bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectStars = false,
     TArray<FColor>* CapturedPixels = nullptr, TOptional<FRotator> Direction = {}, TOptional<float> FieldOfView = {},
-    const FCompanionPreviewComparison* Comparison = nullptr)
+    const FCompanionPreviewComparison* Comparison = nullptr, bool bIncludeSeparateTranslucency = false)
 {
     USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(&Player);
     Capture->bCaptureEveryFrame = false;
     Capture->bCaptureOnMovement = false;
     Capture->CaptureSource = SCS_FinalColorLDR;
+    Capture->ShowFlags.SetSeparateTranslucency(bIncludeSeparateTranslucency);
     Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
     Capture->TextureTarget->InitCustomFormat(PreviewWidth, PreviewHeight, PF_B8G8R8A8, false);
     Capture->TextureTarget->UpdateResourceImmediate(true);
@@ -820,7 +830,8 @@ bool CapturePanelPreview(APlayerController& Player, const APillowStarsPawn& Pawn
     UWidgetComponent* Widget = FPillowStarsPanelTestAccess::GetPanel(Pawn);
     Widget->TickComponent(0.0f, LEVELTICK_All, &Widget->PrimaryComponentTick);
     const FVector Eye = Player.PlayerCameraManager->GetCameraLocation();
-    return CapturePreview(Player, Name, false, nullptr, (Widget->GetComponentLocation() - Eye).Rotation(), 58.0f);
+    return CapturePreview(Player, Name, false, nullptr, (Widget->GetComponentLocation() - Eye).Rotation(), 58.0f,
+        nullptr, true);
 }
 
 int32 CountCompanionPixels(const TArray<FColor>& Pixels, const TArray<FColor>& Background,
@@ -971,6 +982,8 @@ bool FCheckDesktopSession::Update()
         using PanelTest = FPillowStarsPanelTestAccess;
         PanelTest::CheckTriggerRearm(*Check);
         const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
+        Check->TestTrue(TEXT("The transparent gap between the window and tab dock does not consume XR rays"),
+            PanelTest::TracePassesThroughPanelGap(*Pawn, Origin));
         const FVector Away = Origin + FVector(30.0, 110.0, 0.0);
         PanelTest::Point(*Pawn, Origin, Away);
         Check->TestTrue(TEXT("A tracked ray shows its cursor before reaching the panel"), PanelTest::CursorVisible(*Pawn));
@@ -1158,7 +1171,7 @@ bool FCheckDesktopSession::Update()
         const auto Brightness = EPillowControl::BrightnessSlider;
         const auto Volume = EPillowControl::VolumeSlider;
         using namespace PillowPanelLayout;
-        const double BrightnessY = BrightnessSlider.Y + 49.0;
+        const double BrightnessY = BrightnessSlider.Y + SliderTrackY + 3.5;
         const float VolumeBefore = Pawn->GetSliderValue(Volume);
         Check->TestTrue(TEXT("Room passthrough starts at full opacity with its color map disabled"),
             PanelTest::HasUnfilteredRoom(*Pawn, 1.0f));
@@ -1184,7 +1197,7 @@ bool FCheckDesktopSession::Update()
         Check->TestTrue(TEXT("Dragging a brightness slider leaves the panel position, size, and volume in place"),
             Panel->GetComponentLocation().Equals(BeforeSlider) && Panel->GetRelativeScale3D().Equals(InitialScale)
             && Pawn->GetSliderValue(Volume) == VolumeBefore);
-        const double VolumeY = VolumeSlider.Y + 49.0;
+        const double VolumeY = VolumeSlider.Y + SliderTrackY + 3.5;
         const FVector Mute = PanelTest::OnPanel(*Pawn, FVector2D(VolumeSlider.X + TrackInset, VolumeY));
         PanelTest::Point(*Pawn, Origin, Mute, true);
         Check->TestEqual(TEXT("Volume track can mute immediately on press"), Pawn->GetSliderValue(Volume), 0.0f);

@@ -67,55 +67,77 @@ struct FPillowControlBounds
     }
 };
 
+struct FPillowPanelSurface
+{
+    FVector2D Position;
+    FVector2D Size;
+    double Radius;
+
+    bool Contains(const FVector2D& Point) const
+    {
+        const FVector2D Local = Point - Position;
+        if (Local.X < 0.0 || Local.Y < 0.0 || Local.X >= Size.X || Local.Y >= Size.Y)
+        {
+            return false;
+        }
+        const FVector2D CornerCenter(FMath::Clamp(Local.X, Radius, Size.X - Radius),
+            FMath::Clamp(Local.Y, Radius, Size.Y - Radius));
+        return (Local - CornerCenter).SizeSquared() <= FMath::Square(Radius);
+    }
+};
+
 namespace PillowPanelLayout
 {
-inline const FVector2D Size(1080, 390);
-inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 28, 313, 314, 65};
-inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 364, 313, 314, 65};
-inline constexpr double TrackInset = 18.0;
+inline const FVector2D Size(1080, 558);
+inline const FPillowPanelSurface Window{FVector2D(16, 12), FVector2D(1048, 458), 39.0};
+inline const FPillowPanelSurface Navigation{FVector2D(263, 487), FVector2D(554, 62), 31.0};
+inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 222, 384, 183, 65};
+inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 550, 384, 128, 65};
+inline constexpr double TrackInset = 10.0;
+inline constexpr double SliderTrackY = 29.0;
 
 inline constexpr FPillowControlBounds Controls[] = {
-    {EPillowControl::PageScene,       26,  14, 122,  54},
-    {EPillowControl::PageAudio,      158,  14, 122,  54},
-    {EPillowControl::PageCompanion,  290,  14, 122,  54},
-    {EPillowControl::Move,           496,  14, 216,  54},
-    {EPillowControl::Close,          934,  14, 120,  54},
+    {EPillowControl::PageScene,      271,  493, 174, 50},
+    {EPillowControl::PageAudio,      453,  493, 174, 50},
+    {EPillowControl::PageCompanion,  635,  493, 174, 50},
+    {EPillowControl::Move,           452,   28, 176, 54},
+    {EPillowControl::Close,          912,   28, 122, 54},
 
-    {EPillowControl::NightScene,      26,  98, 332,  66},
-    {EPillowControl::Stars,          374,  98, 332,  66},
-    {EPillowControl::RainScene,      722,  98, 332,  66},
-    {EPillowControl::MoonScene,       26, 178, 332,  66},
-    {EPillowControl::Constellations, 374, 178, 332,  66},
-    {EPillowControl::Meteors,        722, 178, 332,  66},
+    {EPillowControl::NightScene,      46,  144, 247, 94},
+    {EPillowControl::Stars,          307,  144, 247, 94},
+    {EPillowControl::RainScene,       46,  253, 247, 94},
+    {EPillowControl::MoonScene,      307,  253, 247, 94},
+    {EPillowControl::Constellations, 607,  152, 427, 78},
+    {EPillowControl::Meteors,        607,  261, 427, 78},
 
-    {EPillowControl::Rain,            26,  98, 224,  66},
-    {EPillowControl::Noise,           26, 178, 224,  66},
-    {EPillowControl::Ocean,          284,  98, 246,  66},
-    {EPillowControl::Brook,          546,  98, 246,  66},
-    {EPillowControl::Crickets,       808,  98, 246,  66},
-    {EPillowControl::ForestWind,     284, 178, 246,  66},
-    {EPillowControl::Campfire,       546, 178, 246,  66},
+    {EPillowControl::Rain,            46,  152, 252, 78},
+    {EPillowControl::Noise,           46,  261, 252, 78},
+    {EPillowControl::Ocean,          347,  152, 219, 78},
+    {EPillowControl::Brook,          580,  152, 219, 78},
+    {EPillowControl::Crickets,       813,  152, 221, 78},
+    {EPillowControl::ForestWind,     347,  261, 219, 78},
+    {EPillowControl::Campfire,       580,  261, 219, 78},
 
-    {EPillowControl::AvatarVictoria,  26,  98, 196,  66},
-    {EPillowControl::AvatarEku,      234,  98, 192,  66},
-    {EPillowControl::AvatarLime,     438,  98, 192,  66},
-    {EPillowControl::AvatarChiffon,  642,  98, 192,  66},
-    {EPillowControl::AvatarChocolat, 846,  98, 208,  66},
-    {EPillowControl::Companion,       26, 178, 224,  66},
-    {EPillowControl::BedsidePlacement, 266, 178, 166, 66},
-    {EPillowControl::SceneScan,      448, 178, 215,  66},
-    {EPillowControl::BedsideLower,   679, 178, 116,  66},
-    {EPillowControl::BedsideHigher,  811, 178, 116,  66},
-    {EPillowControl::MeasureBed,    940, 178, 114,  66},
-    {EPillowControl::CompanionPose,  502, 255, 130,  42},
-    {EPillowControl::CompanionSupine, 642, 255, 130, 42},
-    {EPillowControl::CompanionSide,  782, 255, 130,  42},
-    {EPillowControl::CompanionProne, 922, 255, 132,  42},
+    {EPillowControl::AvatarVictoria,  46,  151, 187, 72},
+    {EPillowControl::AvatarEku,      246,  151, 186, 72},
+    {EPillowControl::AvatarLime,     445,  151, 186, 72},
+    {EPillowControl::AvatarChiffon,  644,  151, 186, 72},
+    {EPillowControl::AvatarChocolat, 843,  151, 191, 72},
+    {EPillowControl::Companion,       46,  248, 190, 72},
+    {EPillowControl::BedsidePlacement, 250, 248, 152, 72},
+    {EPillowControl::MeasureBed,     416,  248, 152, 72},
+    {EPillowControl::SceneScan,      582,  248, 194, 72},
+    {EPillowControl::BedsideLower,   790,  248, 115, 72},
+    {EPillowControl::BedsideHigher,  919,  248, 115, 72},
+    {EPillowControl::CompanionPose,   502, 326, 130, 42},
+    {EPillowControl::CompanionSupine, 636, 326, 130, 42},
+    {EPillowControl::CompanionSide,   770, 326, 130, 42},
+    {EPillowControl::CompanionProne,  904, 326, 130, 42},
 
     BrightnessSlider,
     VolumeSlider,
-    {EPillowControl::Timer,          710, 316, 164,  58},
-    {EPillowControl::Goodnight,      890, 316, 164,  58},
+    {EPillowControl::Timer,          704, 391, 152,  54},
+    {EPillowControl::Goodnight,      872, 391, 162,  54},
 };
 
 inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)

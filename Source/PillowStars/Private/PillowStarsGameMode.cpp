@@ -209,7 +209,9 @@ APillowStarsPawn::APillowStarsPawn()
     Panel->SetRelativeScale3D(FVector(DefaultPanelScale));
     Panel->SetDrawSize(PillowPanelLayout::Size);
     Panel->SetWidgetSpace(EWidgetSpace::World);
-    Panel->SetBlendMode(EWidgetBlendMode::Masked);
+    Panel->SetBlendMode(EWidgetBlendMode::Transparent);
+    Panel->SetBackgroundColor(FLinearColor::Transparent);
+    Panel->SetTranslucentSortPriority(1);
     Panel->SetVisibility(false);
     Panel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
@@ -789,8 +791,7 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     const FVector Local = Transform.InverseTransformPosition(Hit.Point);
     Hit.Pixel = FVector2D(-Local.Y, -Local.Z) + PillowPanelLayout::Size * Panel->GetPivot();
     Hit.bOnPlane = true;
-    Hit.bOnPanel = Hit.Pixel.X >= 0.0 && Hit.Pixel.Y >= 0.0
-        && Hit.Pixel.X < PillowPanelLayout::Size.X && Hit.Pixel.Y < PillowPanelLayout::Size.Y;
+    Hit.bOnPanel = PillowPanelLayout::Window.Contains(Hit.Pixel) || PillowPanelLayout::Navigation.Contains(Hit.Pixel);
     if (Hit.bOnPanel && bTestControls)
     {
         Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel, PanelPage,
