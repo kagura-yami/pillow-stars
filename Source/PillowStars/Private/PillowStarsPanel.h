@@ -5,6 +5,7 @@
 
 class APillowStarsPawn;
 struct FCompositeFont;
+struct FSlateDynamicImageBrush;
 
 class SPillowStarsPanel final : public SCompoundWidget
 {
@@ -23,4 +24,5 @@ private:
 
     TWeakObjectPtr<APillowStarsPawn> Session;
     TSharedPtr<const FCompositeFont> PanelFont;
+    TSharedPtr<FSlateDynamicImageBrush> EnvironmentSelection;
 };

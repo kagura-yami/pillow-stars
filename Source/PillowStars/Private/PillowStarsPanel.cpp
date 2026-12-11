@@ -1,6 +1,7 @@
 #include "PillowStarsPanel.h"
 
 #include "PillowStarsGameMode.h"
+#include "Brushes/SlateDynamicImageBrush.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Fonts/CompositeFont.h"
@@ -29,9 +30,9 @@ const FSlateRoundedBoxBrush GlassRim(FLinearColor::Transparent, PillowPanelLayou
 const FSlateRoundedBoxBrush Dock(FLinearColor(FColor(32, 43, 61, 227)), PillowPanelLayout::Navigation.Radius,
     FLinearColor(FColor(145, 174, 212, 119)), 1.35f);
 const FSlateRoundedBoxBrush Divider(FLinearColor(FColor(150, 175, 209, 55)), 1.0f);
-const FSlateRoundedBoxBrush ControlSurface(FLinearColor(FColor(57, 70, 92, 192)), 20.0f,
-    FLinearColor(FColor(129, 156, 192, 34)), 1.0f);
-const FSlateRoundedBoxBrush Hover(FLinearColor(FColor(73, 95, 129, 222)), 20.0f,
+const FSlateRoundedBoxBrush ControlSurface(FLinearColor(FColor(46, 58, 80, 162)), 23.0f,
+    FLinearColor(FColor(129, 156, 192, 49)), 1.1f);
+const FSlateRoundedBoxBrush Hover(FLinearColor(FColor(65, 85, 116, 218)), 23.0f,
     FLinearColor(FColor(181, 204, 239, 157)), 1.5f);
 const FSlateRoundedBoxBrush Down(FLinearColor(FColor(59, 77, 104, 233)), 20.0f);
 const FSlateRoundedBoxBrush Choice(FLinearColor(FColor(76, 103, 143, 229)), 20.0f,
@@ -49,24 +50,101 @@ const FSlateRoundedBoxBrush SliderThumb(Ink, 10.0f);
 const FSlateRoundedBoxBrush ActiveThumb(FLinearColor::White, 10.0f, Accent, 2.0f);
 const FSlateNoResource Empty;
 
+struct FGlassPalette
+{
+    FVector3f Interior;
+    FVector3f Light;
+    float BevelWidth;
+};
+
+const FGlassPalette WindowPalette{{24, 32, 49}, {178, 207, 240}, 18.0f};
+const FGlassPalette DockPalette{{28, 38, 56}, {183, 213, 247}, 9.0f};
+const FGlassPalette SelectionPalette{{49, 72, 100}, {151, 217, 255}, 14.0f};
+const FPillowPanelSurface SelectionSurface{FVector2D::ZeroVector, FVector2D(247, 94), 23.0};
+
+TSharedPtr<FSlateDynamicImageBrush> MakeGlassBrush(const FPillowPanelSurface& Surface, const FGlassPalette& Palette)
+{
+    const FVector2f Half = FVector2f(Surface.Size) * 0.5f;
+    const float Radius = static_cast<float>(Surface.Radius);
+    const int32 Width = FMath::CeilToInt(Half.X);
+    const int32 Height = FMath::CeilToInt(Half.Y);
+    TArray<uint8> Pixels;
+    Pixels.SetNumUninitialized(Width * Height * 4);
+    uint8* Pixel = Pixels.GetData();
+
+    // Bake the edge lighting once at half resolution. The window follows the tracker
+    // using a single Slate image, and open glass never needs scene-color sampling.
+    for (int32 Y = 0; Y < Height; ++Y)
+    {
+        const float SurfaceY = (Y + 0.5f) * 2.0f;
+        const float VerticalLight = 1.0f - SurfaceY / Surface.Size.Y;
+        for (int32 X = 0; X < Width; ++X)
+        {
+            const FVector2f Position((X + 0.5f) * 2.0f, SurfaceY);
+            const FVector2f Arc(FMath::Abs(Position.X - Half.X) - Half.X + Radius,
+                FMath::Abs(Position.Y - Half.Y) - Half.Y + Radius);
+            const float Distance = FVector2f(FMath::Max(Arc.X, 0.0f), FMath::Max(Arc.Y, 0.0f)).Size()
+                + FMath::Min(FMath::Max(Arc.X, Arc.Y), 0.0f) - Radius;
+            const float Coverage = FMath::Clamp(0.5f - Distance * 0.5f, 0.0f, 1.0f);
+            const float Edge = FMath::Max(0.0f, -Distance);
+            const float CornerLight = 0.40f + 0.60f * FMath::Square(FMath::Abs(Position.X - Half.X) / Half.X);
+            const float Rim = FMath::Exp(-FMath::Square(Edge - 1.0f) / 5.0f) * (0.43f + VerticalLight * 0.21f);
+            const float Bevel = FMath::Exp(-Edge / Palette.BevelWidth) * (0.12f + VerticalLight * 0.13f) * CornerLight;
+            const float Reflection = FMath::Min(0.12f, VerticalLight * 0.038f + Bevel * 0.2f);
+            const FVector3f RGB = FMath::Lerp(Palette.Interior, Palette.Light, FMath::Min(0.91f, Reflection + Bevel + Rim));
+            Pixel[0] = FMath::RoundToInt(RGB.Z);
+            Pixel[1] = FMath::RoundToInt(RGB.Y);
+            Pixel[2] = FMath::RoundToInt(RGB.X);
+            Pixel[3] = FMath::RoundToInt((215.0f + FMath::Min(33.0f, 53.0f * (Rim + Bevel))) * Coverage);
+            Pixel += 4;
+        }
+    }
+    const FName Resource(*FString::Printf(TEXT("PillowStarsGlass_%s"), *FGuid::NewGuid().ToString()));
+    return FSlateDynamicImageBrush::CreateWithImageData(Resource, FVector2D(Width, Height), Pixels);
+}
+
 class SPillowWindowGlass final : public SLeafWidget
 {
 public:
-    SLATE_BEGIN_ARGS(SPillowWindowGlass) {}
+    SLATE_BEGIN_ARGS(SPillowWindowGlass) : _Navigation(false) {}
+        SLATE_ARGUMENT(bool, Navigation)
     SLATE_END_ARGS()
 
-    void Construct(const FArguments&) {}
+    void Construct(const FArguments& Args)
+    {
+        bNavigation = Args._Navigation;
+        Glass = MakeGlassBrush(GetSurface(), bNavigation ? DockPalette : WindowPalette);
+    }
 
-    FVector2D ComputeDesiredSize(float) const override { return PillowPanelLayout::Window.Size; }
+    FVector2D ComputeDesiredSize(float) const override { return GetSurface().Size; }
 
     int32 OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&, FSlateWindowElementList& Draw,
         int32 Layer, const FWidgetStyle& Style, bool) const override
     {
         const FPaintGeometry Paint = Geometry.ToPaintGeometry();
+        if (Glass)
+        {
+            FSlateDrawElement::MakeBox(Draw, Layer, Paint, Glass.Get());
+            return Layer;
+        }
+        if (bNavigation)
+        {
+            FSlateDrawElement::MakeBox(Draw, Layer, Paint, &Dock, ESlateDrawEffect::None, Dock.GetTint(Style));
+            return Layer;
+        }
         FSlateDrawElement::MakeBox(Draw, Layer, Paint, &WindowGlass, ESlateDrawEffect::None, WindowGlass.GetTint(Style));
         FSlateDrawElement::MakeBox(Draw, Layer + 1, Paint, &GlassRim, ESlateDrawEffect::None, GlassRim.GetTint(Style));
         return Layer + 1;
     }
+
+private:
+    const FPillowPanelSurface& GetSurface() const
+    {
+        return bNavigation ? PillowPanelLayout::Navigation : PillowPanelLayout::Window;
+    }
+
+    bool bNavigation = false;
+    TSharedPtr<FSlateDynamicImageBrush> Glass;
 };
 
 enum class EMenuGlyph : uint8
@@ -303,7 +381,9 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
 {
     const bool bTab = IsTab(Control);
     const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move;
-    const auto GetBrush = [WeakSession = Session, Control, bTab]() -> const FSlateBrush*
+    const bool bEnvironment = Control == EPillowControl::NightScene || Control == EPillowControl::Stars
+        || Control == EPillowControl::RainScene || Control == EPillowControl::MoonScene;
+    const auto GetBrush = [WeakSession = Session, Control, bTab, bEnvironment, Selection = EnvironmentSelection]() -> const FSlateBrush*
     {
         const APillowStarsPawn* Pawn = WeakSession.Get();
         if (Pawn && UsesPrimaryStyle(*Pawn, Control))
@@ -323,6 +403,10 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
             if (bTab)
             {
                 return &ActiveTab;
+            }
+            if (bEnvironment && Selection)
+            {
+                return Selection.Get();
             }
             return Pawn->IsControlHovered(Control) ? &ChoiceHover : &Choice;
         }
@@ -351,8 +435,6 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
 
     const EMenuGlyph Glyph = GetGlyph(Control);
     const int32 TextSize = Control == EPillowControl::SceneScan ? 19 : (bTab || bUtility ? 23 : 26);
-    const bool bEnvironment = Control == EPillowControl::NightScene || Control == EPillowControl::Stars
-        || Control == EPillowControl::RainScene || Control == EPillowControl::MoonScene;
     const bool bSkyEvent = Control == EPillowControl::Constellations || Control == EPillowControl::Meteors;
     if (bEnvironment)
     {
@@ -361,7 +443,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0, 0, 0, 4)
             [
-                SNew(SPillowMenuGlyph).Glyph(Glyph).Tint_Lambda(GetInk).Size(33.0f)
+                SNew(SPillowMenuGlyph).Glyph(Glyph).Tint_Lambda(GetInk).Size(39.0f)
             ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
             [
@@ -433,13 +515,14 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     Session = Args._Session;
     PanelFont = MakeShared<FStandaloneCompositeFont>(TEXT("Pillow Sans"),
         FPaths::ProjectContentDir() / TEXT("Fonts/PillowSans.otf"), EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+    EnvironmentSelection = MakeGlassBrush(SelectionSurface, SelectionPalette);
 
     TSharedRef<SCanvas> Canvas = SNew(SCanvas);
     using namespace PillowPanelLayout;
     Canvas->AddSlot().Position(Window.Position).Size(Window.Size)
     [ SNew(SPillowWindowGlass) ];
     Canvas->AddSlot().Position(Navigation.Position).Size(Navigation.Size)
-    [ SNew(SBorder).BorderImage(&Dock).Padding(0) ];
+    [ SNew(SPillowWindowGlass).Navigation(true) ];
     Canvas->AddSlot().Position(FVector2D(43, 37)).Size(FVector2D(34, 36))
     [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Star).Tint(FSlateColor(Accent)).Size(32.0f) ];
     Canvas->AddSlot().Position(FVector2D(89, 31)).Size(FVector2D(296, 47))
