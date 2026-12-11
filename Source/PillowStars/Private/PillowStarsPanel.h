@@ -20,7 +20,7 @@ private:
     TSharedRef<SWidget> MakeControl(EPillowControl Control) const;
     TSharedRef<SWidget> MakeSlider(const FPillowControlBounds& Bounds) const;
     FText GetControlLabel(EPillowControl Control) const;
-    FSlateFontInfo Font(int32 Size) const;
+    FSlateFontInfo Font(int32 Size, bool bMedium = false, int32 LetterSpacing = 0) const;
 
     TWeakObjectPtr<APillowStarsPawn> Session;
     TSharedPtr<const FCompositeFont> PanelFont;

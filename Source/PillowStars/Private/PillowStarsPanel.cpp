@@ -6,6 +6,7 @@
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Fonts/CompositeFont.h"
 #include "Fonts/SlateFontInfo.h"
+#include "Internationalization/Text.h"
 #include "Misc/Paths.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/Layout/SBorder.h"
@@ -15,39 +16,44 @@
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/Text/STextBlock.h"
 
+#include <initializer_list>
+
 #define LOCTEXT_NAMESPACE "PillowStarsPanel"
 
 namespace
 {
-const FLinearColor Ink(FColor::FromHex(TEXT("F3F7FF")));
-const FLinearColor SecondaryInk(FColor::FromHex(TEXT("BDC7D8")));
-const FLinearColor Accent(FColor::FromHex(TEXT("CDDEFA")));
-const FLinearColor OnPrimary(FColor::FromHex(TEXT("162235")));
-const FSlateRoundedBoxBrush WindowGlass(FLinearColor(FColor(38, 49, 68, 215)), PillowPanelLayout::Window.Radius,
-    FLinearColor(FColor(185, 208, 237, 150)), 1.65f);
+const FName RegularFace(TEXT("Regular"));
+const FName MediumFace(TEXT("Medium"));
+const FLinearColor Ink(FColor::FromHex(TEXT("F5F4F1")));
+const FLinearColor SecondaryInk(FColor::FromHex(TEXT("CAC8C4")));
+const FLinearColor Accent(FColor::FromHex(TEXT("E5DFD2")));
+const FLinearColor OnPrimary(FColor::FromHex(TEXT("252420")));
+const FSlateRoundedBoxBrush WindowGlass(FLinearColor(FColor(33, 34, 37, 232)), PillowPanelLayout::Window.Radius,
+    FLinearColor(FColor(200, 200, 202, 119)), 1.35f);
 const FSlateRoundedBoxBrush GlassRim(FLinearColor::Transparent, PillowPanelLayout::Window.Radius,
-    FLinearColor(FColor(147, 178, 214, 36)), 6.0f);
-const FSlateRoundedBoxBrush Dock(FLinearColor(FColor(32, 43, 61, 227)), PillowPanelLayout::Navigation.Radius,
-    FLinearColor(FColor(145, 174, 212, 119)), 1.35f);
-const FSlateRoundedBoxBrush Divider(FLinearColor(FColor(150, 175, 209, 55)), 1.0f);
-const FSlateRoundedBoxBrush ControlSurface(FLinearColor(FColor(46, 58, 80, 162)), 23.0f,
-    FLinearColor(FColor(129, 156, 192, 49)), 1.1f);
-const FSlateRoundedBoxBrush Hover(FLinearColor(FColor(65, 85, 116, 218)), 23.0f,
-    FLinearColor(FColor(181, 204, 239, 157)), 1.5f);
-const FSlateRoundedBoxBrush Down(FLinearColor(FColor(59, 77, 104, 233)), 20.0f);
-const FSlateRoundedBoxBrush Choice(FLinearColor(FColor(76, 103, 143, 229)), 20.0f,
-    FLinearColor(FColor(190, 222, 255, 207)), 1.65f);
-const FSlateRoundedBoxBrush ChoiceHover(FLinearColor(FColor(87, 117, 159, 237)), 20.0f,
-    FLinearColor(FColor(217, 235, 255, 231)), 1.65f);
-const FSlateRoundedBoxBrush ActiveTab(FLinearColor(FColor(79, 99, 130, 233)), 25.0f,
-    FLinearColor(FColor(175, 201, 232, 163)), 1.35f);
+    FLinearColor(FColor(178, 178, 184, 29)), 5.0f);
+const FSlateRoundedBoxBrush Dock(FLinearColor(FColor(39, 39, 42, 231)), PillowPanelLayout::Navigation.Radius,
+    FLinearColor(FColor(190, 190, 193, 108)), 1.35f);
+const FSlateRoundedBoxBrush Divider(FLinearColor(FColor(199, 196, 189, 48)), 1.0f);
+const FSlateRoundedBoxBrush ControlSurface(FLinearColor(FColor(60, 60, 63, 124)), 23.0f,
+    FLinearColor(FColor(202, 200, 196, 31)), 1.0f);
+const FSlateRoundedBoxBrush Hover(FLinearColor(FColor(81, 80, 82, 221)), 23.0f,
+    FLinearColor(FColor(229, 224, 216, 120)), 1.35f);
+const FSlateRoundedBoxBrush Down(FLinearColor(FColor(70, 69, 70, 239)), 23.0f);
+const FSlateRoundedBoxBrush Choice(FLinearColor(FColor(86, 83, 78, 235)), 23.0f,
+    FLinearColor(FColor(230, 223, 209, 119)), 1.35f);
+const FSlateRoundedBoxBrush ChoiceHover(FLinearColor(FColor(100, 94, 87, 240)), 23.0f,
+    FLinearColor(FColor(242, 234, 219, 153)), 1.35f);
+const FSlateRoundedBoxBrush ActiveTab(FLinearColor(FColor(226, 223, 215, 244)), 25.0f,
+    FLinearColor(FColor(248, 246, 241, 195)), 1.2f);
 const FSlateRoundedBoxBrush Primary(Accent, 21.0f);
-const FSlateRoundedBoxBrush PrimaryHover(FLinearColor(FColor::FromHex(TEXT("E5EEFF"))), 21.0f);
-const FSlateRoundedBoxBrush PrimaryDown(FLinearColor(FColor::FromHex(TEXT("AEBFDD"))), 21.0f);
-const FSlateRoundedBoxBrush Track(FLinearColor(0.60f, 0.70f, 0.88f, 0.22f), 4.0f);
+const FSlateRoundedBoxBrush PrimaryHover(FLinearColor(FColor::FromHex(TEXT("F3EEE3"))), 21.0f);
+const FSlateRoundedBoxBrush PrimaryDown(FLinearColor(FColor::FromHex(TEXT("BEB8AC"))), 21.0f);
+const FSlateRoundedBoxBrush Track(FLinearColor(FColor(157, 153, 149, 121)), 4.0f);
 const FSlateRoundedBoxBrush SliderFill(Accent, 4.0f);
 const FSlateRoundedBoxBrush SliderThumb(Ink, 10.0f);
 const FSlateRoundedBoxBrush ActiveThumb(FLinearColor::White, 10.0f, Accent, 2.0f);
+const FSlateRoundedBoxBrush GlyphDot(FLinearColor::White);
 const FSlateNoResource Empty;
 
 struct FGlassPalette
@@ -55,11 +61,12 @@ struct FGlassPalette
     FVector3f Interior;
     FVector3f Light;
     float BevelWidth;
+    float Opacity;
 };
 
-const FGlassPalette WindowPalette{{24, 32, 49}, {178, 207, 240}, 18.0f};
-const FGlassPalette DockPalette{{28, 38, 56}, {183, 213, 247}, 9.0f};
-const FGlassPalette SelectionPalette{{49, 72, 100}, {151, 217, 255}, 14.0f};
+const FGlassPalette WindowPalette{{31, 32, 35}, {196, 198, 203}, 15.0f, 231.0f};
+const FGlassPalette DockPalette{{37, 37, 40}, {202, 202, 206}, 8.0f, 232.0f};
+const FGlassPalette SelectionPalette{{76, 73, 69}, {220, 212, 196}, 12.0f, 236.0f};
 const FPillowPanelSurface SelectionSurface{FVector2D::ZeroVector, FVector2D(247, 94), 23.0};
 
 TSharedPtr<FSlateDynamicImageBrush> MakeGlassBrush(const FPillowPanelSurface& Surface, const FGlassPalette& Palette)
@@ -88,14 +95,14 @@ TSharedPtr<FSlateDynamicImageBrush> MakeGlassBrush(const FPillowPanelSurface& Su
             const float Coverage = FMath::Clamp(0.5f - Distance * 0.5f, 0.0f, 1.0f);
             const float Edge = FMath::Max(0.0f, -Distance);
             const float CornerLight = 0.40f + 0.60f * FMath::Square(FMath::Abs(Position.X - Half.X) / Half.X);
-            const float Rim = FMath::Exp(-FMath::Square(Edge - 1.0f) / 5.0f) * (0.43f + VerticalLight * 0.21f);
-            const float Bevel = FMath::Exp(-Edge / Palette.BevelWidth) * (0.12f + VerticalLight * 0.13f) * CornerLight;
-            const float Reflection = FMath::Min(0.12f, VerticalLight * 0.038f + Bevel * 0.2f);
-            const FVector3f RGB = FMath::Lerp(Palette.Interior, Palette.Light, FMath::Min(0.91f, Reflection + Bevel + Rim));
+            const float Rim = FMath::Exp(-FMath::Square(Edge - 0.85f) / 4.0f) * (0.28f + VerticalLight * 0.18f);
+            const float Bevel = FMath::Exp(-Edge / Palette.BevelWidth) * (0.08f + VerticalLight * 0.11f) * CornerLight;
+            const float Reflection = VerticalLight * 0.034f + Bevel * 0.2f;
+            const FVector3f RGB = FMath::Lerp(Palette.Interior, Palette.Light, FMath::Min(0.82f, Reflection + Bevel + Rim));
             Pixel[0] = FMath::RoundToInt(RGB.Z);
             Pixel[1] = FMath::RoundToInt(RGB.Y);
             Pixel[2] = FMath::RoundToInt(RGB.X);
-            Pixel[3] = FMath::RoundToInt((215.0f + FMath::Min(33.0f, 53.0f * (Rim + Bevel))) * Coverage);
+            Pixel[3] = FMath::RoundToInt(FMath::Min(249.0f, Palette.Opacity + 34.0f * (Rim + Bevel)) * Coverage);
             Pixel += 4;
         }
     }
@@ -197,22 +204,54 @@ public:
         const FLinearColor Color = Tint.Get().GetColor(Style);
         const float Scale = Size / 25.0f;
         const FVector2f Offset(Geometry.GetLocalSize() * 0.5 - FVector2D(12.0, 12.0) * Scale);
+        const FPaintGeometry Paint = Geometry.ToPaintGeometry();
         const auto Line = [&](TArray<FVector2f> Points)
         {
             for (FVector2f& Point : Points)
             {
                 Point = Point * Scale + Offset;
             }
-            FSlateDrawElement::MakeLines(Draw, Layer, Geometry.ToPaintGeometry(), MoveTemp(Points),
-                ESlateDrawEffect::None, Color, true, 1.8f * Scale);
+            FSlateDrawElement::MakeLines(Draw, Layer, Paint, MoveTemp(Points),
+                ESlateDrawEffect::None, Color, true, 2.0f * Scale);
+        };
+        const auto Dot = [&](FVector2f Center, float Radius)
+        {
+            const FVector2f Local = (Center - FVector2f(Radius, Radius)) * Scale + Offset;
+            const FVector2f Dimensions(2.0f * Radius * Scale);
+            FSlateDrawElement::MakeBox(Draw, Layer + 1, Geometry.ToPaintGeometry(Dimensions, FSlateLayoutTransform(Local)),
+                &GlyphDot, ESlateDrawEffect::None, Color);
+        };
+        struct FCurve
+        {
+            FVector2f ControlA;
+            FVector2f ControlB;
+            FVector2f End;
+        };
+        const auto Path = [&](FVector2f Start, std::initializer_list<FCurve> Curves)
+        {
+            TArray<FVector2f> Points;
+            constexpr int32 Steps = 8;
+            Points.Reserve(1 + Steps * static_cast<int32>(Curves.size()));
+            Points.Add(Start);
+            for (const FCurve& Curve : Curves)
+            {
+                for (int32 Index = 1; Index <= Steps; ++Index)
+                {
+                    const float T = static_cast<float>(Index) / Steps;
+                    Points.Add(FMath::CubicInterp(Start, 3.0f * (Curve.ControlA - Start), Curve.End,
+                        3.0f * (Curve.End - Curve.ControlB), T));
+                }
+                Start = Curve.End;
+            }
+            Line(MoveTemp(Points));
         };
         const auto Circle = [&](FVector2f Center, float Radius)
         {
             TArray<FVector2f> Points;
-            Points.Reserve(21);
-            for (int32 Index = 0; Index <= 20; ++Index)
+            Points.Reserve(25);
+            for (int32 Index = 0; Index <= 24; ++Index)
             {
-                const float Angle = UE_TWO_PI * Index / 20.0f;
+                const float Angle = UE_TWO_PI * Index / 24.0f;
                 Points.Add(Center + Radius * FVector2f(FMath::Cos(Angle), FMath::Sin(Angle)));
             }
             Line(MoveTemp(Points));
@@ -221,36 +260,43 @@ public:
         switch (Glyph)
         {
         case EMenuGlyph::Star:
-            Line({{12, 2}, {14.7, 9.3}, {22, 12}, {14.7, 14.7}, {12, 22},
-                  {9.3, 14.7}, {2, 12}, {9.3, 9.3}, {12, 2}});
+            Path({12, 2.8f}, {{{13.5f, 9.0f}, {15.0f, 10.5f}, {21.2f, 12}},
+                {{15.0f, 13.5f}, {13.5f, 15.0f}, {12, 21.2f}},
+                {{10.5f, 15.0f}, {9.0f, 13.5f}, {2.8f, 12}},
+                {{9.0f, 10.5f}, {10.5f, 9.0f}, {12, 2.8f}}});
             break;
         case EMenuGlyph::Moon:
-            Line({{12, 3}, {8, 4}, {5, 7}, {3.5, 11}, {4, 15}, {6.5, 18.5}, {10.5, 20.5}, {15, 20.3},
-                  {18.8, 18}, {21, 14.5}, {17.1, 15.2}, {13.2, 13.7}, {10.7, 10.4}, {10.4, 6.6}, {12, 3}});
+            Path({11.4f, 3.0f}, {{{6.4f, 3.3f}, {3.4f, 7.4f}, {3.7f, 12.4f}},
+                {{4.0f, 17.1f}, {7.9f, 20.5f}, {12.5f, 20.3f}},
+                {{16.0f, 20.1f}, {18.9f, 18.0f}, {20.0f, 14.7f}},
+                {{13.6f, 16.2f}, {8.0f, 9.7f}, {11.4f, 3.0f}}});
             break;
         case EMenuGlyph::Moonrise:
-            Circle({11, 11}, 7.4f);
-            Line({{12, 21}, {10, 19}, {10.5, 16.5}, {13, 16}, {15.5, 13}, {19, 13}, {22, 16}, {22, 19.5}, {20.5, 21}, {12, 21}});
+            Path({5.2f, 14}, {{{3.7f, 8.0f}, {7.4f, 3.2f}, {12, 3.2f}},
+                {{16.6f, 3.2f}, {20.3f, 8.0f}, {18.8f, 14}}});
+            Line({{3, 14}, {21, 14}});
+            Line({{6.5f, 19}, {17.5f, 19}});
             break;
         case EMenuGlyph::Cloud:
-            Line({{5, 14}, {2.5, 12}, {3.3, 8.9}, {6.7, 7.6}, {8.3, 4.7}, {12, 3.8},
-                  {15.7, 5.5}, {17.3, 8.4}, {20, 8.5}, {22, 11}, {20.5, 14}, {5, 14}});
-            Line({{8, 17.5}, {6.5, 21}});
-            Line({{14, 17.5}, {12.5, 21}});
-            Line({{20, 17.5}, {18.5, 21}});
+            Path({6.1f, 14.5f}, {{{1.8f, 14.5f}, {1.7f, 8.8f}, {6.1f, 8.7f}},
+                {{6.8f, 2.6f}, {16.1f, 2.4f}, {17.5f, 8.5f}},
+                {{22.4f, 8.0f}, {23.0f, 14.5f}, {18.3f, 14.5f}},
+                {{14.2f, 14.5f}, {10.2f, 14.5f}, {6.1f, 14.5f}}});
+            Line({{9.2f, 18}, {8.0f, 21}});
+            Line({{15.4f, 18}, {14.2f, 21}});
             break;
         case EMenuGlyph::Constellation:
-            Line({{4, 17}, {9, 6}, {15, 12}, {21, 5}});
-            Circle({4, 17}, 1.4f);
-            Circle({9, 6}, 1.4f);
-            Circle({15, 12}, 1.4f);
-            Circle({21, 5}, 1.4f);
+            Line({{3.8f, 17.5f}, {9.5f, 6.0f}, {15.4f, 12.9f}, {20.5f, 6.0f}});
+            Dot({3.8f, 17.5f}, 1.65f);
+            Dot({9.5f, 6.0f}, 1.65f);
+            Dot({15.4f, 12.9f}, 1.65f);
+            Dot({20.5f, 6.0f}, 1.65f);
             break;
         case EMenuGlyph::Meteor:
-            Line({{4, 14}, {16, 2}});
-            Line({{8, 18}, {20, 6}});
-            Line({{14, 19}, {22, 11}});
-            Circle({5.5, 20.5}, 1.4f);
+            Line({{6.5f, 17.5f}, {19, 5}});
+            Line({{4.2f, 12.6f}, {12.6f, 4.2f}});
+            Line({{12.7f, 18.3f}, {20.5f, 10.5f}});
+            Dot({5.4f, 18.6f}, 1.8f);
             break;
         case EMenuGlyph::Landscape:
             Line({{2, 19}, {10, 7}, {14, 13}, {17, 10}, {22, 19}, {2, 19}});
@@ -263,8 +309,10 @@ public:
             Line({{21, 10.5}, {21, 13.5}});
             break;
         case EMenuGlyph::Heart:
-            Line({{12, 21}, {4, 13.5}, {2.5, 10}, {3.8, 6.4}, {7.3, 4.8}, {10.4, 5.8}, {12, 8},
-                  {13.6, 5.8}, {16.7, 4.8}, {20.2, 6.4}, {21.5, 10}, {20, 13.5}, {12, 21}});
+            Path({12, 20.8f}, {{{10, 19.1f}, {3.0f, 13.3f}, {3.0f, 9.9f}},
+                {{3.0f, 5.4f}, {8.8f, 3.0f}, {12, 7.8f}},
+                {{15.2f, 3.0f}, {21, 5.4f}, {21, 9.9f}},
+                {{21, 13.3f}, {14, 19.1f}, {12, 20.8f}}});
             break;
         case EMenuGlyph::Timer:
             Circle({12, 12}, 8.8f);
@@ -277,14 +325,14 @@ public:
         case EMenuGlyph::Grip:
             for (float Y : {6.0f, 12.0f, 18.0f})
             {
-                Line({{9, Y}, {9.5, Y}});
-                Line({{14.5, Y}, {15, Y}});
+                Dot({9, Y}, 1.3f);
+                Dot({15, Y}, 1.3f);
             }
             break;
         default:
             break;
         }
-        return Layer;
+        return Layer + 1;
     }
 
 private:
@@ -305,9 +353,11 @@ bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
 }
 }
 
-FSlateFontInfo SPillowStarsPanel::Font(int32 Size) const
+FSlateFontInfo SPillowStarsPanel::Font(int32 Size, bool bMedium, int32 LetterSpacing) const
 {
-    return FSlateFontInfo(PanelFont, static_cast<float>(Size));
+    FSlateFontInfo Info(PanelFont, static_cast<float>(Size), bMedium ? MediumFace : RegularFace);
+    Info.LetterSpacing = LetterSpacing;
+    return Info;
 }
 
 FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
@@ -396,7 +446,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         }
         if (Pawn && Pawn->IsControlPressed(Control))
         {
-            return &Down;
+            return bTab && Pawn->IsControlSelected(Control) ? &PrimaryDown : &Down;
         }
         if (Pawn && Pawn->IsControlSelected(Control))
         {
@@ -427,14 +477,15 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
             }
             if (Pawn->IsControlSelected(Control))
             {
-                return Accent;
+                return bTab ? OnPrimary : Ink;
             }
         }
         return bTab || bUtility ? SecondaryInk : Ink;
     };
 
     const EMenuGlyph Glyph = GetGlyph(Control);
-    const int32 TextSize = Control == EPillowControl::SceneScan ? 19 : (bTab || bUtility ? 23 : 26);
+    const bool bScanStatus = Control == EPillowControl::SceneScan;
+    const int32 TextSize = bScanStatus ? 19 : (bTab || bUtility ? 23 : 26);
     const bool bSkyEvent = Control == EPillowControl::Constellations || Control == EPillowControl::Meteors;
     if (bEnvironment)
     {
@@ -447,7 +498,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
             ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
             [
-                SNew(STextBlock).Text(GetControlLabel(Control)).Font(Font(26)).ColorAndOpacity_Lambda(GetInk)
+                SNew(STextBlock).Text(GetControlLabel(Control)).Font(Font(25, true)).ColorAndOpacity_Lambda(GetInk)
             ]
         ];
     }
@@ -463,7 +514,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     Content->AddSlot().AutoWidth().VAlign(VAlign_Center)
     [
         SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); })
-        .Font(Font(TextSize)).ColorAndOpacity_Lambda(GetInk)
+        .Font(Font(TextSize, !bUtility && !bScanStatus)).ColorAndOpacity_Lambda(GetInk)
     ];
     return SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0)
         .HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -513,8 +564,12 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeSlider(const FPillowControlBounds& Bo
 void SPillowStarsPanel::Construct(const FArguments& Args)
 {
     Session = Args._Session;
-    PanelFont = MakeShared<FStandaloneCompositeFont>(TEXT("Pillow Sans"),
-        FPaths::ProjectContentDir() / TEXT("Fonts/PillowSans.otf"), EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
+    const FString FontDirectory = FPaths::ProjectContentDir() / TEXT("Fonts");
+    TSharedRef<FStandaloneCompositeFont> Typeface = MakeShared<FStandaloneCompositeFont>(RegularFace,
+        FontDirectory / TEXT("PillowSans.otf"), EFontHinting::AutoLight, EFontLoadingPolicy::LazyLoad);
+    Typeface->DefaultTypeface.AppendFont(MediumFace, FontDirectory / TEXT("PillowSans-Medium.ttf"),
+        EFontHinting::AutoLight, EFontLoadingPolicy::LazyLoad);
+    PanelFont = Typeface;
     EnvironmentSelection = MakeGlassBrush(SelectionSurface, SelectionPalette);
 
     TSharedRef<SCanvas> Canvas = SNew(SCanvas);
@@ -524,10 +579,10 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     Canvas->AddSlot().Position(Navigation.Position).Size(Navigation.Size)
     [ SNew(SPillowWindowGlass).Navigation(true) ];
     Canvas->AddSlot().Position(FVector2D(43, 37)).Size(FVector2D(34, 36))
-    [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Star).Tint(FSlateColor(Accent)).Size(32.0f) ];
+    [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Star).Tint(FSlateColor(Accent)).Size(30.0f) ];
     Canvas->AddSlot().Position(FVector2D(89, 31)).Size(FVector2D(296, 47))
     [
-        SNew(STextBlock).Text(LOCTEXT("WindowTitle", "枕边星窗")).Font(Font(34)).ColorAndOpacity(Ink)
+        SNew(STextBlock).Text(LOCTEXT("WindowTitle", "枕边星窗")).Font(Font(31, true, 42)).ColorAndOpacity(Ink)
     ];
 
     for (const int32 Y : {94, 370})
@@ -543,9 +598,9 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     };
     const auto AddSectionLabel = [&](double X, EPillowPanelPage Page, const FText& Text)
     {
-        Canvas->AddSlot().Position(FVector2D(X, 109)).Size(FVector2D(210, 30))
+        Canvas->AddSlot().Position(FVector2D(X, 105)).Size(FVector2D(214, 36))
         [
-            SNew(STextBlock).Text(Text).Font(Font(22)).ColorAndOpacity(SecondaryInk)
+            SNew(STextBlock).Text(Text).Font(Font(22, true, 26)).ColorAndOpacity(SecondaryInk)
             .Visibility_Lambda([PageVisibility, Page] { return PageVisibility(Page); })
         ];
     };
@@ -566,27 +621,35 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     AddSectionLine(580, EPillowPanelPage::Scene);
     AddSectionLine(323, EPillowPanelPage::Audio);
 
-    const auto AddSliderLabel = [&](double X, double Width, EPillowControl Control)
+    const auto AddSliderLabel = [&](const FPillowControlBounds& Bounds, FText Label)
     {
-        Canvas->AddSlot().Position(FVector2D(X, 384)).Size(FVector2D(Width, 65))
+        Canvas->AddSlot().Position(FVector2D(Bounds.X + TrackInset, Bounds.Y + 1))
+            .Size(FVector2D(Bounds.Width - 2 * TrackInset, 36))
         [
-            SNew(SBox).VAlign(VAlign_Center)
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
             [
-                SNew(STextBlock).Font(Font(19)).ColorAndOpacity(Ink)
-                .Text_Lambda([WeakSession = Session, Control]
+                SNew(STextBlock).Text(MoveTemp(Label)).Font(Font(22)).ColorAndOpacity(SecondaryInk)
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+            [
+                SNew(STextBlock).Font(Font(22, true)).ColorAndOpacity(Ink)
+                .Text_Lambda([WeakSession = Session, Control = Bounds.Control]
                 {
                     const APillowStarsPawn* Pawn = WeakSession.Get();
                     if (!Pawn)
                     {
                         return FText::GetEmpty();
                     }
-                    return Control == EPillowControl::BrightnessSlider ? Pawn->GetBrightnessLabel() : Pawn->GetVolumeLabel();
+                    static const FNumberFormattingOptions WholePercent =
+                        FNumberFormattingOptions().SetMaximumFractionalDigits(0);
+                    return FText::AsPercent(Pawn->GetSliderValue(Control), &WholePercent);
                 })
             ]
         ];
     };
-    AddSliderLabel(46, 176, EPillowControl::BrightnessSlider);
-    AddSliderLabel(423, 127, EPillowControl::VolumeSlider);
+    AddSliderLabel(BrightnessSlider, LOCTEXT("RoomTransparency", "房间透视"));
+    AddSliderLabel(VolumeSlider, LOCTEXT("VolumeControl", "音量"));
 
     for (const FPillowControlBounds& Bounds : Controls)
     {

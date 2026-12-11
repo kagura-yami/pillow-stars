@@ -1,6 +1,7 @@
 """Generate loopable audio and the panel font."""
 
 from pathlib import Path
+import os
 import re
 import wave
 from functools import lru_cache
@@ -9,6 +10,7 @@ from urllib.request import urlopen
 import numpy as np
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +80,7 @@ def tracks():
     write_wave("S_Goodnight", chime * fade_in_out(t, length, 0.045, 0.85))
 
 
-def panel_font():
+def panel_font(medium_source=None):
     target = ROOT / "Content" / "Fonts"
     target.mkdir(parents=True, exist_ok=True)
     original = MEDIA / "NotoSansCJKsc-Regular.otf"
@@ -88,18 +90,28 @@ def panel_font():
     source_chars = set()
     for file in (ROOT / "Source").rglob("*.cpp"):
         source_chars.update(re.findall(r"[^\x00-\x7f]", file.read_text(encoding="utf-8-sig")))
-    font = TTFont(original)
-    options = subset.Options()
-    options.name_IDs = ["*"]
-    subsetter = subset.Subsetter(options=options)
-    subsetter.populate(text="".join(sorted(source_chars)) + "".join(map(chr, range(32, 127))))
-    subsetter.subset(font)
-    names = {1: "Pillow Sans", 3: "Pillow Sans Regular 1.0", 4: "Pillow Sans Regular",
-             6: "PillowSans-Regular", 16: "Pillow Sans", 17: "Regular"}
-    for record in font["name"].names:
-        if record.nameID in names:
-            record.string = names[record.nameID].encode(record.getEncoding())
-    font.save(target / "PillowSans.otf")
+    glyphs = "".join(sorted(source_chars)) + "".join(map(chr, range(32, 127)))
+
+    def write_subset(source, output, style):
+        font = TTFont(source)
+        options = subset.Options()
+        options.name_IDs = ["*"]
+        subsetter = subset.Subsetter(options=options)
+        subsetter.populate(text=glyphs)
+        subsetter.subset(font)
+        if style == "Medium":
+            instantiateVariableFont(font, {"wght": 500}, inplace=True)
+        names = {1: "Pillow Sans", 2: style, 3: f"Pillow Sans {style} 1.0", 4: f"Pillow Sans {style}",
+                 6: f"PillowSans-{style}", 16: "Pillow Sans", 17: style}
+        for record in font["name"].names:
+            if record.nameID in names:
+                record.string = names[record.nameID].encode(record.getEncoding())
+        font.save(output)
+
+    write_subset(original, target / "PillowSans.otf", "Regular")
+    medium_source = medium_source or Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "NotoSansSC-VF.ttf"
+    if medium_source.is_file():
+        write_subset(medium_source, target / "PillowSans-Medium.ttf", "Medium")
     license_path = target / "OFL-Noto.txt"
     if not license_path.exists():
         with urlopen(NOTO + "LICENSE", timeout=30) as response:

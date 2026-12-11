@@ -91,10 +91,10 @@ namespace PillowPanelLayout
 inline const FVector2D Size(1080, 558);
 inline const FPillowPanelSurface Window{FVector2D(16, 12), FVector2D(1048, 458), 39.0};
 inline const FPillowPanelSurface Navigation{FVector2D(263, 487), FVector2D(554, 62), 31.0};
-inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 222, 384, 183, 65};
-inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 550, 384, 128, 65};
-inline constexpr double TrackInset = 10.0;
-inline constexpr double SliderTrackY = 29.0;
+inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 46, 382, 310, 72};
+inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 381, 382, 286, 72};
+inline constexpr double TrackInset = 14.0;
+inline constexpr double SliderTrackY = 46.0;
 
 inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::PageScene,      271,  493, 174, 50},
