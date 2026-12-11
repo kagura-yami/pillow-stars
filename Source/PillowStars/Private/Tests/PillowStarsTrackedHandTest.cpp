@@ -60,25 +60,36 @@ bool FPillowStarsTrackedHandTest::RunTest(const FString& Parameters)
         Pose.HandKeyLocations[WristJoint] = Wrist;
         Pose.HandKeyRotations[TipJoint] = TipRotation;
 
-        Mesh->UpdateTrackedPose(Pose);
+        TestTrue(FString::Printf(TEXT("%s tracked world joints are usable"), Name),
+            UPillowStarsTrackedHand::HasTrackedJoints(Pose, 1.0));
+        FXRHandTrackingState InvalidTip = Pose;
+        InvalidTip.HandKeyLocations[TipJoint] = FVector::ZeroVector;
+        TestFalse(FString::Printf(TEXT("%s transient default position cannot reach the touch detector"), Name),
+            UPillowStarsTrackedHand::HasTrackedJoints(InvalidTip, 1.0));
+        FXRHandTrackingState FlatPose = Pose;
+        FlatPose.HandKeyLocations.Init(Wrist, EHandKeypointCount);
+        TestFalse(FString::Printf(TEXT("%s collapsed palm does not become an active hand"), Name),
+            UPillowStarsTrackedHand::HasTrackedJoints(FlatPose, 1.0));
+
+        Mesh->UpdateTrackedPose(Pose, 1.0);
         TestTrue(FString::Printf(TEXT("%s hand stays hidden through initial acquisition"), Name), Mesh->bHiddenInGame);
-        Mesh->UpdateTrackedPose(Pose);
+        Mesh->UpdateTrackedPose(Pose, 1.0);
         const FTransform Tip = Mesh->GetBoneTransform(FName(bRight ? TEXT("right_index_tip") : TEXT("left_index_tip")));
         TestTrue(FString::Printf(TEXT("%s index fingertip matches its tracked world pose"), Name),
             !Mesh->bHiddenInGame && Tip.GetLocation().Equals(Pose.HandKeyLocations[TipJoint], 0.01)
             && Tip.GetRotation().Equals(TipRotation, 0.001));
 
         Pose.TrackingStatus = ETrackingStatus::NotTracked;
-        Mesh->UpdateTrackedPose(Pose);
+        Mesh->UpdateTrackedPose(Pose, 1.0);
         TestTrue(FString::Printf(TEXT("%s hand drops immediately if tracking is lost"), Name), Mesh->bHiddenInGame);
         Pose.TrackingStatus = ETrackingStatus::Tracked;
-        Mesh->UpdateTrackedPose(Pose);
+        Mesh->UpdateTrackedPose(Pose, 1.0);
         TestTrue(FString::Printf(TEXT("%s hand hides during reacquisition"), Name), Mesh->bHiddenInGame);
-        Mesh->UpdateTrackedPose(Pose);
+        Mesh->UpdateTrackedPose(Pose, 1.0);
         TestFalse(FString::Printf(TEXT("%s hand returns after valid poses resume"), Name), Mesh->bHiddenInGame);
 
         Mesh->HideTrackedPose();
-        Mesh->UpdateTrackedPose(Pose);
+        Mesh->UpdateTrackedPose(Pose, 1.0);
         TestTrue(FString::Printf(TEXT("%s hand clears its acquisition when explicitly hidden"), Name), Mesh->bHiddenInGame);
         Owner->Destroy();
     }

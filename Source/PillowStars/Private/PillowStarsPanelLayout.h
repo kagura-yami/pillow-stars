@@ -50,6 +50,7 @@ enum class EPillowControl : uint8
     AvatarLime,
     AvatarChiffon,
     AvatarChocolat,
+    MeasureBed,
 };
 
 struct FPillowControlBounds
@@ -105,6 +106,7 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::SceneScan,      448, 178, 215,  66},
     {EPillowControl::BedsideLower,   679, 178, 116,  66},
     {EPillowControl::BedsideHigher,  811, 178, 116,  66},
+    {EPillowControl::MeasureBed,    940, 178, 114,  66},
     {EPillowControl::CompanionPose,  502, 255, 130,  42},
     {EPillowControl::CompanionSupine, 642, 255, 130, 42},
     {EPillowControl::CompanionSide,  782, 255, 130,  42},
@@ -144,6 +146,7 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::BedsidePlacement:
     case EPillowControl::BedsideLower:
     case EPillowControl::BedsideHigher:
+    case EPillowControl::MeasureBed:
     case EPillowControl::SceneScan:
     case EPillowControl::CompanionPose:
     case EPillowControl::CompanionSupine:

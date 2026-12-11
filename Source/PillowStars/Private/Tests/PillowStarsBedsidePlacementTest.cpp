@@ -24,6 +24,26 @@ bool FPillowStarsBedsidePlacementTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("A seat beyond the allowed viewer distance is rejected"), TryResolveSeat(Hand, FVector(390.0, 0.0, -60.0), PlaneZ, Eye, Seat));
     TestTrue(TEXT("Rejected rays leave the last output alone"), Seat.Equals(ExpectedSeat));
     TestTrue(TEXT("The pointer can mark a nearby mattress edge"), TryResolveSeat(Hand, FVector(85.0, 0.0, -60.0), PlaneZ, Eye, Seat));
+    TestTrue(TEXT("Room measurement can aim at a corner nearer than a safe seating point"),
+        TryResolveSeat(Hand, FVector(32.0, 9.0, -60.0), PlaneZ, Eye, Seat, 20.0));
+
+    const FVector BedLength = FRotator(0.0, 29.0, 0.0).Vector();
+    const FVector BedWidth = FVector::UpVector.Cross(BedLength);
+    const FVector FootCorner(125.0, 24.0, PlaneZ);
+    const FVector HeadCorner = FootCorner + BedLength * 204.0;
+    const FVector AcrossCorner = HeadCorner + BedWidth * 147.0 + BedLength * 5.0;
+    FPillowStarsBedOccluder Surface;
+    TestTrue(TEXT("Three real corners recover the rotated mattress footprint"),
+        TryResolveMeasuredBed(FootCorner, HeadCorner, AcrossCorner, 100.0, Surface)
+        && Surface.IsValid() && Surface.Outward.Equals(BedLength)
+        && Surface.HalfExtents.Equals(FVector(102.0, 73.5, 7.0))
+        && FMath::IsNearlyEqual(Surface.Center.Z + Surface.HalfExtents.Z, PlaneZ)
+        && (Surface.Center + FVector::UpVector * Surface.HalfExtents.Z).Equals(
+            FootCorner + BedLength * 102.0 + BedWidth * 73.5));
+    TestFalse(TEXT("The opposite corner must be across the measured head edge"),
+        TryResolveMeasuredBed(FootCorner, HeadCorner, AcrossCorner - BedLength * 65.0, 100.0, Surface));
+    TestFalse(TEXT("Picking a nearby point twice does not invent a long edge"),
+        IsMeasuredLongEdge(FootCorner, FootCorner + BedLength * 12.0, 100.0));
 
     const FTransform Baseline = FTransform::Identity;
     const FTransform Jitter(FQuat(FVector::UpVector, FMath::DegreesToRadians(2.0)), FVector(2.0, 0.0, 0.0));

@@ -63,21 +63,43 @@ bool UPillowStarsTrackedHand::SetTrackedSide(EControllerHand Side)
     return true;
 }
 
-void UPillowStarsTrackedHand::UpdateTrackedPose(const FXRHandTrackingState& Tracking)
+bool UPillowStarsTrackedHand::HasTrackedJoints(const FXRHandTrackingState& Tracking, double UnitsPerCentimeter)
 {
-    if (!GetSkinnedAsset() || !Tracking.bValid || Tracking.Hand != TrackedSide
-        || Tracking.TrackingStatus != ETrackingStatus::Tracked || Tracking.XRSpaceType != EXRSpaceType::UnrealWorldSpace
-        || Tracking.HandKeyLocations.Num() != EHandKeypointCount || Tracking.HandKeyRotations.Num() != EHandKeypointCount
-        || BoneSpaceTransforms.Num() != BoneToJoint.Num())
+    if (!Tracking.bValid || Tracking.TrackingStatus != ETrackingStatus::Tracked
+        || Tracking.XRSpaceType != EXRSpaceType::UnrealWorldSpace || Tracking.HandKeyLocations.Num() != EHandKeypointCount
+        || UnitsPerCentimeter <= UE_SMALL_NUMBER || !FMath::IsFinite(UnitsPerCentimeter))
+    {
+        return false;
+    }
+    // A runtime can report an active hand while individual joints contain default poses.
+    const FVector& Wrist = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Wrist)];
+    const FVector& Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
+    if (Wrist.ContainsNaN() || FVector::DistSquared(Wrist, Palm) < FMath::Square(0.5 * UnitsPerCentimeter))
+    {
+        return false;
+    }
+    const double MaximumReachSquared = FMath::Square(34.0 * UnitsPerCentimeter);
+    for (const FVector& Position : Tracking.HandKeyLocations)
+    {
+        if (Position.ContainsNaN() || FVector::DistSquared(Position, Wrist) > MaximumReachSquared)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void UPillowStarsTrackedHand::UpdateTrackedPose(const FXRHandTrackingState& Tracking, double UnitsPerCentimeter)
+{
+    if (!GetSkinnedAsset() || Tracking.Hand != TrackedSide || !HasTrackedJoints(Tracking, UnitsPerCentimeter)
+        || Tracking.HandKeyRotations.Num() != EHandKeypointCount || BoneSpaceTransforms.Num() != BoneToJoint.Num())
     {
         HideTrackedPose();
         return;
     }
-
     for (int32 Joint = 0; Joint < EHandKeypointCount; ++Joint)
     {
-        if (Tracking.HandKeyLocations[Joint].ContainsNaN() || Tracking.HandKeyRotations[Joint].ContainsNaN()
-            || !Tracking.HandKeyRotations[Joint].IsNormalized())
+        if (Tracking.HandKeyRotations[Joint].ContainsNaN() || !Tracking.HandKeyRotations[Joint].IsNormalized())
         {
             HideTrackedPose();
             return;

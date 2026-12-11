@@ -1,22 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <root xmlns:android="http://schemas.android.com/apk/res/android">
-    <init>
-        <setBoolFromProperty result="pillowStarsOS6" ini="Game" section="PillowStars.OS6" property="Enabled" default="false" />
-    </init>
     <androidManifestUpdates>
-        <if condition="pillowStarsOS6">
-            <true>
-                <!-- Announce OpenXR room scanning without enabling the SDK's second provider. -->
-                <loopElements tag="meta-data">
-                    <setStringFromAttribute result="metaName" tag="$" name="android:name" />
-                    <setBoolIsEqual result="isSceneAnchor" arg1="$S(metaName)" arg2="enable_scene_anchor" />
-                    <if condition="isSceneAnchor">
-                        <true>
-                            <addAttribute tag="$" name="android:value" value="1" />
-                        </true>
-                    </if>
-                </loopElements>
-            </true>
-        </if>
+        <addPermission android:name="com.picovr.permission.SPATIAL_DATA" />
+        <!-- Announce OpenXR room scanning without enabling the SDK's second provider. -->
+        <loopElements tag="meta-data">
+            <setStringFromAttribute result="metaName" tag="$" name="android:name" />
+            <setBoolIsEqual result="isSceneAnchor" arg1="$S(metaName)" arg2="enable_scene_anchor" />
+            <if condition="isSceneAnchor">
+                <true>
+                    <addAttribute tag="$" name="android:value" value="1" />
+                </true>
+            </if>
+        </loopElements>
     </androidManifestUpdates>
 </root>

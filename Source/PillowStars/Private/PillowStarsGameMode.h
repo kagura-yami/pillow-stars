@@ -78,6 +78,7 @@ public:
     bool IsRainOn() const { return bRain; }
     bool IsCompanionOn() const { return bCompanion; }
     bool IsPlacingCompanion() const { return BedsidePlaneZ.IsSet(); }
+    bool IsMeasuringBed() const { return IsPlacingCompanion() && bMeasuringBed; }
     bool IsPlacingLyingPose() const { return IsPlacingCompanion() && PlacementPose != EPillowCompanionPose::Seated; }
     bool IsCompanionLying() const;
     bool IsBedTooSmallForLying() const { return bBedTooSmallForLying; }
@@ -146,6 +147,9 @@ private:
     void LeaveGoodnight();
     void SelectScene(EPillowScene NewScene);
     void ToggleBedsidePlacement();
+    void ToggleBedMeasurement();
+    void CancelBedsidePlacement();
+    void ConfirmBedMeasurement(const FVector& Point, const FPillowStarsBedOccluder& Surface);
     void BeginBedsidePlacement(EPillowCompanionPose Pose);
     void ToggleCompanionPose();
     void RequestCompanionPose(EPillowCompanionPose Pose);
@@ -252,6 +256,7 @@ private:
         FPillowHandContact CompanionContact;
         bool bPinchArmed = false;
         bool bPinchDown = false;
+        bool bLoggedTrackedJoints = false;
         double RevealAt = 0.0;
     };
     enum class EPanelPress : uint8 { None, Trigger, Grip, Pinch };
@@ -292,6 +297,9 @@ private:
     bool bCompanion = false;
     bool bBedsideViewValid = true;
     bool bBedsideTargetReady = false;
+    bool bMeasuringBed = false;
+    bool bBedSurfaceMeasured = false;
+    TArray<FVector, TInlineAllocator<2>> BedMeasurementCorners;
     EPillowCompanionPose PlacementPose = EPillowCompanionPose::Seated;
     bool bBedTooSmallForLying = false;
     TOptional<double> BedsidePlaneZ;
@@ -333,7 +341,6 @@ private:
         bool bWalking = false;
         bool bDoorRetired = false;
     } DoorArrival;
-    double RestOpportunityAt = 0.0;
     bool bCompanionSleepingAudio = false;
     TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;

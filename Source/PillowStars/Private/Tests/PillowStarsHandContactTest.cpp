@@ -56,6 +56,14 @@ bool FPillowStarsHandContactTest::RunTest(const FString& Parameters)
     BentFinger.IndexDistal = BentFinger.IndexTip + FVector(0, -2, 0);
     TestTrue(TEXT("A curled finger does not poke on distance alone"),
         RightHand.Update(BentFinger, Targets, 1.0, 4.55).Type == None);
+    RightHand = {};
+    Approach(Targets.Head, 18.4, 4.6);
+    TestTrue(TEXT("A gentle forward touch can trigger a reaction without a jab"),
+        Approach(Targets.Head, 17.8, 4.66).Type == Poke);
+    RightHand = {};
+    Approach(Targets.Head, 18.03, 4.7);
+    TestTrue(TEXT("Tracking jitter at the surface does not count as a touch"),
+        Approach(Targets.Head, 17.98, 4.76).Type == None);
 
     const auto RunPalmStroke = [&](bool bJitter, double Scale)
     {

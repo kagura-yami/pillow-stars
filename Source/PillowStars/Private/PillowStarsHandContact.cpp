@@ -4,6 +4,7 @@ namespace
 {
 constexpr double HeadRadius = 18.0;
 constexpr double ChestRadius = 20.0;
+constexpr double MinimumPokeApproachSpeed = 8.0;
 
 double StrokeStep(const FVector& Previous, const FVector& Current, const FVector& Travel,
     double InsideRadius, double OutsideRadius, double Delta)
@@ -37,7 +38,7 @@ bool Poked(const FVector& Previous, const FVector& Current, const FVector& Trave
 
     const FVector Closest = FMath::ClosestPointOnSegment(FVector::ZeroVector, Previous, Current);
     const FVector Inward = -Previous.GetSafeNormal();
-    return Closest.SquaredLength() <= FMath::Square(Radius) && (Travel | Inward) >= 24.0 * Delta
+    return Closest.SquaredLength() <= FMath::Square(Radius) && (Travel | Inward) >= MinimumPokeApproachSpeed * Delta
         && (FingerDirection | Inward) >= 0.55;
 }
 }

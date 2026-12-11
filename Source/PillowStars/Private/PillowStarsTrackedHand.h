@@ -13,7 +13,8 @@ public:
     UPillowStarsTrackedHand();
 
     bool SetTrackedSide(EControllerHand Side);
-    void UpdateTrackedPose(const FXRHandTrackingState& Tracking);
+    static bool HasTrackedJoints(const FXRHandTrackingState& Tracking, double UnitsPerCentimeter);
+    void UpdateTrackedPose(const FXRHandTrackingState& Tracking, double UnitsPerCentimeter);
     void HideTrackedPose();
 
 private:

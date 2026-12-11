@@ -30,6 +30,14 @@ enum class EPillowCompanionBedAction : uint8
     Sleep,
 };
 
+enum class EPillowCompanionRestCue : uint8
+{
+    None,
+    WindDown,
+    LieOnSide,
+    ReadInBed,
+};
+
 struct FPillowCompanionActivityPose
 {
     FVector InvitePoint = FVector::ZeroVector;
@@ -191,7 +199,10 @@ public:
     bool IsEntering() const { return bEntering; }
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
-    void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume, bool bConversing = false);
+    void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume,
+        bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector);
+    void DeferAutonomousRest();
+    EPillowCompanionRestCue ConsumeRestCue(bool bCanRecline);
     bool ConsumeSeatInvitation();
     EPillowCompanionBedAction GetBedAction() const { return BedAction; }
     void RequestGesture(EPillowCompanionGesture Gesture);
@@ -231,6 +242,7 @@ private:
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    void AdvanceQuietTime(float DeltaSeconds, const FVector& Viewer, bool bInterrupted);
     void AdvanceBedActivity(float DeltaSeconds);
     void UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink);
     void ResetActivity();
@@ -296,6 +308,10 @@ private:
     FRotator GlanceTarget = FRotator::ZeroRotator;
     float ActivityVolume = 1.0f;
     float BedActivityTime = 0.0f;
+    float QuietTime = 0.0f;
+    TOptional<FVector> QuietViewerAnchor;
+    FVector QuietViewDirection = FVector::ZeroVector;
+    FVector ActivityViewDirection = FVector::ZeroVector;
     float SmileWeight = 0.0f;
     float SmileTarget = 0.0f;
     EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;
@@ -306,6 +322,8 @@ private:
     bool bWasConversing = false;
     bool bUserNearby = false;
     bool bAnnounceSeatInvitation = false;
+    bool bWindDownAnnounced = false;
+    bool bReclineRequested = false;
     EPillowCompanionPose CurrentPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose StepPose = EPillowCompanionPose::Seated;
     EPillowCompanionPose RequestedPose = EPillowCompanionPose::Seated;

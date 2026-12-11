@@ -495,7 +495,8 @@ struct FPillowStarsPanelTestAccess
         Pawn.StartTrack(Pawn.Purr, false);
     }
 
-    static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> CaptureSummon)
+    static void CheckBedsidePlacement(FAutomationTestBase& Test, APillowStarsPawn& Pawn,
+        TFunctionRef<void()> CaptureSummon, TFunctionRef<void()> CaptureMeasurement)
     {
         const FVector Eye = Pawn.View->GetComponentLocation();
         {
@@ -591,6 +592,35 @@ struct FPillowStarsPanelTestAccess
         Pawn.View->SetWorldLocation(OriginalView);
         Pawn.ConfirmedBedsideSeat.Reset();
         Pawn.ToggleCompanion();
+
+        TGuardValue<bool> HeadsetMode(Pawn.bDeviceXR, true);
+        Click(Pawn, Eye, EPillowControl::MeasureBed);
+        if (!Test.TestTrue(TEXT("The physical companion panel starts mattress measurement"),
+            Pawn.IsMeasuringBed() && Pawn.IsControlVisible(EPillowControl::BedsideHigher)
+            && !Pawn.IsControlVisible(EPillowControl::BedsidePlacement)))
+        {
+            Pawn.CancelBedsidePlacement();
+            return;
+        }
+        Point(Pawn, Eye, Eye - Pawn.View->GetForwardVector() * 160.0);
+        CaptureMeasurement();
+        FVector Foot = Eye + FVector(65.0, 135.0, 0.0);
+        Foot.Z = Pawn.BedsidePlaneZ.GetValue();
+        const FVector Head = Foot + FVector(186.0, 0.0, 0.0);
+        const FVector AcrossHead = Head + FVector(0.0, 104.0, 0.0);
+        Point(Pawn, Eye, Foot, true);
+        Point(Pawn, Eye, Foot + FVector(10.0, 0.0, 0.0), true);
+        Test.TestTrue(TEXT("After the first point the height is fixed and short edges are rejected"),
+            Pawn.BedMeasurementCorners.Num() == 1 && !Pawn.IsControlVisible(EPillowControl::BedsideHigher));
+        Point(Pawn, Eye, Head, true);
+        Point(Pawn, Eye, AcrossHead, true);
+        Test.TestTrue(TEXT("Three valid rays preserve the measured top, footprint, and feet direction"),
+            !Pawn.IsPlacingCompanion() && Pawn.bBedSurfaceMeasured && Pawn.ConfirmedBedsideSeat.IsSet()
+            && Pawn.CurrentMattress.HalfExtents.Equals(FVector(93.0, 52.0, 7.0), 0.01)
+            && FMath::IsNearlyEqual(Pawn.CurrentMattress.Center.Z + Pawn.CurrentMattress.HalfExtents.Z, Foot.Z)
+            && Pawn.PreferredFootDirection.Equals(-FVector::ForwardVector, 0.01));
+        Pawn.ConfirmedBedsideSeat.Reset();
+        Pawn.ClearCompanion();
     }
 
     static void PlaceCompanionPreview(APillowStarsPawn& Pawn, const FVector& Eye, const FVector& Seat, bool bShowBed)
@@ -1185,6 +1215,10 @@ bool FCheckDesktopSession::Update()
         {
             Check->TestTrue(TEXT("The initial summon guidance renders on the panel"),
                 CapturePanelPreview(*Player, *Pawn, TEXT("SummonBedside.png")));
+        }, [&]
+        {
+            Check->TestTrue(TEXT("The physical room measurement guidance renders on the panel"),
+                CapturePanelPreview(*Player, *Pawn, TEXT("MeasureBed.png")));
         });
         Pawn->ToggleCompanion();
         Check->TestTrue(TEXT("The seated preview is available for placement and occlusion checks"), PanelTest::HasPlacedCompanion(*Pawn));

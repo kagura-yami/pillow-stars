@@ -86,6 +86,8 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
         ? LOCTEXT("CancelBedside", "取消") : LOCTEXT("PlaceBedside", "选床沿");
     case EPillowControl::BedsideLower: return LOCTEXT("LowerBedside", "降低");
     case EPillowControl::BedsideHigher: return LOCTEXT("RaiseBedside", "升高");
+    case EPillowControl::MeasureBed: return Session.IsValid() && Session->IsMeasuringBed()
+        ? LOCTEXT("CancelBedMeasurement", "取消") : LOCTEXT("MeasureBed", "标床面");
     case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
     case EPillowControl::CompanionPose:
         if (Session.IsValid() && Session->IsBedTooSmallForLying())

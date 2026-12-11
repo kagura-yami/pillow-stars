@@ -1,7 +1,5 @@
 #include "PillowStarsSceneScan.h"
 
-#include "PillowStarsOS6Reality.h"
-
 #if PLATFORM_ANDROID
 // Use the PICO SDK's definitions for its vendor extensions. The engine's OpenXR header
 // does not contain the PICO scene-sensing ABI.
@@ -139,7 +137,7 @@ struct UPillowStarsSceneScan::FRuntime
 #endif
         if (!bCapture || !bSensing || !bFuture)
         {
-            UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene scan unavailable: required OpenXR extensions not enabled."));
+            UE_LOG(LogPillowSceneScan, Display, TEXT("OpenXR room capture unavailable: the PICO scene, sensing and future extensions are not enabled together."));
 #if !UE_BUILD_SHIPPING
             uint32 Count = 0;
             if (OpenXRDynamicAPI::xrEnumerateInstanceExtensionProperties(nullptr, 0, &Count, nullptr) == XR_SUCCESS
@@ -158,6 +156,10 @@ struct UPillowStarsSceneScan::FRuntime
                     };
                     __android_log_print(ANDROID_LOG_INFO, "PillowStarsScene", "OpenXR advertised: capture=%d sensing=%d future=%d.",
                         Advertises("XR_PICO_scene_capture"), Advertises("XR_PICO_spatial_sensing"), Advertises("XR_EXT_future"));
+                    if (Advertises("XR_BD_semi_auto_room_capture") && !Advertises("XR_BD_spatial_sensing"))
+                    {
+                        UE_LOG(LogPillowSceneScan, Display, TEXT("The device advertises legacy PICO room capture; this OpenXR provider cannot read legacy scene anchors."));
+                    }
                 }
             }
 #endif
@@ -172,7 +174,7 @@ struct UPillowStarsSceneScan::FRuntime
         __android_log_print(ANDROID_LOG_INFO, "PillowStarsScene", "System capability: capture=%u sensing=%u result=%d.",
             Scene.supportsSceneCapture, Sensing.supportsSpatialSensing, static_cast<int32>(Result));
 #endif
-        UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene scan capabilities: sensing=%u capture=%u result=%d."),
+        UE_LOG(LogPillowSceneScan, Display, TEXT("OpenXR room capture capabilities: sensing=%u capture=%u result=%d."),
             Sensing.supportsSpatialSensing, Scene.supportsSceneCapture, static_cast<int32>(Result));
         if (XR_FAILED(Result) || !Scene.supportsSceneCapture || !Sensing.supportsSpatialSensing)
         {
@@ -195,7 +197,7 @@ struct UPillowStarsSceneScan::FRuntime
             && LoadFunction(Instance, "xrCancelFutureEXT", Cancel);
         if (!bLoaded)
         {
-            UE_LOG(LogPillowSceneScan, Warning, TEXT("OS 6 scene scan unavailable: required OpenXR function missing."));
+            UE_LOG(LogPillowSceneScan, Warning, TEXT("OpenXR room capture unavailable: required function missing."));
         }
         return bLoaded;
     }
@@ -440,14 +442,7 @@ void UPillowStarsSceneScan::BeginPlay()
 {
     Super::BeginPlay();
 #if PLATFORM_ANDROID
-    if (PillowStarsOS6Reality::IsEnabled())
-    {
-        Runtime.Reset(new FRuntime());
-    }
-    else
-    {
-        SetComponentTickEnabled(false);
-    }
+    Runtime.Reset(new FRuntime());
 #endif
 }
 
@@ -661,7 +656,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     const bool bTimedOut = Now > Runtime->Deadline;
     if (bTimedOut && Runtime->Phase != EPhase::Capture)
     {
-        UE_LOG(LogPillowSceneScan, Warning, TEXT("OS 6 scene scan timed out in phase %d."), static_cast<int32>(Runtime->Phase));
+        UE_LOG(LogPillowSceneScan, Warning, TEXT("OpenXR room capture timed out in phase %d."), static_cast<int32>(Runtime->Phase));
         Finish(EPillowStarsSceneScanStatus::Failed);
         return;
     }
@@ -676,7 +671,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
         {
             return true;
         }
-        UE_LOG(LogPillowSceneScan, Warning, TEXT("OS 6 scene scan %s result=%d."), Operation, static_cast<int32>(Result));
+        UE_LOG(LogPillowSceneScan, Warning, TEXT("OpenXR room capture %s result=%d."), Operation, static_cast<int32>(Result));
 #if !UE_BUILD_SHIPPING
         __android_log_print(ANDROID_LOG_WARN, "PillowStarsScene", "%s result=%d.",
             TCHAR_TO_UTF8(Operation), static_cast<int32>(Result));
@@ -706,7 +701,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     {
         if (bTimedOut)
         {
-            UE_LOG(LogPillowSceneScan, Warning, TEXT("OS 6 scene capture did not complete before returning to the app."));
+            UE_LOG(LogPillowSceneScan, Warning, TEXT("OpenXR room capture did not complete before returning to the app."));
             Finish(EPillowStarsSceneScanStatus::Failed);
         }
         return;
@@ -773,14 +768,14 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     }
     if (!Completion.snapshot)
     {
-        UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene query returned no snapshot."));
+        UE_LOG(LogPillowSceneScan, Display, TEXT("OpenXR room query returned no snapshot."));
     }
     Beds = MoveTemp(NewBeds);
     Doors = MoveTemp(NewDoors);
     Obstacles = MoveTemp(NewObstacles);
     ++Generation;
     Runtime->PublishedReference = CurrentReference;
-    UE_LOG(LogPillowSceneScan, Display, TEXT("OS 6 scene query produced %d beds, %d doors and %d furniture bounds."),
+    UE_LOG(LogPillowSceneScan, Display, TEXT("OpenXR room query produced %d beds, %d doors and %d furniture bounds."),
         Beds.Num(), Doors.Num(), Obstacles.Num());
 #if !UE_BUILD_SHIPPING
     __android_log_print(ANDROID_LOG_INFO, "PillowStarsScene", "Saved room returned %d beds, %d doors and %d furniture bounds.",

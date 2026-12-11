@@ -38,7 +38,6 @@ constexpr double GreetingReach = 150.0;
 constexpr double GreetingHeadHeight = 150.0;
 constexpr double GreetingConeDegrees = 55.0;
 constexpr double GreetingAlignmentDegrees = 25.0;
-constexpr double RestDelay = 46.0;
 constexpr double RayReach = 420.0;
 
 TOptional<double> NearbyGreetingYaw(const FTransform& Floor, const FVector& Viewer, double Unit)
@@ -117,11 +116,11 @@ void APillowStarsPawn::SummonCompanion()
     {
         return;
     }
-    if (TryStartDoorArrival())
+    if (TryStartDoorArrival() || (!ConfirmedBedsideSeat.IsSet() && TryPlaceScannedCompanion()))
     {
         return;
     }
-    if (bOS6Preview && bDeviceXR && !bSimulatorRoom && SceneScan->IsSupported())
+    if (bDeviceXR && !bSimulatorRoom && SceneScan->IsSupported())
     {
         SceneScan->RequestRoom();
         bAwaitingDoorSummon = SceneScan->IsBusy();
@@ -163,7 +162,7 @@ bool APillowStarsPawn::TryStartDoorArrival()
         }
 #endif
     }
-    else if (bOS6Preview)
+    else if (SceneScan->IsSupported())
     {
         SceneScan->TryGetDoor(Eye, Door);
     }
@@ -519,31 +518,53 @@ void APillowStarsPawn::CancelDoorArrival()
     DoorArrival = {};
     EntranceDoor->Hide();
     bAwaitingDoorSummon = false;
-    RestOpportunityAt = 0.0;
     bCompanionSleepingAudio = false;
 }
 
 void APillowStarsPawn::DeferCompanionRest()
 {
-    RestOpportunityAt = GetWorld()->GetTimeSeconds() + RestDelay;
+    Companion->DeferAutonomousRest();
 }
 
 void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid)
 {
     const bool bPlacing = IsPlacingCompanion();
     const bool bConversing = bViewValid && !bEnding && !bPlacing && CompanionDialogue->IsConversing();
-    const bool bUserInteracting = bEnding || bPlacing || bConversing;
+    const bool bUserInteracting = bEnding || bPlacing || bConversing || bPanelPressActive || bCompanionPressActive || bDragging;
     if (bViewValid && !bEnding)
     {
         AdvanceDoorArrival(DeltaSeconds, Viewer);
     }
-    Companion->SetActivityContext(CurrentMattress, bUserInteracting, Volume, bConversing);
+    else if (!bViewValid)
+    {
+        DeferCompanionRest();
+    }
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting, Volume, bConversing, View->GetForwardVector());
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);
-    if (Companion->ConsumeSeatInvitation() && bDialogueTarget)
+    const bool bInvited = Companion->ConsumeSeatInvitation();
+    if (bDialogueTarget)
     {
-        CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "SeatInvitation", "坐我旁边吧"));
+        const bool bHasRestSurface = !bBedTooSmallForLying && (CurrentMattress.IsValid() || CurrentLyingPose.IsSet());
+        switch (Companion->ConsumeRestCue(bHasRestSurface))
+        {
+        case EPillowCompanionRestCue::WindDown:
+            CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "WindDown", "慢慢放松，我陪你"));
+            break;
+        case EPillowCompanionRestCue::LieOnSide:
+            RequestCompanionPose(EPillowCompanionPose::Side);
+            break;
+        case EPillowCompanionRestCue::ReadInBed:
+            RequestCompanionPose(EPillowCompanionPose::Prone);
+            break;
+        default:
+            if (bInvited)
+            {
+                CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "SeatInvitation", "坐我旁边吧"));
+            }
+            break;
+        }
     }
     CompanionDialogue->Advance(DeltaSeconds, bDialogueTarget ? Head : FVector::ZeroVector, Viewer, bDialogueTarget);
     if (bCompanion && !bEnding)
@@ -554,13 +575,6 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
             bCompanionSleepingAudio = bSleeping;
             StartTrack(Purr, !bSleeping);
         }
-    }
-    if (RestOpportunityAt > 0.0 && GetWorld()->GetTimeSeconds() >= RestOpportunityAt && bDialogueTarget
-        && CurrentMattress.IsValid() && !Companion->IsStanding() && !Companion->IsLyingDown()
-        && !Companion->IsTransitioningPose() && !bUserInteracting)
-    {
-        RestOpportunityAt = 0.0;
-        RequestCompanionPose(Brightness > UE_KINDA_SMALL_NUMBER ? EPillowCompanionPose::Prone : EPillowCompanionPose::Side);
     }
 }
 

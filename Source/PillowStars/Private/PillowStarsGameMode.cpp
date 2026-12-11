@@ -456,27 +456,21 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
     FHandRay Rays[2];
     const float UnitsPerCentimeter = GetWorldSettings()->WorldToMeters * 0.01f;
     const bool bPanelVisible = Panel->IsVisible();
-    // Keep the real hands visible on MR hardware. The simulator room has no real camera layer.
-    const bool bShowTrackedHands = bViewValid
-        && (bSimulatorRoom || Brightness <= UE_KINDA_SMALL_NUMBER || (!PassthroughLayer && !bCanPassthrough));
-    if (bShowTrackedHands && !bTriedTrackedHandAssets)
+    const bool bHandsNeedVisualGuide = bSimulatorRoom || Brightness <= UE_KINDA_SMALL_NUMBER
+        || (!PassthroughLayer && !bCanPassthrough);
+    const auto AddTrackedHand = [this](EControllerHand Side) -> UPillowStarsTrackedHand*
     {
-        bTriedTrackedHandAssets = true;
-        const auto AddTrackedHand = [this](EControllerHand Side) -> UPillowStarsTrackedHand*
+        UPillowStarsTrackedHand* Hand = NewObject<UPillowStarsTrackedHand>(this);
+        if (!Hand->SetTrackedSide(Side))
         {
-            UPillowStarsTrackedHand* Hand = NewObject<UPillowStarsTrackedHand>(this);
-            if (!Hand->SetTrackedSide(Side))
-            {
-                return nullptr;
-            }
-            Hand->SetupAttachment(GetRootComponent());
-            Hand->RegisterComponent();
-            return Hand;
-        };
-        LeftTrackedHand = AddTrackedHand(EControllerHand::Left);
-        RightTrackedHand = AddTrackedHand(EControllerHand::Right);
-    }
-    UPillowStarsTrackedHand* TrackedHands[] = {LeftTrackedHand.Get(), RightTrackedHand.Get()};
+            UE_LOG(LogPillowPanel, Warning, TEXT("Tracked %s hand mesh could not be loaded or mapped."),
+                Side == EControllerHand::Left ? TEXT("left") : TEXT("right"));
+            return nullptr;
+        }
+        Hand->SetupAttachment(GetRootComponent());
+        Hand->RegisterComponent();
+        return Hand;
+    };
     FPillowHandContactTargets ContactTargets;
     const bool bCanTouchCompanion = bCompanion && bBedsideViewValid && !bEnding && !IsPlacingCompanion()
         && Companion->GetHandContactTargets(ContactTargets.Head, ContactTargets.Chest);
@@ -506,11 +500,21 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
         const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
         const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
-        const bool bHandTracked = Tracking.bValid && Tracking.TrackingStatus == ETrackingStatus::Tracked
-            && Tracking.HandKeyLocations.Num() == EHandKeypointCount
-            && !Tracking.HandKeyLocations[Thumb].ContainsNaN() && !Tracking.HandKeyLocations[Finger].ContainsNaN();
+        const bool bHandTracked = bViewValid && UPillowStarsTrackedHand::HasTrackedJoints(Tracking, UnitsPerCentimeter);
         if (bHandTracked)
         {
+            if (!HandInput.bLoggedTrackedJoints)
+            {
+                UE_LOG(LogPillowPanel, Display, TEXT("Tracked %s hand acquired %d OpenXR joints."),
+                    Index == 0 ? TEXT("left") : TEXT("right"), Tracking.HandKeyLocations.Num());
+                HandInput.bLoggedTrackedJoints = true;
+            }
+            if (!bTriedTrackedHandAssets)
+            {
+                bTriedTrackedHandAssets = true;
+                LeftTrackedHand = AddTrackedHand(EControllerHand::Left);
+                RightTrackedHand = AddTrackedHand(EControllerHand::Right);
+            }
             const double Gap = FVector::Distance(Tracking.HandKeyLocations[Thumb], Tracking.HandKeyLocations[Finger]);
             if (Gap >= 3.7 * UnitsPerCentimeter)
             {
@@ -535,11 +539,22 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         const bool bUsingHand = CapturedHand == Index ? CapturedPress == EPanelPress::Pinch
             : bHandTracked && !HandInput.Trigger.bDown && !HandInput.Grip.bDown;
         const bool bFreeHand = bHandTracked && bUsingHand && !HandInput.bPinchDown && CapturedHand != Index;
-        if (UPillowStarsTrackedHand* Hand = TrackedHands[Index])
+        if (UPillowStarsTrackedHand* Hand = Index == 0 ? LeftTrackedHand.Get() : RightTrackedHand.Get())
         {
-            if (bShowTrackedHands && bUsingHand)
+            bool bWithinCompanionReach = false;
+            if (bCanTouchCompanion && bHandTracked)
             {
-                Hand->UpdateTrackedPose(Tracking);
+                // Keep the user's camera view clear until their hand is close enough to touch.
+                const double Reach = (Hand->bHiddenInGame ? 47.0 : 55.0) * UnitsPerCentimeter;
+                const FVector& Tip = Tracking.HandKeyLocations[Finger];
+                const FVector& Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
+                bWithinCompanionReach = FMath::Min3(FVector::DistSquared(Tip, ContactTargets.Head),
+                    FVector::DistSquared(Tip, ContactTargets.Chest), FVector::DistSquared(Palm, ContactTargets.Head))
+                    <= FMath::Square(Reach);
+            }
+            if (bUsingHand && bHandTracked && (bHandsNeedVisualGuide || bWithinCompanionReach))
+            {
+                Hand->UpdateTrackedPose(Tracking, UnitsPerCentimeter);
             }
             else
             {
@@ -632,6 +647,8 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
 
     if (Contact.Type != EPillowHandContact::None)
     {
+        UE_LOG(LogPillowPanel, Display, TEXT("Tracked hand triggered a companion %s."),
+            Contact.Type == EPillowHandContact::Stroke ? TEXT("stroke") : TEXT("poke"));
         Companion->ReactToHandContact(Contact.Type == EPillowHandContact::Stroke, Contact.Position);
         DeferCompanionRest();
     }
@@ -812,10 +829,26 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     FVector CandidateSeat = FVector::ZeroVector;
     FVector CandidateFacing = FVector::ForwardVector;
     const FVector Eye = View->GetComponentLocation();
+    const bool bMeasureBed = IsMeasuringBed();
+    const double WorldToMeters = GetWorldSettings()->WorldToMeters;
+    FPillowStarsBedOccluder MeasuredSurface;
     bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !Hit.bOnPanel && !bPanelPressActive
         && PillowStarsBedsidePlacement::TryResolveSeat(Origin, Direction, BedsidePlaneZ.GetValue(),
-            Eye, CandidateEdge);
-    if (bSeatTargeted)
+            Eye, CandidateEdge, bMeasureBed ? 0.20 * WorldToMeters : 75.0);
+    if (bSeatTargeted && bMeasureBed)
+    {
+        if (BedMeasurementCorners.Num() == 1)
+        {
+            bSeatTargeted = PillowStarsBedsidePlacement::IsMeasuredLongEdge(
+                BedMeasurementCorners[0], CandidateEdge, WorldToMeters);
+        }
+        else if (BedMeasurementCorners.Num() == 2)
+        {
+            bSeatTargeted = PillowStarsBedsidePlacement::TryResolveMeasuredBed(
+                BedMeasurementCorners[0], BedMeasurementCorners[1], CandidateEdge, WorldToMeters, MeasuredSurface);
+        }
+    }
+    else if (bSeatTargeted)
     {
         CandidateFacing = (Eye - CandidateEdge).GetSafeNormal2D();
         if (IsPlacingLyingPose())
@@ -854,7 +887,11 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     HoveredControl = Hit.Control;
     if (bSeatTargeted && bPressed && !bImmediateGrab)
     {
-        if (IsPlacingLyingPose())
+        if (bMeasureBed)
+        {
+            ConfirmBedMeasurement(CandidateEdge, MeasuredSurface);
+        }
+        else if (IsPlacingLyingPose())
         {
             CurrentLyingPose.Emplace(CandidateFacing.Rotation(), CandidateSeat);
             ApplyCompanionPose(CurrentLyingPose.GetValue(), PlacementPose);
@@ -1049,8 +1086,7 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
         AvatarSelectionError = FText::GetEmpty();
         if (Page != EPillowPanelPage::Companion)
         {
-            BedsidePlaneZ.Reset();
-            SetBedsideTargetReady(false);
+            CancelBedsidePlacement();
         }
         Panel->RequestRenderUpdate();
     }
@@ -1105,13 +1141,18 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::Rain: ToggleRain(); break;
     case EPillowControl::Noise: ToggleNoise(); break;
     case EPillowControl::Companion:
+        if (IsMeasuringBed()) { break; }
         if (bCompanion) { ToggleCompanion(); }
         else { SummonCompanion(); }
         break;
     case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
+    case EPillowControl::MeasureBed: ToggleBedMeasurement(); break;
     case EPillowControl::BedsideLower: AdjustBedsideHeight(-5.0); break;
     case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
-    case EPillowControl::SceneScan: RequestSceneScan(); break;
+    case EPillowControl::SceneScan:
+        if (IsMeasuringBed()) { CancelBedsidePlacement(); }
+        RequestSceneScan();
+        break;
     case EPillowControl::CompanionPose: ToggleCompanionPose(); break;
     case EPillowControl::CompanionSupine: UseSupineCompanionPose(); break;
     case EPillowControl::CompanionSide: UseSideCompanionPose(); break;
@@ -1149,6 +1190,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Noise: return IsNoiseOn();
     case EPillowControl::Companion: return IsCompanionOn() || (IsPlacingCompanion() && !IsPlacingLyingPose());
     case EPillowControl::BedsidePlacement: return IsPlacingCompanion();
+    case EPillowControl::MeasureBed: return IsMeasuringBed() || bBedSurfaceMeasured;
     case EPillowControl::SceneScan: return SceneScan->IsBusy();
     case EPillowControl::CompanionPose: return IsPlacingLyingPose();
     case EPillowControl::CompanionSupine: return Companion->GetCompanionPose() == EPillowCompanionPose::Supine;
@@ -1176,13 +1218,22 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     }
     if (Control == EPillowControl::SceneScan)
     {
-        return bOS6Preview;
+        return bDeviceXR || bOS6Preview;
+    }
+    if (Control == EPillowControl::MeasureBed)
+    {
+        return bDeviceXR && !bSimulatorRoom;
+    }
+    if (Control == EPillowControl::BedsidePlacement && IsMeasuringBed())
+    {
+        return false;
     }
     if (PillowPanelLayout::IsCompanionPoseControl(Control))
     {
         return false;
     }
-    return !PillowPanelLayout::IsBedsideHeightControl(Control) || (IsPlacingCompanion() && !CurrentMattress.IsValid());
+    return !PillowPanelLayout::IsBedsideHeightControl(Control)
+        || (IsMeasuringBed() ? BedMeasurementCorners.IsEmpty() : IsPlacingCompanion() && !CurrentMattress.IsValid());
 }
 
 bool APillowStarsPawn::IsCompanionLying() const
@@ -1194,11 +1245,21 @@ FText APillowStarsPawn::GetCompanionPlacementHint() const
 {
     if (!IsPlacingCompanion())
     {
-        return AvatarSelectionError;
+        return !AvatarSelectionError.IsEmpty() || !bBedSurfaceMeasured ? AvatarSelectionError
+            : LOCTEXT("BedMeasured", "床面已标记");
     }
     if (!bBedsideViewValid)
     {
         return LOCTEXT("AwaitPlacementTracking", "等待头显定位");
+    }
+    if (IsMeasuringBed())
+    {
+        switch (BedMeasurementCorners.Num())
+        {
+        case 0: return LOCTEXT("MeasureFootCorner", "1/3 调到床面高度，点床尾角");
+        case 1: return LOCTEXT("MeasureHeadCorner", "2/3 点同一长边的床头角");
+        default: return LOCTEXT("MeasureAcrossCorner", "3/3 点对侧的床头角");
+        }
     }
     if (bBedsideTargetReady)
     {
@@ -1219,11 +1280,13 @@ FText APillowStarsPawn::GetSceneScanLabel() const
     case EPillowStarsSceneScanStatus::Unavailable: return LOCTEXT("ScanUnavailable", "扫描不可用");
     case EPillowStarsSceneScanStatus::Querying: return LOCTEXT("ReadingRoom", "读取房间");
     case EPillowStarsSceneScanStatus::Capturing: return LOCTEXT("ScanningRoom", "扫描中");
-    case EPillowStarsSceneScanStatus::NoBed: return LOCTEXT("NoBedFound", "未找到床");
-    case EPillowStarsSceneScanStatus::BedsReady: return LOCTEXT("RescanRoom", "重新扫描");
+    case EPillowStarsSceneScanStatus::NoBed: return SceneScan->GetDoors().IsEmpty()
+        ? LOCTEXT("NoRoomFurnitureFound", "未找到门和床") : LOCTEXT("DoorWithoutBed", "已找到门，缺床");
+    case EPillowStarsSceneScanStatus::BedsReady: return bOS6Preview
+        ? LOCTEXT("RescanRoom", "重新扫描") : LOCTEXT("RecalibrateRoom", "重新标定");
     case EPillowStarsSceneScanStatus::PermissionDenied: return LOCTEXT("GrantSceneAccess", "授权扫描");
     case EPillowStarsSceneScanStatus::Failed: return LOCTEXT("RetryRoomScan", "重试扫描");
-    default: return LOCTEXT("ScanRoom", "空间扫描");
+    default: return bOS6Preview ? LOCTEXT("ScanRoom", "空间扫描") : LOCTEXT("CalibrateRoom", "房间标定");
     }
 }
 
@@ -1511,7 +1574,8 @@ void APillowStarsPawn::ToggleCompanion()
         return;
     }
 
-    if (bOS6Preview && bDeviceXR && bBedsideViewValid && !ConfirmedBedsideSeat.IsSet() && !IsPlacingCompanion())
+    if (bDeviceXR && bBedsideViewValid && !ConfirmedBedsideSeat.IsSet() && !IsPlacingCompanion()
+        && (bSimulatorRoom || SceneScan->IsSupported()))
     {
         if (TryPlaceSimulatorCompanion() || TryPlaceScannedCompanion())
         {
@@ -1530,7 +1594,7 @@ void APillowStarsPawn::ToggleCompanion()
 
 void APillowStarsPawn::RequestSceneScan()
 {
-    if (!bOS6Preview || !bDeviceXR || !bBedsideViewValid || SceneScan->IsBusy())
+    if (!bDeviceXR || !bBedsideViewValid || !SceneScan->IsSupported() || SceneScan->IsBusy())
     {
         return;
     }
@@ -1546,7 +1610,7 @@ void APillowStarsPawn::RequestSceneScan()
 
 void APillowStarsPawn::UpdateSceneScan()
 {
-    if (!bOS6Preview)
+    if (!bDeviceXR && !bOS6Preview)
     {
         return;
     }
@@ -1591,7 +1655,7 @@ bool APillowStarsPawn::TryPlaceScannedCompanion()
     }
     ConfirmedBedsideSeat.Reset();
     PlaceCompanion(Seat, Facing, &Bed);
-    UE_LOG(LogPillowPanel, Display, TEXT("Companion placed at a semantic BED from OS 6 room capture."));
+    UE_LOG(LogPillowPanel, Display, TEXT("Companion placed using the bed bounds from the saved room."));
     return true;
 }
 
@@ -1700,7 +1764,7 @@ void APillowStarsPawn::ToggleBedsidePlacement()
     bAwaitingScannedBed = false;
     if (IsPlacingCompanion())
     {
-        BedsidePlaneZ.Reset();
+        CancelBedsidePlacement();
     }
     else if (bBedsideViewValid)
     {
@@ -1709,11 +1773,76 @@ void APillowStarsPawn::ToggleBedsidePlacement()
     Panel->RequestRenderUpdate();
 }
 
+void APillowStarsPawn::ToggleBedMeasurement()
+{
+    if (IsMeasuringBed())
+    {
+        CancelBedsidePlacement();
+        Panel->RequestRenderUpdate();
+    }
+    else if (bDeviceXR && !bSimulatorRoom && bBedsideViewValid && !Companion->IsEntering())
+    {
+        CompanionDialogue->Dismiss();
+        bAwaitingDoorSummon = false;
+        bAwaitingScannedBed = false;
+        BeginBedsidePlacement(EPillowCompanionPose::Seated);
+        bMeasuringBed = true;
+    }
+}
+
+void APillowStarsPawn::CancelBedsidePlacement()
+{
+    BedsidePlaneZ.Reset();
+    bMeasuringBed = false;
+    BedMeasurementCorners.Reset();
+    SetBedsideTargetReady(false);
+}
+
+void APillowStarsPawn::ConfirmBedMeasurement(const FVector& Point, const FPillowStarsBedOccluder& Surface)
+{
+    if (BedMeasurementCorners.Num() < 2)
+    {
+        BedMeasurementCorners.Add(Point);
+        SetBedsideTargetReady(false);
+        Panel->RequestRenderUpdate();
+        return;
+    }
+    if (!Surface.IsValid())
+    {
+        return;
+    }
+
+    const FVector NearEdge = (BedMeasurementCorners[0] + BedMeasurementCorners[1]) * 0.5;
+    const FVector Outward = (NearEdge - Surface.Center).GetSafeNormal2D();
+    const FVector Feet = (BedMeasurementCorners[0] - BedMeasurementCorners[1]).GetSafeNormal2D();
+    const double WorldToMeters = GetWorldSettings()->WorldToMeters;
+    const FVector Seat = NearEdge - Outward * (0.10 * WorldToMeters);
+    CancelBedsidePlacement();
+    if (bCompanion && Companion->HasPlacementClearance(Seat, Outward, View->GetComponentLocation(), false))
+    {
+        PlaceCompanion(Seat, Outward, &Surface, &Surface);
+    }
+    else
+    {
+        if (bCompanion)
+        {
+            ClearCompanion();
+            StartTrack(Purr, false);
+        }
+        SetCompanionPlacement(Seat, Outward, &Surface, &Surface, nullptr);
+    }
+    bBedSurfaceMeasured = true;
+    PreferredFootDirection = Feet;
+    Panel->RequestRenderUpdate();
+    UE_LOG(LogPillowPanel, Display, TEXT("Measured mattress surface %.2f x %.2f m from three room points."),
+        Surface.HalfExtents.X * 2.0 / WorldToMeters, Surface.HalfExtents.Y * 2.0 / WorldToMeters);
+}
+
 void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
 {
     LeaveGoodnight();
     SetPanelPage(EPillowPanelPage::Companion);
-    SetBedsideTargetReady(false);
+    CancelBedsidePlacement();
     PlacementPose = Pose;
     BedsideStartEyeZ = View->GetComponentLocation().Z;
     FVector SimulatorSeat;
@@ -1812,7 +1941,7 @@ void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
 
 void APillowStarsPawn::AdjustBedsideHeight(double Delta)
 {
-    if (IsPlacingCompanion() && !CurrentMattress.IsValid())
+    if (IsMeasuringBed() ? BedMeasurementCorners.IsEmpty() : IsPlacingCompanion() && !CurrentMattress.IsValid())
     {
         BedsidePlaneZ = FMath::Clamp(BedsidePlaneZ.GetValue() + Delta, BedsideStartEyeZ - 125.0, BedsideStartEyeZ + 30.0);
     }
@@ -1852,6 +1981,10 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
 void APillowStarsPawn::SetCompanionPlacement(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed,
     const FPillowStarsBedOccluder* Mattress, const FPillowStarsBedOccluder* Pillow)
 {
+    bBedSurfaceMeasured = bBedSurfaceMeasured && Mattress
+        && Mattress->Center.Equals(CurrentMattress.Center) && Mattress->HalfExtents.Equals(CurrentMattress.HalfExtents)
+        && Mattress->Outward.Equals(CurrentMattress.Outward);
+    const FVector MeasuredFeet = PreferredFootDirection;
     bUsingXRBedSeat = Bed != nullptr || Mattress != nullptr;
     if (bUsingXRBedSeat)
     {
@@ -1863,6 +1996,10 @@ void APillowStarsPawn::SetCompanionPlacement(const FVector& Seat, const FVector&
     CurrentMattress = Mattress ? *Mattress : CurrentBedOccluder;
     CurrentPillow = Pillow ? *Pillow : FPillowStarsBedOccluder{};
     PreferredFootDirection = Mattress ? FVector::CrossProduct(FVector::UpVector, Mattress->Outward) : FVector::ZeroVector;
+    if (bBedSurfaceMeasured)
+    {
+        PreferredFootDirection = MeasuredFeet;
+    }
     CurrentSeatedPose = FTransform(Facing.GetSafeNormal2D().Rotation(), Seat);
     CurrentLyingPose.Reset();
     bBedTooSmallForLying = false;
@@ -1872,8 +2009,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
 {
     HandInputs[0].CompanionContact = {};
     HandInputs[1].CompanionContact = {};
-    BedsidePlaneZ.Reset();
-    SetBedsideTargetReady(false);
+    CancelBedsidePlacement();
     bCompanion = true;
     if (bImmediatePlacement)
     {
@@ -1902,6 +2038,7 @@ void APillowStarsPawn::ClearCompanion()
     bUsingXRBedSeat = false;
     if (!ConfirmedBedsideSeat.IsSet())
     {
+        bBedSurfaceMeasured = false;
         BedsideTrackingReference = {};
         BedsideReferenceRefreshAt = 0.0;
         CurrentBedOccluder = {};
@@ -1982,6 +2119,17 @@ bool APillowStarsPawn::RefreshBedsideTrackingReference(IOpenXRHMD& Hmd, double N
         DoorArrival.FloorPose = LastFloorPose;
         UE_LOG(LogPillowPanel, Display, TEXT("Held companion at the last pose after an unresolved XR reference change."));
     }
+    if (!Delta && bChanged && (IsMeasuringBed() || bBedSurfaceMeasured))
+    {
+        CancelBedsidePlacement();
+        if (bBedSurfaceMeasured)
+        {
+            ConfirmedBedsideSeat.Reset();
+            ClearCompanion();
+            StartTrack(Purr, false);
+        }
+        Panel->RequestRenderUpdate();
+    }
     BedsideTrackingReference = MoveTemp(Current);
     BedsideReferenceRefreshAt = 0.0;
     return true;
@@ -2007,6 +2155,10 @@ void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
     CurrentMattress.Rebase(Delta);
     CurrentPillow.Rebase(Delta);
     PreferredFootDirection = Delta.TransformVectorNoScale(PreferredFootDirection);
+    for (FVector& Corner : BedMeasurementCorners)
+    {
+        Corner = Delta.TransformPosition(Corner);
+    }
     if (BedsidePlaneZ)
     {
         *BedsidePlaneZ = Delta.TransformPosition(FVector(0.0, 0.0, *BedsidePlaneZ)).Z;
@@ -2083,7 +2235,7 @@ void APillowStarsPawn::TogglePanel()
     }
     else
     {
-        BedsidePlaneZ.Reset();
+        CancelBedsidePlacement();
         CancelPanelPointer();
     }
 }
@@ -2138,7 +2290,7 @@ void APillowStarsPawn::EndSession()
     CancelDoorArrival();
     CompanionDialogue->Dismiss();
     bAwaitingScannedBed = false;
-    BedsidePlaneZ.Reset();
+    CancelBedsidePlacement();
     ConfirmedBedsideSeat.Reset();
     if (Panel->IsVisible())
     {

@@ -2,7 +2,6 @@
 
 #if PLATFORM_ANDROID
 #include "IOpenXRExtensionPlugin.h"
-#include "PillowStarsOS6Reality.h"
 
 namespace
 {
@@ -32,28 +31,20 @@ public:
     void StartupModule() override
     {
 #if PLATFORM_ANDROID
-        if (PillowStarsOS6Reality::IsEnabled())
-        {
-            SceneExtension.RegisterOpenXRExtensionModularFeature();
-            bRegistered = true;
-        }
+        SceneExtension.RegisterOpenXRExtensionModularFeature();
 #endif
     }
 
     void ShutdownModule() override
     {
 #if PLATFORM_ANDROID
-        if (bRegistered)
-        {
-            SceneExtension.UnregisterOpenXRExtensionModularFeature();
-        }
+        SceneExtension.UnregisterOpenXRExtensionModularFeature();
 #endif
     }
 
 private:
 #if PLATFORM_ANDROID
     FPillowStarsSceneExtension SceneExtension;
-    bool bRegistered = false;
 #endif
 };
 

@@ -271,6 +271,12 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Muting the session keeps the sleep bubble and stops the breath"),
         SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
 
+    Companion->SetActivityContext(Mattress, true, 0.55f, true);
+    for (int32 Frame = 0; Frame < 8; ++Frame) { Tick(); }
+    TestTrue(TEXT("Addressing a sleeping companion opens her eyes and ends the sleep cues"),
+        Companion->GetBedAction() == EPillowCompanionBedAction::Daydream && Rig->GetMorphTarget(Blink) < 0.2f
+        && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying());
+
     Companion->Clear();
     TestTrue(TEXT("Removing the companion clears the book and both sleep cues"),
         !Book->IsVisible() && !SleepBubble->IsVisible() && !SleepVoice->IsPlaying() && !InteractionAudio->IsPlaying());
@@ -327,6 +333,51 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("A nearby player sometimes gets a brief, unsolicited sideways glance"), bPeeked && bLookedAway);
         TestTrue(TEXT("The seated pelvis stays at the edge and both shoes hang over the rim throughout"), bSeatStayedPlanted);
     }
+
+    Companion->Place(Seat, FVector::ForwardVector);
+    Companion->SetRoomBrightness(0.15f);
+    Companion->SetAutonomous(true);
+    TArray<EPillowCompanionRestCue> RestCues;
+    const auto ObserveRest = [&](float Seconds, const FVector& Direction, bool bPanelActive, bool bFittedBed)
+    {
+        Companion->SetActivityContext(bFittedBed ? EdgeMattress : FPillowStarsBedOccluder{}, bPanelActive, 0.55f, false, Direction);
+        for (int32 Frame = 0; Frame < FMath::CeilToInt(Seconds * 15.0f); ++Frame)
+        {
+            Companion->Advance(1.0f / 15.0f, Viewer);
+            const EPillowCompanionRestCue Cue = Companion->ConsumeRestCue(bFittedBed);
+            if (Cue != EPillowCompanionRestCue::None)
+            {
+                RestCues.Add(Cue);
+            }
+        }
+    };
+    for (int32 Turn = 0; Turn < 8; ++Turn)
+    {
+        ObserveRest(4.0f, Turn % 2 == 0 ? FVector::ForwardVector : FVector::RightVector, false, true);
+    }
+    TestTrue(TEXT("Looking around the room does not accumulate a quiet period"), RestCues.IsEmpty());
+    ObserveRest(25.0f, FVector::ForwardVector, true, true);
+    TestTrue(TEXT("Panel interaction defers the quiet routine"), RestCues.IsEmpty());
+    ObserveRest(25.0f, FVector::ForwardVector, false, false);
+    TestTrue(TEXT("A quiet dim room gives one calming cue without an automatic lie-down on an unknown surface"),
+        RestCues.Num() == 1 && RestCues[0] == EPillowCompanionRestCue::WindDown);
+
+    RestCues.Reset();
+    Companion->DeferAutonomousRest();
+    ObserveRest(8.0f, FVector::ForwardVector, false, true);
+    TestTrue(TEXT("Fresh interaction gives the viewer time before settling"), RestCues.IsEmpty());
+    ObserveRest(18.0f, FVector::ForwardVector, false, true);
+    TestTrue(TEXT("After sustained quiet the companion chooses one side-lying action on a fitted bed"),
+        RestCues.Num() == 1 && RestCues[0] == EPillowCompanionRestCue::LieOnSide);
+
+    RestCues.Reset();
+    Companion->Place(Seat, FVector::ForwardVector);
+    Companion->SetRoomBrightness(1.0f);
+    ObserveRest(26.0f, FVector::ForwardVector, false, true);
+    TestTrue(TEXT("Bright rooms leave more time for active companionship"), RestCues.IsEmpty());
+    ObserveRest(22.0f, FVector::ForwardVector, false, true);
+    TestTrue(TEXT("A brighter quiet room starts reading on the fitted bed"),
+        RestCues.Num() == 1 && RestCues[0] == EPillowCompanionRestCue::ReadInBed);
 
     Owner->Destroy();
     return true;

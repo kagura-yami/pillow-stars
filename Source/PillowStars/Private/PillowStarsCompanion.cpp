@@ -1995,6 +1995,7 @@ void UPillowStarsCompanion::SetRoomBrightness(float Brightness)
     if (ActivityProps && BedAction == EPillowCompanionBedAction::Read && RoomBrightness <= UE_KINDA_SMALL_NUMBER)
     {
         BedAction = EPillowCompanionBedAction::Daydream;
+        DeferAutonomousRest();
         ActivityProps->Clear();
     }
     ApplyRoomLighting();
