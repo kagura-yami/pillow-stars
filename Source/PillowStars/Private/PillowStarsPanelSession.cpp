@@ -26,6 +26,22 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
     switch (Control)
     {
+    case EPillowControl::PageTonight: SetPanelPage(EPillowPanelPage::Tonight); break;
+    case EPillowControl::StarBreath:
+    case EPillowControl::ForestRain:
+    case EPillowControl::MoonTide:
+        if (const auto* Program = FPillowNightProgram::Find(Control))
+        {
+            BeginBedtime(*Program);
+        }
+        break;
+    case EPillowControl::ExitBedtime: ExitBedtime(); break;
+    case EPillowControl::ResumeBedtime: TogglePanel(); break;
+    case EPillowControl::SkipBreath:
+        Bedtime.bGuiding = false;
+        TogglePanel();
+        break;
+    case EPillowControl::BedtimeSky: ToggleNightSky(); break;
     case EPillowControl::PageScene: SetPanelPage(EPillowPanelPage::Scene); break;
     case EPillowControl::PageAudio: SetPanelPage(EPillowPanelPage::Audio); break;
     case EPillowControl::PageCompanion: SetPanelPage(EPillowPanelPage::Companion); break;
@@ -66,7 +82,9 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         Panel->RequestRenderUpdate();
         break;
     case EPillowControl::TimerOff: SetSleepTimer(0); break;
+    case EPillowControl::Timer10: SetSleepTimer(10); break;
     case EPillowControl::Timer15: SetSleepTimer(15); break;
+    case EPillowControl::Timer20: SetSleepTimer(20); break;
     case EPillowControl::Timer30: SetSleepTimer(30); break;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -83,6 +101,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 {
     switch (Control)
     {
+    case EPillowControl::PageTonight: return GetPanelPage() == EPillowPanelPage::Tonight;
     case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
     case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio;
     case EPillowControl::PageCompanion: return GetPanelPage() == EPillowPanelPage::Companion;
@@ -101,7 +120,9 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Companion: return IsCompanionOn();
     case EPillowControl::Timer: return TimerMinutes > 0 || bChoosingTimer;
     case EPillowControl::TimerOff: return TimerMinutes == 0;
+    case EPillowControl::Timer10: return TimerMinutes == 10;
     case EPillowControl::Timer15: return TimerMinutes == 15;
+    case EPillowControl::Timer20: return TimerMinutes == 20;
     case EPillowControl::Timer30: return TimerMinutes == 30;
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
@@ -122,6 +143,15 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     if (*Page != GetPanelPage())
     {
         return false;
+    }
+    if (*Page == EPillowPanelPage::Tonight)
+    {
+        if (!Bedtime.Program)
+        {
+            return FPillowNightProgram::Find(Control) != nullptr;
+        }
+        return Control == EPillowControl::ResumeBedtime || Control == EPillowControl::ExitBedtime
+            || Control == (IsBreathing() ? EPillowControl::SkipBreath : EPillowControl::BedtimeSky);
     }
     if (*Page != EPillowPanelPage::Companion)
     {

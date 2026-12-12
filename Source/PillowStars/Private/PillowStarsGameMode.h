@@ -8,7 +8,7 @@
 #include "PillowStarsCompanionPose.h"
 #include "PillowStarsEntrancePath.h"
 #include "PillowStarsHandContact.h"
-#include "PillowStarsPanelLayout.h"
+#include "PillowStarsBedtime.h"
 #include "PillowStarsGameMode.generated.h"
 
 class IOpenXRHMD;
@@ -27,6 +27,7 @@ class UPillowStarsCompanion;
 class UPillowStarsCompanionDialogue;
 class UPillowStarsEntranceDoor;
 class UPillowStarsGoodnight;
+class UPillowStarsBreathGuide;
 class UPillowStarsSceneScan;
 class UPillowStarsTrackedHand;
 class USceneComponent;
@@ -36,14 +37,6 @@ class UStaticMeshComponent;
 class UWidgetComponent;
 enum class EPillowStarsSceneScanStatus : uint8;
 enum class EPillowCompanionDirective : uint8;
-
-enum class EPillowScene : uint8
-{
-    Night,
-    Stars,
-    Rain,
-    Moon,
-};
 
 UCLASS()
 class APillowStarsGameMode : public AGameModeBase
@@ -74,6 +67,12 @@ public:
     void IncreaseVolume();
     void DecreaseVolume();
 
+    const FPillowNightProgram* GetNightProgram() const { return Bedtime.Program; }
+    bool IsBreathing() const { return Bedtime.bGuiding; }
+    bool IsSkyOff() const { return Scene == EPillowScene::Night; }
+    FText GetNightStage() const;
+    FText GetNightDetail() const;
+    float GetNightProgress() const;
     bool IsStarMode() const { return Scene == EPillowScene::Stars; }
     bool AreConstellationsVisible() const { return IsStarMode() && bConstellations; }
     bool IsNoiseOn() const { return bNoise; }
@@ -156,6 +155,14 @@ private:
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
     int32 GetTimerSeconds(double Now) const;
     void SetSleepTimer(int32 Minutes);
+    void BeginBedtime(const FPillowNightProgram& Program);
+    void ExitBedtime();
+    void AdvanceBedtime(double Now, bool bViewValid);
+    void SetNightGain(float Value);
+    void ApplyTrackVolume();
+    void ApplyNightMix(EPillowScene NewScene, bool bWithRain, bool bWithNoise, EPillowControl Recording);
+    void ToggleNightSky();
+    float PlaybackVolume() const { return Volume * NightGain; }
     void ActivateControl(EPillowControl Control);
     void BuildSky();
     void LeaveGoodnight();
@@ -242,6 +249,7 @@ private:
     UPROPERTY() TObjectPtr<UPillowStarsEntranceDoor> EntranceDoor;
     UPROPERTY() TObjectPtr<UPillowStarsSceneScan> SceneScan;
     UPROPERTY() TObjectPtr<UPillowStarsGoodnight> Goodnight;
+    UPROPERTY() TObjectPtr<UPillowStarsBreathGuide> BreathGuide;
     UPROPERTY() TObjectPtr<UPillowStarsPassthrough> PassthroughLayer;
     UPROPERTY() TObjectPtr<UWidgetComponent> Panel;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> PointerDot;
@@ -310,7 +318,9 @@ private:
     bool bSimulatorRoom = false;
     bool bTriedTrackedHandAssets = false;
     EPillowScene Scene = EPillowScene::Stars;
-    EPillowPanelPage PanelPage = EPillowPanelPage::Scene;
+    EPillowPanelPage PanelPage = EPillowPanelPage::Tonight;
+    FPillowBedtimeSession Bedtime;
+    float NightGain = 1.0f;
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
     TSet<EPillowControl> AvailableAvatars;
     FText AvatarSelectionError;
@@ -320,7 +330,7 @@ private:
     bool bRecordingFailed = false;
     bool bConstellations = false;
     bool bNoise = false;
-    bool bRain = true;
+    bool bRain = false;
     bool bCompanion = false;
     bool bBedsideViewValid = true;
     bool bBedsideTargetReady = false;

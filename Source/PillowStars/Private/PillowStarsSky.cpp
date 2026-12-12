@@ -199,7 +199,7 @@ void UPillowStarsSky::StartShower()
     NextMeteor = SkyTime + 0.12f;
 }
 
-void UPillowStarsSky::SetSessionFade(float Fade)
+void UPillowStarsSky::SetSessionFade(float Fade, bool bAllowManualShower)
 {
     const float Exposure = 0.915f * ExposureScale;
     SessionFade = Fade;
@@ -209,7 +209,7 @@ void UPillowStarsSky::SetSessionFade(float Fade)
         StarMaterials[Group]->SetScalarParameterValue(Starlight, StarLuminance[Group] * Exposure);
         StarMaterials[Group]->SetScalarParameterValue(StarFade, Fade);
     }
-    if (Fade < 1.0f)
+    if (Fade < 1.0f && !bAllowManualShower)
     {
         MeteorsQueued = 0;
         NextMeteor = SkyTime + 18.0f;
@@ -243,7 +243,7 @@ void UPillowStarsSky::Advance(float DeltaSeconds, const FVector& ViewForward)
         MeteorDuration = 0.0f;
     }
 
-    if (SessionFade >= 1.0f && SkyTime >= NextMeteor)
+    if ((SessionFade >= 1.0f || MeteorsQueued > 0) && SkyTime >= NextMeteor)
     {
         const bool bShower = MeteorsQueued > 0;
         SpawnMeteor(ViewForward, bShower);

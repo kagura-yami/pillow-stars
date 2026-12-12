@@ -94,7 +94,7 @@ void APillowStarsPawn::PlayArrivalSound(UAudioComponent* Audio, USoundWave* Soun
     {
         Audio->Stop();
         Audio->SetWorldLocation(Location);
-        Audio->SetVolumeMultiplier(Volume);
+        Audio->SetVolumeMultiplier(PlaybackVolume());
         Audio->SetSound(Sound);
         Audio->Play();
     }
@@ -521,12 +521,13 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     {
         DeferCompanionRest();
     }
-    Companion->SetActivityContext(CurrentMattress, bUserInteracting, Volume, bConversing, View->GetForwardVector());
+    const bool bQuiet = Bedtime.bGuiding || NightGain < 1.0f;
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting, PlaybackVolume(), bConversing, View->GetForwardVector(), bQuiet);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);
     const bool bInvited = Companion->ConsumeSeatInvitation();
-    if (bDialogueTarget)
+    if (bDialogueTarget && !bQuiet)
     {
         const bool bHasRestSurface = !bBedTooSmallForLying && (CurrentMattress.IsValid() || CurrentLyingPose.IsSet());
         switch (Companion->ConsumeRestCue(bHasRestSurface))

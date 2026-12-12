@@ -7,6 +7,7 @@
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsEntranceDoor.h"
 #include "PillowStarsGoodnight.h"
+#include "PillowStarsBreathGuide.h"
 #include "PillowStarsOS6Reality.h"
 #include "PillowStarsPanel.h"
 #include "PillowStarsPassthrough.h"
@@ -194,6 +195,8 @@ APillowStarsPawn::APillowStarsPawn()
     SceneScan = CreateDefaultSubobject<UPillowStarsSceneScan>(TEXT("SceneScan"));
     Goodnight = CreateDefaultSubobject<UPillowStarsGoodnight>(TEXT("GoodnightHint"));
     Goodnight->SetupAttachment(GetRootComponent());
+    BreathGuide = CreateDefaultSubobject<UPillowStarsBreathGuide>(TEXT("BreathingLight"));
+    BreathGuide->SetupAttachment(GetRootComponent());
 
     LeftAim = CreateDefaultSubobject<UMotionControllerComponent>(TEXT("LeftHandAim"));
     LeftAim->SetupAttachment(GetRootComponent());
@@ -243,6 +246,7 @@ void APillowStarsPawn::BeginPlay()
 {
     Super::BeginPlay();
     Goodnight->Build();
+    BreathGuide->Build();
 
 #if PLATFORM_ANDROID
     bOS6Preview = PillowStarsOS6Reality::IsEnabled();
@@ -303,7 +307,7 @@ void APillowStarsPawn::BeginPlay()
 
     PositionControls();
     SynchronizeMode();
-    StartTrack(Rain, bRain);
+    TogglePanel();
 }
 
 void APillowStarsPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -390,6 +394,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         CancelPanelShortcut();
         EndSession();
     }
+    AdvanceBedtime(Now, bViewValid);
     if (TimerDeadline > 0.0 && Now >= TimerDeadline)
     {
         EndSession();
@@ -407,8 +412,8 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     {
         const float Remaining = static_cast<float>(FMath::Clamp((FadeDeadline - Now) / GoodnightFadeSeconds, 0.0, 1.0));
         const float Fade = FMath::SmoothStep(0.0f, 1.0f, Remaining);
-        Sky->SetSessionFade(Fade);
-        Atmosphere->SetSessionFade(Fade);
+        Sky->SetSessionFade(Fade * NightGain);
+        Atmosphere->SetSessionFade(Fade * NightGain);
         Companion->SetSessionFade(Fade);
         if (Remaining == 0.0f)
         {
@@ -1415,7 +1420,7 @@ void APillowStarsPawn::StartTrack(UAudioComponent* Track, bool bEnabled)
 {
     if (bEnabled && Track->Sound)
     {
-        Track->SetVolumeMultiplier(Volume);
+        Track->SetVolumeMultiplier(PlaybackVolume());
         if (Track->IsPlaying())
         {
             Track->AdjustVolume(0.45f, 1.0f, EAudioFaderCurve::SCurve);
@@ -1439,6 +1444,7 @@ void APillowStarsPawn::LeaveGoodnight()
     }
 
     bEnding = false;
+    SetNightGain(1.0f);
     FadeDeadline = 0.0;
     Goodnight->SetHintVisible(false);
     ClearCompanion();
@@ -2259,7 +2265,7 @@ void APillowStarsPawn::ReleaseStoppedRecording(UAudioComponent* Recording, int32
 
 void APillowStarsPawn::CycleTimer()
 {
-    SetSleepTimer(TimerMinutes == 0 ? 15 : (TimerMinutes == 15 ? 30 : 0));
+    SetSleepTimer(TimerMinutes < 15 ? 15 : (TimerMinutes < 30 ? 30 : 0));
 }
 
 void APillowStarsPawn::SetSleepTimer(int32 Minutes)
@@ -2269,6 +2275,10 @@ void APillowStarsPawn::SetSleepTimer(int32 Minutes)
         LeaveGoodnight();
     }
     bChoosingTimer = false;
+    if (Bedtime.Program)
+    {
+        SetNightGain(1.0f);
+    }
     TimerMinutes = Minutes;
     TimerDeadline = TimerMinutes > 0 ? FPlatformTime::Seconds() + TimerMinutes * 60.0 : 0.0;
     Panel->RequestRenderUpdate();
@@ -2345,6 +2355,9 @@ void APillowStarsPawn::EndSession()
     }
 
     bEnding = true;
+    Bedtime = {};
+    BreathGuide->ShowCue(0.0, false);
+    PanelPage = EPillowPanelPage::Tonight;
     bChoosingTimer = false;
     CancelPendingSummon();
     if (DoorArrival.bWalking)
@@ -2389,18 +2402,23 @@ void APillowStarsPawn::EndSession()
 void APillowStarsPawn::SetVolume(float Value)
 {
     Volume = FMath::Clamp(Value, 0.0f, 1.0f);
+    ApplyTrackVolume();
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::ApplyTrackVolume()
+{
     for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get(), DoorAudio.Get(), FootstepAudio.Get()})
     {
         if (Track)
         {
-            Track->SetVolumeMultiplier(Volume);
+            Track->SetVolumeMultiplier(PlaybackVolume());
         }
     }
     for (UAudioComponent* Recording : Recordings)
     {
-        Recording->SetVolumeMultiplier(Volume);
+        Recording->SetVolumeMultiplier(PlaybackVolume());
     }
-    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::IncreaseVolume()

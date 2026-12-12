@@ -1,6 +1,8 @@
 #include "PillowStarsPanel.h"
 
 #include "PillowStarsGameMode.h"
+#include "PillowStarsNightArt.h"
+#include "Widgets/Images/SImage.h"
 #include "Brushes/SlateDynamicImageBrush.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -164,6 +166,7 @@ EMenuGlyph GetGlyph(EPillowControl Control)
 {
     switch (Control)
     {
+    case EPillowControl::PageTonight: return EMenuGlyph::Moon;
     case EPillowControl::PageScene: return EMenuGlyph::Landscape;
     case EPillowControl::Stars: return EMenuGlyph::Star;
     case EPillowControl::PageAudio: return EMenuGlyph::Wave;
@@ -538,13 +541,14 @@ private:
 
 bool IsTab(EPillowControl Control)
 {
-    return Control == EPillowControl::PageScene || Control == EPillowControl::PageAudio
+    return Control == EPillowControl::PageTonight || Control == EPillowControl::PageScene || Control == EPillowControl::PageAudio
         || Control == EPillowControl::PageCompanion;
 }
 
 bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
 {
-    return Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom();
+    return Control == EPillowControl::ResumeBedtime
+        || (Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
 }
 }
 
@@ -560,6 +564,13 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     switch (Control)
     {
     case EPillowControl::Move: return LOCTEXT("Move", "按住移动");
+    case EPillowControl::PageTonight: return LOCTEXT("Tonight", "今晚");
+    case EPillowControl::ResumeBedtime: return Session.IsValid() && Session->IsBreathing()
+        ? LOCTEXT("ResumeBreath", "回到引导") : LOCTEXT("Continue", "继续聆听");
+    case EPillowControl::SkipBreath: return LOCTEXT("SkipBreath", "跳过引导");
+    case EPillowControl::BedtimeSky: return Session.IsValid() && Session->IsSkyOff()
+        ? LOCTEXT("ShowSky", "恢复天象") : LOCTEXT("HideSky", "隐藏天象");
+    case EPillowControl::ExitBedtime: return LOCTEXT("ExitProgram", "退出本段");
     case EPillowControl::PageScene: return LOCTEXT("PageScene", "场景");
     case EPillowControl::PageAudio: return LOCTEXT("PageAudio", "声音");
     case EPillowControl::PageCompanion: return LOCTEXT("PageCompanion", "陪伴");
@@ -598,6 +609,8 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
     case EPillowControl::UndoCorner: return LOCTEXT("UndoCorner", "撤回上一点");
     case EPillowControl::TimerOff: return LOCTEXT("NoTimer", "不定时");
+    case EPillowControl::Timer10: return LOCTEXT("TenMinutes", "10 分钟");
+    case EPillowControl::Timer20: return LOCTEXT("TwentyMinutes", "20 分钟");
     case EPillowControl::Timer15: return LOCTEXT("QuarterHour", "15 分钟");
     case EPillowControl::Timer30: return LOCTEXT("HalfHour", "30 分钟");
     case EPillowControl::Ocean: return LOCTEXT("Ocean", "海浪");
@@ -610,6 +623,10 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
         {
             return LOCTEXT("Back", "返回");
         }
+        if (Session.IsValid() && Session->GetPanelPage() == EPillowPanelPage::Tonight && Session->GetNightProgram())
+        {
+            return LOCTEXT("ChangeTimer", "定时");
+        }
         return Session.IsValid() ? Session->GetTimerLabel() : FText::GetEmpty();
     case EPillowControl::Goodnight: return LOCTEXT("Goodnight", "晚安");
     case EPillowControl::Close: return LOCTEXT("Close", "收起");
@@ -619,6 +636,10 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
 
 TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
 {
+    if (const FPillowNightProgram* Program = FPillowNightProgram::Find(Control))
+    {
+        return MakeProgramTile(*Program, false);
+    }
     const bool bTab = IsTab(Control);
     const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move;
     const bool bEnvironment = Control == EPillowControl::NightScene || Control == EPillowControl::Stars
@@ -736,6 +757,148 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeSlider(const FPillowControlBounds& Bo
     return SNew(SPillowSliderTrack).Session(Session).Control(Bounds.Control);
 }
 
+TSharedRef<SWidget> SPillowStarsPanel::MakeProgramTile(const FPillowNightProgram& Program, bool bPlaying) const
+{
+    static const FSlateRoundedBoxBrush DurationPill(FLinearColor(FColor(10, 17, 28, 207)), 18.0f);
+    static const FSlateRoundedBoxBrush Focus(FLinearColor(FColor(210, 239, 255, 11)), 23.0f, Accent, 3.0f);
+    static const FSlateRoundedBoxBrush Press(FLinearColor(FColor(5, 14, 23, 92)), 23.0f, Ink, 3.0f);
+    static const FSlateRoundedBoxBrush Outline(FLinearColor::Transparent, 23.0f,
+        FLinearColor(FColor(195, 219, 240, 48)), 1.0f);
+    const FText Duration = FText::Format(LOCTEXT("ProgramMinutes", "{0} 分钟"), Program.Minutes);
+    return SNew(SOverlay)
+        + SOverlay::Slot()
+        [ SNew(SImage).Image(NightArt[Program.Art].Get()) ]
+        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0, 12, 13, 0)
+        [
+            SNew(SBorder).BorderImage(&DurationPill).Padding(FMargin(12, 3))
+            [
+                SNew(STextBlock).Font(Font(17, true)).ColorAndOpacity(Ink)
+                .Text_Lambda([WeakSession = Session, bPlaying, Duration]
+                {
+                    const APillowStarsPawn* Pawn = WeakSession.Get();
+                    if (bPlaying && Pawn)
+                    {
+                        return Pawn->IsControlSelected(EPillowControl::TimerOff) ? LOCTEXT("Forever", "不定时")
+                            : FText::Format(LOCTEXT("Remaining", "剩余 {0}"), Pawn->GetTimerLabel());
+                    }
+                    return Duration;
+                })
+            ]
+        ]
+        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(19, 0, 6, 14)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [ SNew(STextBlock).Text(Program.Name).Font(Font(26, true, 12)).ColorAndOpacity(Ink) ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0, 1, 0, 0)
+            [
+                SNew(STextBlock).Text(bPlaying ? LOCTEXT("Playing", "本地声景") : Program.Description)
+                .Font(Font(18)).ColorAndOpacity(FLinearColor(FColor::FromHex(TEXT("B0C3D7"))))
+            ]
+        ]
+        + SOverlay::Slot()
+        [
+            SNew(SBorder).Padding(0).BorderImage_Lambda([WeakSession = Session, Control = Program.Control, bPlaying]() -> const FSlateBrush*
+            {
+                if (!bPlaying && WeakSession.IsValid())
+                {
+                    if (WeakSession->IsControlPressed(Control)) { return &Press; }
+                    if (WeakSession->IsControlHovered(Control)) { return &Focus; }
+                }
+                return &Outline;
+            })
+        ];
+}
+
+void SPillowStarsPanel::AddTonight(const TSharedRef<SCanvas>& Canvas)
+{
+    const auto IsPlaying = [WeakSession = Session]
+    {
+        const APillowStarsPawn* Pawn = WeakSession.Get();
+        return Pawn && Pawn->GetPanelPage() == EPillowPanelPage::Tonight && Pawn->GetNightProgram();
+    };
+    for (const auto& Rect : PillowPanelLayout::Controls)
+    {
+        if (const auto* Program = FPillowNightProgram::Find(Rect.Control))
+        {
+            NightArt[Program->Art] = PillowStarsNightArt::MakeBrush(Program->Art);
+            Canvas->AddSlot().Position(FVector2D(46, Rect.Y)).Size(FVector2D(Rect.Width, Rect.Height))
+            [
+                SNew(SBox).Visibility_Lambda([IsPlaying, WeakSession = Session, Program]
+                {
+                    return IsPlaying() && WeakSession->GetNightProgram() == Program
+                        ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+                })
+                [ MakeProgramTile(*Program, true) ]
+            ];
+        }
+    }
+    Canvas->AddSlot().Position(FVector2D(46, 102)).Size(FVector2D(988, 37))
+    [
+        SNew(SHorizontalBox)
+        .Visibility_Lambda([WeakSession = Session]
+        {
+            return WeakSession.IsValid() && WeakSession->GetPanelPage() == EPillowPanelPage::Tonight
+                ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+        })
+        + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+        [
+            SNew(STextBlock).Font(Font(21, true)).ColorAndOpacity(Ink)
+            .Text_Lambda([IsPlaying] { return IsPlaying() ? LOCTEXT("Now", "今晚的声景") : LOCTEXT("Pick", "今晚，想怎样放松？"); })
+        ]
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+        [
+            SNew(STextBlock).Font(Font(17)).ColorAndOpacity(SecondaryInk)
+            .Text_Lambda([IsPlaying, WeakSession = Session]
+            {
+                if (!IsPlaying())
+                {
+                    return LOCTEXT("Tap", "轻点开始 · 到时自动淡出");
+                }
+                return WeakSession->IsControlSelected(EPillowControl::TimerOff) ? LOCTEXT("EndByHand", "点「晚安」结束")
+                    : LOCTEXT("Soften", "结束前 45 秒开始淡出");
+            })
+        ]
+    ];
+    Canvas->AddSlot().Position(FVector2D(392, 145)).Size(FVector2D(642, 108))
+    [
+        SNew(SVerticalBox)
+        .Visibility_Lambda([IsPlaying] { return IsPlaying() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            SNew(STextBlock).Font(Font(26, true)).ColorAndOpacity(Ink)
+            .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetNightStage() : FText::GetEmpty(); })
+        ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+        [
+            SNew(STextBlock).Font(Font(20)).ColorAndOpacity(SecondaryInk)
+            .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetNightDetail() : FText::GetEmpty(); })
+        ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
+        [
+            SNew(SBox).HeightOverride(5)
+            .Visibility_Lambda([WeakSession = Session]
+            {
+                return WeakSession.IsValid() && WeakSession->IsControlSelected(EPillowControl::TimerOff)
+                    ? EVisibility::Collapsed : EVisibility::HitTestInvisible;
+            })
+            [
+                SNew(SOverlay)
+                + SOverlay::Slot()
+                [ SNew(SBorder).Padding(0).BorderImage(&Divider) ]
+                + SOverlay::Slot().HAlign(HAlign_Left)
+                [
+                    SNew(SBox).WidthOverride_Lambda([WeakSession = Session]
+                    {
+                        return FOptionalSize(WeakSession.IsValid() ? 642.0f * WeakSession->GetNightProgress() : 0.0f);
+                    })
+                    [ SNew(SBorder).Padding(0).BorderImage(&SliderFill) ]
+                ]
+            ]
+        ]
+    ];
+}
+
 void SPillowStarsPanel::Construct(const FArguments& Args)
 {
     Session = Args._Session;
@@ -771,6 +934,7 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         const APillowStarsPawn* Pawn = WeakSession.Get();
         return Pawn && Pawn->GetPanelPage() == Page ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
     };
+    AddTonight(Canvas);
     const auto AddSectionLabel = [&](double X, EPillowPanelPage Page, const FText& Text)
     {
         Canvas->AddSlot().Position(FVector2D(X, 105)).Size(FVector2D(214, 36))

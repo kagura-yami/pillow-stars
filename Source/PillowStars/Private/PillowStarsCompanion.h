@@ -203,7 +203,7 @@ public:
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
     void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume,
-        bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector);
+        bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector, bool bQuiet = false);
     void DeferAutonomousRest();
     EPillowCompanionRestCue ConsumeRestCue(bool bCanRecline);
     bool ConsumeSeatInvitation();
@@ -323,6 +323,7 @@ private:
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;
     bool bUserInteracting = false;
+    bool bQuietProgram = false;
     bool bConversing = false;
     bool bWasConversing = false;
     bool bUserNearby = false;

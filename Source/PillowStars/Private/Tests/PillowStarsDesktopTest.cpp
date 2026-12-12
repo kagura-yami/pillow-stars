@@ -7,6 +7,7 @@
 #include "PillowStarsEntranceDoor.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsGoodnight.h"
+#include "PillowStarsBreathGuide.h"
 #include "PillowStarsPassthrough.h"
 #include "Algo/AllOf.h"
 #include "Camera/CameraComponent.h"
@@ -282,6 +283,7 @@ struct FPillowStarsPanelTestAccess
         {
             switch (*Page)
             {
+            case EPillowPanelPage::Tonight: ClickVisible(EPillowControl::PageTonight); break;
             case EPillowPanelPage::Scene: ClickVisible(EPillowControl::PageScene); break;
             case EPillowPanelPage::Audio: ClickVisible(EPillowControl::PageAudio); break;
             case EPillowPanelPage::Companion: ClickVisible(EPillowControl::PageCompanion); break;
@@ -801,6 +803,109 @@ struct FPillowStarsPanelTestAccess
         return Pawn.Goodnight->IsVisible();
     }
 
+    static void StartNightPrograms(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        Pawn.BreathGuide->SetTickWhenOffscreen(true);
+        if (!Pawn.Panel->IsVisible())
+        {
+            Pawn.TogglePanel();
+        }
+        Pawn.SetSleepTimer(30);
+        const double OriginalDeadline = Pawn.TimerDeadline;
+        Click(Pawn, Eye, EPillowControl::StarBreath);
+        Test.TestTrue(TEXT("The previous timer deadline is retained for cancel"), Pawn.Bedtime.PreviousDeadline == OriginalDeadline);
+        Test.TestTrue(TEXT("Star breathing starts the stream, a ten minute timer and closes the window"),
+            Pawn.IsBreathing() && Pawn.IsStarMode() && Pawn.TimerMinutes == 10 && !Pawn.Panel->IsVisible()
+            && Pawn.SelectedRecording == EPillowControl::Brook && !Pawn.bRain);
+    }
+
+    static void CheckNightPrograms(FAutomationTestBase& Test, APillowStarsPawn& Pawn,
+        TFunctionRef<void(const TCHAR*, bool)> Capture)
+    {
+        if (!Pawn.GetNightProgram())
+        {
+            return;
+        }
+        Test.TestTrue(TEXT("Star breathing loads the stream from disk"), !Pawn.bRecordingFailed
+            && !Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex != INDEX_NONE);
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const double OriginalDeadline = Pawn.Bedtime.PreviousDeadline;
+        const double Start = Pawn.Bedtime.Start;
+        Pawn.AdvanceBedtime(Start + 2.0, true);
+        Test.TestTrue(TEXT("Guide is visible in the room"), Pawn.BreathGuide->IsVisible());
+        Pawn.BreathGuide->TickComponent(0.0f, LEVELTICK_All, &Pawn.BreathGuide->PrimaryComponentTick);
+        Capture(TEXT("BreathIn.png"), false);
+        Pawn.AdvanceBedtime(Start + 4.1, true);
+        Pawn.BreathGuide->TickComponent(0.0f, LEVELTICK_All, &Pawn.BreathGuide->PrimaryComponentTick);
+        Capture(TEXT("BreathOut.png"), false);
+        Pawn.AdvanceBedtime(Start + 5.0, false);
+        Test.TestFalse(TEXT("Tracking loss hides the guide"), Pawn.BreathGuide->IsVisible());
+        Pawn.AdvanceBedtime(Start + 5.2, true);
+        Test.TestTrue(TEXT("The guide returns on the original timeline"), Pawn.BreathGuide->IsVisible());
+        Pawn.TogglePanel();
+        Pawn.AdvanceBedtime(Start + 12.0, true);
+        Test.TestTrue(TEXT("Opening controls suppresses the lamp and offers skip"),
+            !Pawn.BreathGuide->IsVisible() && Pawn.IsControlVisible(EPillowControl::SkipBreath)
+            && !Pawn.IsControlVisible(EPillowControl::BedtimeSky));
+        Capture(TEXT("TonightGuiding.png"), true);
+        const double GuideDeadline = Pawn.TimerDeadline;
+        Click(Pawn, Eye, EPillowControl::SkipBreath);
+        Test.TestTrue(TEXT("Skipping keeps the mix and original deadline"),
+            !Pawn.IsBreathing() && !Pawn.Panel->IsVisible() && Pawn.TimerDeadline == GuideDeadline);
+        Pawn.TogglePanel();
+        Click(Pawn, Eye, EPillowControl::ExitBedtime);
+        Test.TestTrue(TEXT("Exit restores the old deadline without prolonging the previous timer"),
+            !Pawn.GetNightProgram() && Pawn.TimerDeadline == OriginalDeadline && Pawn.TimerMinutes == 30);
+        Pawn.SetSleepTimer(0);
+        Click(Pawn, Eye, EPillowControl::ForestRain);
+        Test.TestTrue(TEXT("Forest rain pairs rain and wind for fifteen minutes"),
+            Pawn.Scene == EPillowScene::Rain && Pawn.bRain && Pawn.SelectedRecording == EPillowControl::ForestWind
+            && Pawn.TimerMinutes == 15 && !Pawn.IsBreathing());
+        Pawn.TogglePanel();
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Test.TestTrue(TEXT("Hiding the weather keeps both sound layers"), Pawn.IsSkyOff() && Pawn.bRain
+            && Pawn.SelectedRecording == EPillowControl::ForestWind);
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Test.TestTrue(TEXT("Restoring the weather restores the rain"), Pawn.Scene == EPillowScene::Rain);
+        Click(Pawn, Eye, EPillowControl::ExitBedtime);
+        Click(Pawn, Eye, EPillowControl::MoonTide);
+        Test.TestTrue(TEXT("Moon tide sets a twenty minute ocean program"),
+            Pawn.TimerMinutes == 20 && Pawn.Scene == EPillowScene::Moon && !Pawn.bRain
+            && Pawn.SelectedRecording == EPillowControl::Ocean && !Pawn.IsBreathing());
+        Pawn.TogglePanel();
+    }
+
+    static void CheckWindDown(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> Capture)
+    {
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const float Volume = Pawn.Volume;
+        const float Room = Pawn.Brightness;
+        Test.TestTrue(TEXT("The active ocean loop is ready for the final taper"), !Pawn.bRecordingFailed
+            && !Pawn.PendingRecordingLoad && Pawn.SelectedRecording == EPillowControl::Ocean
+            && Pawn.PlayingRecordingIndex != INDEX_NONE);
+        Pawn.TimerDeadline = FPlatformTime::Seconds() + 22.5;
+        Pawn.AdvanceBedtime(FPlatformTime::Seconds(), true);
+        Test.TestTrue(TEXT("Last 45 seconds reduce playback, preserving volume and passthrough settings"),
+            FMath::IsNearlyEqual(Pawn.NightGain, 0.70f, 0.01f) && Volume == Pawn.Volume && Room == Pawn.Brightness);
+        Pawn.Panel->RequestRenderUpdate();
+        Capture();
+        Click(Pawn, Eye, EPillowControl::TimerOff);
+        Test.TestTrue(TEXT("Removing the deadline cancels attenuation, not the mix"),
+            Pawn.NightGain == 1.0f && Pawn.GetNightProgram() && !Pawn.TimerMinutes);
+        Click(Pawn, Eye, EPillowControl::ExitBedtime);
+        Click(Pawn, Eye, EPillowControl::StarBreath);
+        Pawn.AdvanceBedtime(Pawn.Bedtime.Start + 60.0, true);
+        Test.TestTrue(TEXT("The guide ends on its own without ending the program"),
+            Pawn.GetNightProgram() && !Pawn.IsBreathing() && !Pawn.BreathGuide->IsVisible());
+        Pawn.TimerDeadline = FPlatformTime::Seconds() - 1.0;
+        Pawn.Tick(0.0f);
+        Test.TestTrue(TEXT("Program expiration uses the ordinary goodnight path without a stale loader"),
+            Pawn.IsEnding() && !Pawn.GetNightProgram() && !Pawn.PendingRecordingLoad && !Pawn.TimerMinutes);
+        CompleteGoodnightFade(Pawn);
+        Test.TestTrue(TEXT("The program ends with the headset-removal hint"), IsGoodnightHintVisible(Pawn));
+    }
+
     static void ExpireTimer(APillowStarsPawn& Pawn)
     {
         Pawn.CycleTimer();
@@ -948,7 +1053,13 @@ bool FCheckDesktopSession::Update()
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Panel, FirstStars]()
     {
         Check->TestTrue(TEXT("Starts with sparse stars"), Pawn->IsStarMode());
-        Check->TestFalse(TEXT("The control strip starts hidden"), Panel->IsVisible());
+        Check->TestTrue(TEXT("A new session offers programs without starting sound or a countdown"),
+            Panel->IsVisible() && Pawn->GetPanelPage() == EPillowPanelPage::Tonight
+            && !Pawn->IsRainOn() && !Pawn->IsNoiseOn() && !Pawn->GetNightProgram()
+            && !Pawn->IsControlSelected(EPillowControl::Timer));
+        Check->TestTrue(TEXT("Tonight renders at startup"), CapturePanelPreview(*Player, *Pawn, TEXT("Tonight.png")));
+        FPillowStarsPanelTestAccess::Click(*Pawn, Player->PlayerCameraManager->GetCameraLocation(), EPillowControl::PageScene);
+        Pawn->TogglePanel();
         Check->TestTrue(TEXT("Sparse white stars render across the view"), CapturePreview(*Player, TEXT("Stars.png"), true, &FirstStars.Get()));
         return true;
     }));
@@ -1071,6 +1182,8 @@ bool FCheckDesktopSession::Update()
         PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, EPillowControl::Stars));
         Check->TestFalse(TEXT("A covered scene control cannot be hit from the audio page"), Pawn->IsControlHovered(EPillowControl::Stars));
 
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Rain);
+        Check->TestTrue(TEXT("Rain is opt-in from the audio page"), Pawn->IsRainOn());
         const FVector Noise = PanelTest::Center(*Pawn, EPillowControl::Noise);
         PanelTest::Point(*Pawn, Origin, Noise, true);
         Check->TestFalse(TEXT("Pressing a button does not fire before release"), Pawn->IsNoiseOn());
@@ -1509,6 +1622,61 @@ bool FCheckDesktopSession::Update()
         Check->TestTrue(TEXT("The timer starts the same goodnight flow"), Pawn->IsEnding());
         PanelTest::CompleteGoodnightFade(*Pawn);
         Check->TestTrue(TEXT("The timer shows the same headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));
+        PanelTest::StartNightPrograms(*Check, *Pawn);
+        return true;
+    }));
+    // Let the widget register its render target and the asynchronous ambience reach the mixer.
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.45f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Deadline = FPlatformTime::Seconds() + 60.0]()
+    {
+        if (FPillowStarsPanelTestAccess::IsLoadingRecording(*Pawn) && FPlatformTime::Seconds() < Deadline)
+        {
+            return false;
+        }
+        int32 LastRadius = 0;
+        FPillowStarsPanelTestAccess::CheckNightPrograms(*Check, *Pawn, [&](const TCHAR* Name, bool bPanel)
+        {
+            if (bPanel)
+            {
+                Check->TestTrue(TEXT("The guide controls render"), CapturePanelPreview(*Player, *Pawn, Name));
+                return;
+            }
+            TArray<FColor> Frame;
+            Check->TestTrue(FString::Printf(TEXT("Bedtime capture %s"), Name),
+                CapturePreview(*Player, Name, false, &Frame, Player->PlayerCameraManager->GetCameraRotation(), 58.0f, nullptr, true));
+            int32 AmberPixels = 0;
+            int32 Radius = 0;
+            int32 WordPixels = 0;
+            for (int32 Index = 0; Index < Frame.Num(); ++Index)
+            {
+                const int32 X = FMath::Abs(Index % PreviewWidth - PreviewWidth / 2);
+                const int32 Y = FMath::Abs(Index / PreviewWidth - PreviewHeight / 2);
+                const FColor Pixel = Frame[Index];
+                if (X < 145 && Y < 145 && Pixel.R > 140 && Pixel.R - Pixel.B > 30)
+                {
+                    ++AmberPixels;
+                    Radius = FMath::Max(Radius, X);
+                }
+                WordPixels += X < 36 && Y < 19 && Pixel.R > 185 && Pixel.G > 155;
+            }
+            Check->TestTrue(FString::Printf(TEXT("Amber ring and cue word visible in %s (%d, %d)"), Name, AmberPixels, WordPixels),
+                AmberPixels > 750 && WordPixels > 140);
+            Check->TestTrue(TEXT("The ring expands towards exhale"), Radius > LastRadius + 6);
+            LastRadius = Radius;
+        });
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.25f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Deadline = FPlatformTime::Seconds() + 60.0]()
+    {
+        if (FPillowStarsPanelTestAccess::IsLoadingRecording(*Pawn) && FPlatformTime::Seconds() < Deadline)
+        {
+            return false;
+        }
+        FPillowStarsPanelTestAccess::CheckWindDown(*Check, *Pawn, [&]
+        {
+            Check->TestTrue(TEXT("The final taper renders"), CapturePanelPreview(*Player, *Pawn, TEXT("TonightWindDown.png")));
+        });
         return true;
     }));
     return true;

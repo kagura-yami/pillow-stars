@@ -5,6 +5,7 @@
 
 enum class EPillowPanelPage : uint8
 {
+    Tonight,
     Scene,
     Audio,
     Companion,
@@ -38,10 +39,20 @@ enum class EPillowControl : uint8
     SceneScan,
     UndoCorner,
     TimerOff,
+    Timer10,
     Timer15,
+    Timer20,
     Timer30,
     ForestWind,
     Campfire,
+    PageTonight,
+    StarBreath,
+    ForestRain,
+    MoonTide,
+    ResumeBedtime,
+    SkipBreath,
+    BedtimeSky,
+    ExitBedtime,
     PageScene,
     PageAudio,
     PageCompanion,
@@ -90,18 +101,27 @@ namespace PillowPanelLayout
 {
 inline const FVector2D Size(1080, 558);
 inline const FPillowPanelSurface Window{FVector2D(16, 12), FVector2D(1048, 458), 39.0};
-inline const FPillowPanelSurface Navigation{FVector2D(263, 487), FVector2D(554, 62), 31.0};
+inline const FPillowPanelSurface Navigation{FVector2D(172, 487), FVector2D(736, 62), 31.0};
 inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 46, 382, 310, 72};
 inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 381, 382, 286, 72};
 inline constexpr double TrackInset = 14.0;
 inline constexpr double SliderTrackY = 46.0;
 
 inline constexpr FPillowControlBounds Controls[] = {
-    {EPillowControl::PageScene,      271,  493, 174, 50},
-    {EPillowControl::PageAudio,      453,  493, 174, 50},
-    {EPillowControl::PageCompanion,  635,  493, 174, 50},
+    {EPillowControl::PageTonight,    180,  493, 174, 50},
+    {EPillowControl::PageScene,      362,  493, 174, 50},
+    {EPillowControl::PageAudio,      544,  493, 174, 50},
+    {EPillowControl::PageCompanion,  726,  493, 174, 50},
     {EPillowControl::Move,           452,   28, 176, 54},
     {EPillowControl::Close,          912,   28, 122, 54},
+
+    {EPillowControl::StarBreath,      46, 145, 316, 204},
+    {EPillowControl::ForestRain,     382, 145, 316, 204},
+    {EPillowControl::MoonTide,       718, 145, 316, 204},
+    {EPillowControl::ResumeBedtime,  392, 268, 202,  78},
+    {EPillowControl::SkipBreath,     610, 268, 202,  78},
+    {EPillowControl::BedtimeSky,     610, 268, 202,  78},
+    {EPillowControl::ExitBedtime,    828, 268, 206,  78},
 
     {EPillowControl::NightScene,      46,  144, 247, 94},
     {EPillowControl::Stars,          307,  144, 247, 94},
@@ -132,9 +152,11 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::BedsideHigher,   790, 236, 244, 76},
     {EPillowControl::UndoCorner,      542, 236, 230, 76},
 
-    {EPillowControl::TimerOff,        46, 176, 314, 110},
-    {EPillowControl::Timer15,        383, 176, 314, 110},
-    {EPillowControl::Timer30,        720, 176, 314, 110},
+    {EPillowControl::TimerOff,        46, 176, 187, 110},
+    {EPillowControl::Timer10,        246, 176, 187, 110},
+    {EPillowControl::Timer15,        446, 176, 187, 110},
+    {EPillowControl::Timer20,        646, 176, 187, 110},
+    {EPillowControl::Timer30,        846, 176, 188, 110},
 
     BrightnessSlider,
     VolumeSlider,
@@ -146,6 +168,14 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
 {
     switch (Control)
     {
+    case EPillowControl::StarBreath:
+    case EPillowControl::ForestRain:
+    case EPillowControl::MoonTide:
+    case EPillowControl::ResumeBedtime:
+    case EPillowControl::SkipBreath:
+    case EPillowControl::BedtimeSky:
+    case EPillowControl::ExitBedtime:
+        return EPillowPanelPage::Tonight;
     case EPillowControl::NightScene:
     case EPillowControl::Stars:
     case EPillowControl::RainScene:
@@ -175,7 +205,9 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::UndoCorner:
         return EPillowPanelPage::Companion;
     case EPillowControl::TimerOff:
+    case EPillowControl::Timer10:
     case EPillowControl::Timer15:
+    case EPillowControl::Timer20:
     case EPillowControl::Timer30:
         return EPillowPanelPage::Timer;
     default:

@@ -20,7 +20,7 @@ public:
     void Build();
     void SetSkyVisibility(bool bSkyVisible, bool bShowConstellations);
     void SetExposureScale(float Scale) { ExposureScale = Scale; }
-    void SetSessionFade(float Fade);
+    void SetSessionFade(float Fade, bool bAllowManualShower = false);
     void Advance(float DeltaSeconds, const FVector& ViewForward);
     void StartShower();
 

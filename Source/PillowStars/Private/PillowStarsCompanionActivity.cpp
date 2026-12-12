@@ -33,11 +33,12 @@ float GestureDuration(EPillowCompanionGesture Gesture)
 }
 
 void UPillowStarsCompanion::SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bInteracting, float Volume,
-    bool bAddressed, const FVector& ViewDirection)
+    bool bAddressed, const FVector& ViewDirection, bool bQuiet)
 {
     ActivityMattress = Mattress;
     bUserInteracting = bInteracting;
     bConversing = bAddressed;
+    bQuietProgram = bQuiet;
     ActivityViewDirection = ViewDirection.GetSafeNormal();
     ActivityVolume = FMath::Clamp(Volume, 0.0f, 1.0f);
 }
@@ -253,7 +254,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bAvailable = !bEntering && !bResting && !IsTransitioningPose() && BedAction == EPillowCompanionBedAction::None;
     const bool bSeated = bAvailable && !bStanding && CurrentPose == EPillowCompanionPose::Seated;
     const double WindDown = RoomBrightness <= DimBedtime ? FMath::SmoothStep(4.0f, 12.0f, QuietTime) : 0.0;
-    const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing;
+    const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuietProgram;
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
     const bool bCanAttend = bAvailable && bAutonomous && !bPettingNow && (!bUserInteracting || bConversing);
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
@@ -358,7 +359,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.CueTime = GestureTime;
     Activity.InvitePoint = InvitationPoint;
     Activity.Invite = bSeated && ActiveGesture == EPillowCompanionGesture::Invite ? Envelope : 0.0;
-    const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting;
+    const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting && !bQuietProgram;
     Activity.Dangle = FMath::FInterpTo(Activity.Dangle, bCanDangle ? FMath::Lerp(0.68, 0.24, WindDown) : 0.0, Step, 3.5);
     Activity.Daydream = FMath::FInterpTo(Activity.Daydream, bAutonomous && BedAction == EPillowCompanionBedAction::Daydream ? 1.0 : 0.0, Step, 4.0);
     Activity.Reading = FMath::FInterpTo(Activity.Reading, BedAction == EPillowCompanionBedAction::Read ? 1.0 : 0.0, Step, 6.0);
