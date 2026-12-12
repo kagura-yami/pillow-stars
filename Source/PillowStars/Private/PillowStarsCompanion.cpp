@@ -937,7 +937,6 @@ void UPillowStarsCompanionRig::ResetBodyCollision()
     ViewerRetreat = FVector::ZeroVector;
     BodyProbes.Reset();
     bBodySolvePending = false;
-    bHandPressureActive = false;
 }
 
 void UPillowStarsCompanionRig::HoldBodyCollision()
@@ -996,6 +995,7 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
     const bool bSolveViewer = bBodySolvePending;
     FPillowBodySphere ContactParts[ViewerPartCapacity];
     int32 PartCount = 0;
+    bool bHandsDisplaced = false;
     if (bSolveViewer)
     {
         PartCount = BuildViewerSpheres(Pose, ContactParts, bHeadOnly);
@@ -1003,9 +1003,8 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
 #if !UE_BUILD_SHIPPING
         const double PreviousAngle = FMath::Max(BodyRotation.GetAngle(), NeckRotation.GetAngle());
 #endif
-        if (!bHeadOnly && !bProtectSupport && (bHandPressureActive || BodyProbes.Num() > 1))
+        if (!bHeadOnly && !bProtectSupport && (BodyProbes.Num() > 1 || !HandPressure.IsSettled()))
         {
-            bHandPressureActive = true;
             TArray<FPillowBodyProbe, TInlineAllocator<4>> Hands;
             for (int32 Index = 1; Index < BodyProbes.Num(); ++Index)
             {
@@ -1015,6 +1014,10 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
             }
             HandDeflection = HandPressure.Advance(BodyStepSeconds, Pivot, Neck, Spheres[0], Spheres[ViewerChestPart],
                 Hands, bBodyLying);
+        }
+        bHandsDisplaced = !HandDeflection.Neck.IsIdentity(UE_SMALL_NUMBER) || !HandDeflection.Spine.IsIdentity(UE_SMALL_NUMBER);
+        if (bHandsDisplaced)
+        {
             for (int32 Index = 0; Index < Spheres.Num(); ++Index)
             {
                 FVector Center = Spheres[Index].Center;
@@ -1073,7 +1076,7 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
     ApplyJoint(BodyDelta, Pivot, bHeadOnly ? HeadAndNeckBones : UpperBodyBones);
     if (bSolveViewer)
     {
-        if (bHandPressureActive || !NeckRotation.IsIdentity(UE_SMALL_NUMBER) || !NeckDelta.IsIdentity() || !BodyDelta.IsIdentity())
+        if (bHandsDisplaced || !NeckRotation.IsIdentity(UE_SMALL_NUMBER) || !NeckDelta.IsIdentity() || !BodyDelta.IsIdentity())
         {
             // The solver may have displaced the spheres for constraint evaluation. Rebuild from the pose
             // only if a neck or body correction can make that set differ from the displayed bones.
@@ -1888,8 +1891,9 @@ bool UPillowStarsCompanion::GetHandContactTargets(FVector& OutHead, FVector& Out
 
 bool UPillowStarsCompanion::GetActionAnchor(FVector& OutHead) const
 {
-    FVector Chest;
-    return GetHandContactTargets(OutHead, Chest);
+    // Replies follow the moving head during a roll. Touch and body selection stay disabled until it settles.
+    return MotionRig && bPlaced && bViewerTracked && !bEntering && SessionVisibility > RestVisibilityThreshold
+        && MotionRig->GetActivityHead(OutHead);
 }
 
 bool UPillowStarsCompanion::RayHit(const FVector& Origin, const FVector& Direction, double& Distance) const

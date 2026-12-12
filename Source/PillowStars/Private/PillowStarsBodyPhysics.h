@@ -25,6 +25,7 @@ class FPillowStarsHandPressure
 public:
     FPillowHandDeflection Advance(double DeltaSeconds, const FVector& SpinePivot, const FVector& NeckPivot,
         const FPillowBodySphere& Skull, const FPillowBodySphere& Chest, TConstArrayView<FPillowBodyProbe> Hands, bool bLying);
+    bool IsSettled() const;
     void Reset() { *this = {}; }
 
 private:

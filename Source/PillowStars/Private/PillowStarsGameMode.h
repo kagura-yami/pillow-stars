@@ -83,9 +83,12 @@ public:
     bool IsMeasuringBed() const { return IsPlacingCompanion() && bMeasuringBed; }
     bool IsPlacingLyingPose() const { return IsPlacingCompanion() && PlacementPose != EPillowCompanionPose::Seated; }
     bool IsCompanionLying() const;
-    bool IsBedTooSmallForLying() const { return bBedTooSmallForLying; }
+    bool HasAvatarChoices() const { return AvailableAvatars.Num() > 1; }
     bool IsControlVisible(EPillowControl Control) const;
-    EPillowPanelPage GetPanelPage() const { return PanelPage; }
+    bool IsWaitingForRoom() const { return PendingSummon != ESummonRequest::None; }
+    EPillowPanelPage GetPanelPage() const { return bChoosingTimer ? EPillowPanelPage::Timer : PanelPage; }
+    FPillowControlBounds GetPanelBounds(const FPillowControlBounds& Bounds) const;
+    FText GetAudioStatus() const;
     FText GetCompanionPlacementHint() const;
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
@@ -105,6 +108,8 @@ protected:
 
 private:
     friend struct FPillowStarsPanelTestAccess;
+
+    enum class ESummonRequest : uint8 { None, Bedside, Doorway };
 
     struct FPanelHit
     {
@@ -150,6 +155,7 @@ private:
     void RebasePanelGrab(const FTransform& TrackingPose);
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
     int32 GetTimerSeconds(double Now) const;
+    void SetSleepTimer(int32 Minutes);
     void ActivateControl(EPillowControl Control);
     void BuildSky();
     void LeaveGoodnight();
@@ -167,6 +173,8 @@ private:
     void AdjustBedsideHeight(double Delta);
     void RequestSceneScan();
     void UpdateSceneScan();
+    void RequestSummon(ESummonRequest Request);
+    void CancelPendingSummon();
     bool TryPlaceScannedCompanion();
     bool TryResolveScannedSeat(FVector& Seat, FVector& Facing, FPillowStarsBedOccluder& Bed) const;
     bool TryPlaceSimulatorCompanion();
@@ -196,6 +204,7 @@ private:
     void StartTrack(UAudioComponent* Track, bool bEnabled);
     void ToggleRecording(EPillowControl Control);
     void CancelRecordingLoad();
+    void SwitchPlayingRecording(int32 Index);
     void FinishLoadingRecording(int32 Index, FSoftObjectPath Path);
     void ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index);
     void SetVolume(float Value);
@@ -305,7 +314,10 @@ private:
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
     TSet<EPillowControl> AvailableAvatars;
     FText AvatarSelectionError;
-    EPillowControl ActiveRecording = EPillowControl::None;
+    // Selection changes immediately. Keep the previous loop until the replacement is ready.
+    EPillowControl SelectedRecording = EPillowControl::None;
+    int32 PlayingRecordingIndex = INDEX_NONE;
+    bool bRecordingFailed = false;
     bool bConstellations = false;
     bool bNoise = false;
     bool bRain = true;
@@ -330,8 +342,7 @@ private:
     PillowStarsBedsidePlacement::FTrackingReference BedsideTrackingReference;
     double BedsideReferenceRefreshAt = 0.0;
     bool bUsingXRBedSeat = false;
-    bool bAwaitingScannedBed = false;
-    bool bAwaitingDoorSummon = false;
+    ESummonRequest PendingSummon = ESummonRequest::None;
     struct FDoorArrival
     {
         enum class EPhase : uint8 { CrossThreshold, SettleDoor, FacePlayer, Greet, FaceRoom, Walk, FaceBed };
@@ -359,6 +370,7 @@ private:
     bool bCompanionSleepingAudio = false;
     TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;
+    bool bChoosingTimer = false;
     int32 TimerMinutes = 0;
     float Volume = 0.45f;
     float Brightness = 1.0f;

@@ -245,7 +245,8 @@ struct FPillowStarsPanelTestAccess
         {
             if (Bounds.Control == Control)
             {
-                const FVector2D Pixel(Bounds.X + Bounds.Width * 0.5, Bounds.Y + Bounds.Height * 0.5);
+                const auto Resolved = Pawn.GetPanelBounds(Bounds);
+                const FVector2D Pixel(Resolved.X + Resolved.Width * 0.5, Resolved.Y + Resolved.Height * 0.5);
                 return OnPanel(Pawn, Pixel);
             }
         }
@@ -284,6 +285,7 @@ struct FPillowStarsPanelTestAccess
             case EPillowPanelPage::Scene: ClickVisible(EPillowControl::PageScene); break;
             case EPillowPanelPage::Audio: ClickVisible(EPillowControl::PageAudio); break;
             case EPillowPanelPage::Companion: ClickVisible(EPillowControl::PageCompanion); break;
+            case EPillowPanelPage::Timer: ClickVisible(EPillowControl::Timer); break;
             }
         }
         ClickVisible(Control);
@@ -366,6 +368,30 @@ struct FPillowStarsPanelTestAccess
             && Pawn.Recordings.Last()->Sound->GetFName() == TEXT("S_Campfire")
             && Algo::AllOf(MakeArrayView(Pawn.Recordings.GetData(), Pawn.Recordings.Num() - 1),
                 [](const UAudioComponent* Recording) { return !Recording->Sound; });
+    }
+
+    static void CheckAudioHandoff(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        const int32 Campfire = Pawn.PlayingRecordingIndex;
+        Pawn.ToggleRecording(EPillowControl::Ocean);
+        Test.TestTrue(TEXT("A pending replacement retains the playing loop"),
+            Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == Campfire && OnlyCampfireLoaded(Pawn));
+        Pawn.ToggleRecording(EPillowControl::Campfire);
+        Test.TestTrue(TEXT("Returning to the playing track cancels the replacement without dropping the loop"),
+            !Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == Campfire && OnlyCampfireLoaded(Pawn));
+    }
+
+    static void CheckDefaultAvatar(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> Capture)
+    {
+        {
+            TGuardValue<TSet<EPillowControl>> PublicBuild(Pawn.AvailableAvatars, TSet<EPillowControl>{EPillowControl::AvatarVictoria});
+            Pawn.Panel->RequestRenderUpdate();
+            Test.TestTrue(TEXT("One installed avatar has no dead selector and preserves summon and placement"),
+                !Pawn.IsControlVisible(EPillowControl::AvatarVictoria) && Pawn.IsControlVisible(EPillowControl::Companion)
+                && Pawn.IsControlVisible(EPillowControl::BedsidePlacement));
+            Capture();
+        }
+        Pawn.Panel->RequestRenderUpdate();
     }
 
     static bool IsLoadingRecording(const APillowStarsPawn& Pawn)
@@ -577,15 +603,28 @@ struct FPillowStarsPanelTestAccess
         const FVector Eye = Pawn.View->GetComponentLocation();
         {
             TGuardValue<bool> HeadsetMode(Pawn.bDeviceXR, true);
+            Pawn.PendingSummon = APillowStarsPawn::ESummonRequest::Doorway;
+            Click(Pawn, Eye, EPillowControl::PageAudio);
+            Pawn.UpdateSceneScan();
+            Test.TestTrue(TEXT("Leaving the companion page cancels pending room placement"),
+                !Pawn.IsWaitingForRoom() && !Pawn.IsPlacingCompanion() && !Pawn.IsCompanionOn());
+            Click(Pawn, Eye, EPillowControl::PageCompanion);
+            Pawn.PendingSummon = APillowStarsPawn::ESummonRequest::Doorway;
+            Click(Pawn, Eye, EPillowControl::BedsidePlacement);
+            Pawn.UpdateSceneScan();
+            Test.TestTrue(TEXT("Manual placement supersedes the outstanding automatic request"),
+                !Pawn.IsWaitingForRoom() && Pawn.IsPlacingCompanion() && !Pawn.IsCompanionOn());
+            Click(Pawn, Eye, EPillowControl::BedsidePlacement);
             Click(Pawn, Eye, EPillowControl::Companion);
             Point(Pawn, Eye, Eye - Pawn.View->GetForwardVector() * 160.0);
             CaptureSummon();
-            Click(Pawn, Eye, EPillowControl::Companion);
+            Pawn.SummonCompanion();
         }
         const FText InitialHint = Pawn.GetCompanionPlacementHint();
         Test.TestTrue(TEXT("Summoning without a known XR bed highlights the manual placement and explains the next step"),
             Pawn.IsPlacingCompanion() && !Pawn.IsCompanionOn() && !InitialHint.IsEmpty()
-            && Pawn.IsControlSelected(EPillowControl::Companion));
+            && !Pawn.IsControlVisible(EPillowControl::Companion)
+            && Pawn.IsControlVisible(EPillowControl::BedsidePlacement));
         if (!Pawn.IsPlacingCompanion())
         {
             return;
@@ -688,6 +727,10 @@ struct FPillowStarsPanelTestAccess
         Point(Pawn, Eye, Foot + FVector(10.0, 0.0, 0.0), true);
         Test.TestTrue(TEXT("After the first point the height is fixed and short edges are rejected"),
             Pawn.BedMeasurementCorners.Num() == 1 && !Pawn.IsControlVisible(EPillowControl::BedsideHigher));
+        Point(Pawn, Eye, Head, true);
+        Click(Pawn, Eye, EPillowControl::UndoCorner);
+        Test.TestTrue(TEXT("Undo keeps the foot corner and permits resampling the head corner"),
+            Pawn.BedMeasurementCorners.Num() == 1 && Pawn.BedMeasurementCorners[0].Equals(Foot, 0.01));
         Point(Pawn, Eye, Head, true);
         Point(Pawn, Eye, AcrossHead, true);
         Test.TestTrue(TEXT("Three valid rays preserve the measured top, footprint, and feet direction"),
@@ -1008,6 +1051,17 @@ bool FCheckDesktopSession::Update()
                 Pawn->IsControlHovered(Bounds.Control), Pawn->IsControlVisible(Bounds.Control));
         }
 
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Timer);
+        Check->TestTrue(TEXT("Opening timer choices keeps the current sleep timer unchanged"),
+            Pawn->GetPanelPage() == EPillowPanelPage::Timer && Pawn->IsControlSelected(EPillowControl::TimerOff)
+            && !Pawn->IsControlSelected(EPillowControl::PageScene));
+        Check->TestTrue(TEXT("Sleep timer choices render"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelTimer.png")));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::Timer15);
+        Check->TestTrue(TEXT("Selecting 15 minutes restores the original tab"),
+            Pawn->GetPanelPage() == EPillowPanelPage::Scene && Pawn->IsControlSelected(EPillowControl::Timer15));
+        PanelTest::Click(*Pawn, Origin, EPillowControl::TimerOff);
+        Check->TestTrue(TEXT("Timer can be disabled without cycling other values"),
+            Pawn->GetPanelPage() == EPillowPanelPage::Scene && !Pawn->IsControlSelected(EPillowControl::Timer));
         PanelTest::Click(*Pawn, Origin, EPillowControl::PageAudio);
         Check->TestTrue(TEXT("The audio tab selects its page and hides scene actions"),
             Pawn->GetPanelPage() == EPillowPanelPage::Audio
@@ -1291,11 +1345,15 @@ bool FCheckDesktopSession::Update()
         Check->TestTrue(TEXT("The companion tab exposes the default avatar and the summon action"),
             Pawn->GetPanelPage() == EPillowPanelPage::Companion
             && Pawn->IsControlSelected(EPillowControl::PageCompanion)
-            && Pawn->IsControlVisible(EPillowControl::AvatarVictoria)
+            && (Pawn->IsControlVisible(EPillowControl::AvatarVictoria) == Pawn->HasAvatarChoices())
             && Pawn->IsControlSelected(EPillowControl::AvatarVictoria)
             && Pawn->IsControlVisible(EPillowControl::Companion)
             && !Pawn->IsControlVisible(EPillowControl::Campfire));
         Check->TestTrue(TEXT("The companion picker renders"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelCompanion.png")));
+        PanelTest::CheckDefaultAvatar(*Check, *Pawn, [&]
+        {
+            Check->TestTrue(TEXT("The one-avatar version renders"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelPublic.png")));
+        });
         PanelTest::CheckLocalAvatars(*Check, *Pawn);
         PanelTest::CheckBedsidePlacement(*Check, *Pawn, [&]
         {
@@ -1324,6 +1382,7 @@ bool FCheckDesktopSession::Update()
             return false;
         }
         Check->TestTrue(TEXT("Rapid ambience changes load only the final selected recording"), PanelTest::OnlyCampfireLoaded(*Pawn));
+        PanelTest::CheckAudioHandoff(*Check, *Pawn);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));

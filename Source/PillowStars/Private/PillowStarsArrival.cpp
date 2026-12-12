@@ -109,36 +109,13 @@ void APillowStarsPawn::PlayArrivalFootstep(const TOptional<FVector>& Contact)
     }
 }
 
-void APillowStarsPawn::SummonCompanion()
-{
-    LeaveGoodnight();
-    if (bCompanion || bAwaitingDoorSummon || !bBedsideViewValid)
-    {
-        return;
-    }
-    if (TryStartDoorArrival() || (!ConfirmedBedsideSeat.IsSet() && TryPlaceScannedCompanion()))
-    {
-        return;
-    }
-    if (bDeviceXR && !bSimulatorRoom && SceneScan->IsSupported())
-    {
-        SceneScan->RequestRoom();
-        bAwaitingDoorSummon = SceneScan->IsBusy();
-        if (bAwaitingDoorSummon)
-        {
-            Panel->RequestRenderUpdate();
-            return;
-        }
-    }
-    PlaceCompanionOrOpenBedside();
-}
-
 bool APillowStarsPawn::TryStartDoorArrival()
 {
     const double WorldToMeters = GetWorldSettings()->WorldToMeters;
     const double Unit = WorldToMeters * 0.01;
     const FVector Eye = View->GetComponentLocation();
     FPillowStarsDoorway Door;
+    TConstArrayView<FPillowStarsDoorway> ScannedDoors;
     FPillowStarsBedOccluder Platform;
 #if !PLATFORM_ANDROID
     if (!bDeviceXR)
@@ -164,9 +141,9 @@ bool APillowStarsPawn::TryStartDoorArrival()
     }
     else if (SceneScan->IsSupported())
     {
-        SceneScan->TryGetDoor(Eye, Door);
+        ScannedDoors = SceneScan->GetDoors();
     }
-    if (!Door.IsValid())
+    if (!Door.IsValid() && ScannedDoors.IsEmpty())
     {
         return false;
     }
@@ -213,21 +190,27 @@ bool APillowStarsPawn::TryStartDoorArrival()
         Obstacles.Add(Platform);
     }
     FDoorArrival Arrival;
+    const auto FindRoute = [&](const TOptional<FVector>& Destination)
+    {
+        const auto TryDoor = [&](const FPillowStarsDoorway& Candidate)
+        {
+            return Arrival.Path.Build(Candidate, Destination, Obstacles, Unit)
+                && FVector::DistSquared2D(Eye, Arrival.Path.Points[0]) >= FMath::Square(PillowStarsDoorway::ArrivalViewerClearanceCm * Unit);
+        };
+        // The calibrated fixtures already have an inward direction. Only scan normals need orienting.
+        return ScannedDoors.IsEmpty() ? TryDoor(Door) : PillowStarsDoorway::ChooseReachable(ScannedDoors, Eye, Door, TryDoor);
+    };
     if (bHasSeat)
     {
-        const FVector Feet = FPillowStarsEntrancePath::BedsideStand(Seat, Facing, Platform, Unit);
-        bHasSeat = Arrival.Path.Build(Door, Feet, Obstacles, Unit);
+        // Try every door to the bed before accepting an entrance that ends just inside the room.
+        bHasSeat = FindRoute(FPillowStarsEntrancePath::BedsideStand(Seat, Facing, Platform, Unit));
     }
-    if (!bHasSeat && !Arrival.Path.Build(Door, {}, Obstacles, Unit))
+    if (!bHasSeat && !FindRoute({}))
     {
-        UE_LOG(LogPillowArrival, Display, TEXT("The recognized doorway has no clear walking path into the room."));
+        UE_LOG(LogPillowArrival, Display, TEXT("No recognized doorway has a clear walking path into the room."));
         return false;
     }
     const FVector Start = Arrival.Path.Points[0];
-    if (FVector::DistSquared2D(Eye, Start) < FMath::Square(PillowStarsDoorway::ArrivalViewerClearanceCm * Unit))
-    {
-        return false;
-    }
     Arrival.FloorPose = FTransform(Door.Inward.Rotation(), Start);
     if (!EntranceDoor->ShowAt(Door, Unit))
     {
@@ -253,7 +236,6 @@ bool APillowStarsPawn::TryStartDoorArrival()
         CaptureBedsideTrackingReference();
     }
     bCompanion = true;
-    bAwaitingDoorSummon = false;
     BedsidePlaneZ.Reset();
     Arrival.bWalking = true;
     Arrival.Door = Door;
@@ -328,6 +310,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     const auto FinishWalk = [this, &Arrival](bool bSit)
     {
         Arrival.bWalking = false;
+        Panel->RequestRenderUpdate();
         if (bSit)
         {
             Companion->BeginArrivalSit(Arrival.Seat.GetValue(), CurrentBedOccluder);
@@ -517,7 +500,6 @@ void APillowStarsPawn::CancelDoorArrival()
     }
     DoorArrival = {};
     EntranceDoor->Hide();
-    bAwaitingDoorSummon = false;
     bCompanionSleepingAudio = false;
 }
 

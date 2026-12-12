@@ -22,6 +22,23 @@ bool FPillowStarsScannedBedPlacementTest::RunTest(const FString& Parameters)
     const auto IsNorthEdgeClear = [](const FVector&, const FVector& Outward) { return Outward.Equals(FVector::RightVector); };
     TestTrue(TEXT("A blocked nearest edge gives way to another reachable edge"), PillowStarsScannedBedPlacement::TryResolveSeat(
         Bed, FVector(194, 132, 110), 100, Seat, Facing, IsNorthEdgeClear) && Facing.Equals(FVector::RightVector));
+    const auto IsSideClear = [](const FVector& Point, const FVector&) { return Point.Y >= 10.0; };
+    TestTrue(TEXT("A blocked center can use a clear seat along the same side"), PillowStarsScannedBedPlacement::TryResolveSeat(
+        Bed, FVector(290, -30, 142), 100, Seat, Facing, IsSideClear) && Seat.Equals(FVector(177, 10, 50)));
+    FPillowStarsBedOccluder Cabinet;
+    Cabinet.Center = FVector(218, -30, 28);
+    Cabinet.HalfExtents = FVector(12, 16, 28);
+    const TArray<FPillowStarsBedOccluder> Furniture{Bed, Cabinet};
+    TestTrue(TEXT("The mattress supports the seat while a cabinet blocks its knees"), PillowStarsScannedBedPlacement::TryResolveSeat(
+        Bed, FVector(290, -30, 142), 100, Seat, Facing, IsClear, Furniture)
+        && FMath::Abs(Seat.Y - Bed.Center.Y) >= 40.0 && Facing.Equals(FVector::ForwardVector));
+    Cabinet.HalfExtents.Y = 115;
+    TestFalse(TEXT("A fully blocked edge falls back to manual placement"), PillowStarsScannedBedPlacement::TryResolveSeat(
+        Bed, FVector(290, -30, 142), 100, Seat, Facing, IsClear, MakeArrayView(&Cabinet, 1)));
+    FPillowStarsBedOccluder Fragment = Bed;
+    Fragment.HalfExtents.Y = 5.0;
+    TestFalse(TEXT("A partial scan narrower than the seat is rejected"), PillowStarsScannedBedPlacement::TryResolveSeat(
+        Fragment, FVector(290, -30, 142), 100, Seat, Facing, IsClear));
 
     const FTransform Room(FQuat(FVector::UpVector, FMath::DegreesToRadians(72.0)), FVector(32, -83, 7));
     Bed.Center = Room.TransformPosition(Bed.Center);

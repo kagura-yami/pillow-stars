@@ -2,6 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "PillowStarsDoorway.h"
+#include "PillowStarsEntrancePath.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsDoorwayTest, "PillowStars.Companion.Doorway",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -22,6 +23,30 @@ bool FPillowStarsDoorwayTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("Without a recognized door there is no real doorway to select"),
         PillowStarsDoorway::Choose({}, FVector::ZeroVector, Selected));
     TestFalse(TEXT("Failed selection discards the previous doorway"), Selected.IsValid());
+
+    const FPillowStarsBedOccluder Dresser{FVector(90, 0, 45), FVector::ForwardVector, FVector(20, 78, 45)};
+    FPillowStarsEntrancePath Path;
+    int32 RoutesAttempted = 0;
+    const auto TryRoute = [&](const FPillowStarsDoorway& Door)
+    {
+        ++RoutesAttempted;
+        return Path.Build(Door, {}, MakeArrayView(&Dresser, 1), 1.0);
+    };
+    TestTrue(TEXT("A dresser blocks the nearest doorway but leaves the second entrance clear"),
+        PillowStarsDoorway::ChooseReachable(Doors, FVector(0, 0, 167), Selected, TryRoute)
+        && RoutesAttempted == 2 && Selected.Threshold.Equals(Doors[2].Threshold)
+        && Selected.Inward.Equals(-FVector::RightVector) && !Path.Points.IsEmpty());
+    TestFalse(TEXT("Blocked doors cannot leave a stale selected doorway"),
+        PillowStarsDoorway::ChooseReachable(MakeArrayView(Doors, 2), FVector(0, 0, 167), Selected, TryRoute)
+        || Selected.IsValid());
+
+    FPillowStarsDoorway ScannedDoor = Doors[1];
+    TestTrue(TEXT("A door wide enough for the entrance path can be published"), PillowStarsDoorway::IsUsableScan(ScannedDoor, 100.0));
+    ScannedDoor.Width = 60.0;
+    TestFalse(TEXT("A narrow door cannot take priority over a reachable door"), PillowStarsDoorway::IsUsableScan(ScannedDoor, 100.0));
+    ScannedDoor.Width = 100.0;
+    ScannedDoor.Height = 168.0;
+    TestFalse(TEXT("A low partial doorway cannot start the entrance animation"), PillowStarsDoorway::IsUsableScan(ScannedDoor, 100.0));
 
     const FTransform RoomTransform(FRotator(0, 36, 0), FVector(1100, -500, 20));
     const FPillowStarsDoorway Fixture = PillowStarsDoorway::SimulatorFixture(150.0, RoomTransform);

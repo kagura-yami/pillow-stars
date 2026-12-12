@@ -120,10 +120,27 @@ double RemainingOverlap(const FQuat& Rotation, const FVector& Pivot, TConstArray
 }
 }
 
+bool FPillowStarsHandPressure::IsSettled() const
+{
+    // A passing hand can leave velocity behind even while the joint passes through neutral.
+    constexpr double Tolerance = 1.0e-5;
+    return SpineAngle.IsNearlyZero(Tolerance) && NeckAngle.IsNearlyZero(Tolerance)
+        && SpineVelocity.IsNearlyZero(Tolerance) && NeckVelocity.IsNearlyZero(Tolerance);
+}
+
 FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, const FVector& SpinePivot,
     const FVector& NeckPivot, const FPillowBodySphere& Skull, const FPillowBodySphere& Chest,
     TConstArrayView<FPillowBodyProbe> Hands, bool bLying)
 {
+    if (IsSettled() && !Hands.ContainsByPredicate([&](const FPillowBodyProbe& Hand)
+    {
+        return Hand.Radius > 0.0 && (FVector::DistSquared(Hand.Center, Skull.Center) < FMath::Square(Skull.Radius + Hand.Radius)
+            || FVector::DistSquared(Hand.Center, Chest.Center) < FMath::Square(Chest.Radius + Hand.Radius));
+    }))
+    {
+        Reset();
+        return {};
+    }
     const FVector HeadLever = (Skull.Center - NeckPivot) * MetersPerUnit;
     const FVector ChestLever = (Chest.Center - SpinePivot) * MetersPerUnit;
     const double NeckInertia = JointInertia(HeadNeckMass, 0.095, HeadLever);
@@ -151,6 +168,10 @@ FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, con
         IntegrateJoint(NeckAngle, NeckVelocity, Spine.UnrotateVector(NeckTorque), NeckInertia, 5.5, bLying ? 4.0 : 12.0, bLying);
         IntegrateJoint(SpineAngle, SpineVelocity, SpineTorque, SpineInertia, 48.0, bLying ? 4.0 : 12.0, bLying);
         PendingSeconds -= PhysicsStep;
+    }
+    if (IsSettled())
+    {
+        return {};
     }
     return {FQuat::MakeFromRotationVector(SpineAngle), FQuat::MakeFromRotationVector(NeckAngle)};
 }

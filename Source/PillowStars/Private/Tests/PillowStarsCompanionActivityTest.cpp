@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsCompanionProps.h"
 
 #include "Components/AudioComponent.h"
@@ -378,6 +379,43 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     ObserveRest(22.0f, FVector::ForwardVector, false, true);
     TestTrue(TEXT("A brighter quiet room starts reading on the fitted bed"),
         RestCues.Num() == 1 && RestCues[0] == EPillowCompanionRestCue::ReadInBed);
+
+    UPillowStarsCompanionDialogue* Dialogue = NewObject<UPillowStarsCompanionDialogue>(Owner);
+    Dialogue->SetupAttachment(Companion);
+    Dialogue->RegisterComponent();
+    Dialogue->Build();
+    const FVector DialogueHead(0.0, 0.0, 120.0);
+    const auto SelectBubble = [&](double PixelX, double PixelY)
+    {
+        const FVector Target = Dialogue->GetComponentTransform().TransformPosition(FVector(0.0, 243.0 - PixelX, 176.0 - PixelY));
+        FVector Impact;
+        return Dialogue->HitTest(Viewer, (Target - Viewer).GetSafeNormal(), Impact);
+    };
+    using ECommand = EPillowCompanionDirective;
+    Dialogue->Open(true, EPillowCompanionPose::Seated);
+    Dialogue->Advance(0.05f, DialogueHead, Viewer, true);
+    TestTrue(TEXT("Standing offers a greeting and close button without unsupported bed commands"),
+        SelectBubble(144, 47) == ECommand::None && SelectBubble(342, 47) == ECommand::Greet
+        && SelectBubble(84, 121) == ECommand::None && SelectBubble(389, 121) == ECommand::Dismiss);
+    Dialogue->Open(false, EPillowCompanionPose::Seated);
+    Dialogue->Advance(0.05f, DialogueHead, Viewer, true);
+    TestTrue(TEXT("A seated companion can greet, lie down or turn onto her side"),
+        SelectBubble(144, 47) == ECommand::LieDown && SelectBubble(342, 47) == ECommand::Greet
+        && SelectBubble(84, 121) == ECommand::ChangePose);
+    Dialogue->SetHovered(ECommand::Greet);
+    Dialogue->Advance(13.0f, DialogueHead, Viewer, true);
+    TestTrue(TEXT("Aiming at a choice keeps the conversation open"), Dialogue->HasChoices());
+    Dialogue->SetHovered(ECommand::None);
+    Dialogue->Advance(13.0f, DialogueHead, Viewer, true);
+    TestFalse(TEXT("An abandoned conversation no longer blocks quiet activities"), Dialogue->IsConversing());
+    Dialogue->Open(false, EPillowCompanionPose::Side);
+    Dialogue->Advance(0.05f, DialogueHead, Viewer, true);
+    TestTrue(TEXT("In bed only sitting up or changing pose is offered"),
+        SelectBubble(144, 47) == ECommand::Sit && SelectBubble(342, 47) == ECommand::ChangePose
+        && SelectBubble(84, 121) == ECommand::None);
+    Dialogue->Respond(ECommand::Sit);
+    Dialogue->Advance(3.0f, DialogueHead, Viewer, false);
+    TestFalse(TEXT("A reply expires even if tracking is lost"), Dialogue->IsConversing());
 
     Owner->Destroy();
     return true;

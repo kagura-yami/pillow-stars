@@ -1,0 +1,270 @@
+#include "PillowStarsGameMode.h"
+
+#include "PillowStarsCompanion.h"
+#include "PillowStarsSceneScan.h"
+#include "Components/WidgetComponent.h"
+
+#define LOCTEXT_NAMESPACE "PillowStars"
+
+void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
+{
+    if (PanelPage != Page || bChoosingTimer)
+    {
+        bChoosingTimer = false;
+        PanelPage = Page;
+        AvatarSelectionError = FText::GetEmpty();
+        if (Page != EPillowPanelPage::Companion)
+        {
+            CancelPendingSummon();
+            CancelBedsidePlacement();
+        }
+        Panel->RequestRenderUpdate();
+    }
+}
+
+void APillowStarsPawn::ActivateControl(EPillowControl Control)
+{
+    switch (Control)
+    {
+    case EPillowControl::PageScene: SetPanelPage(EPillowPanelPage::Scene); break;
+    case EPillowControl::PageAudio: SetPanelPage(EPillowPanelPage::Audio); break;
+    case EPillowControl::PageCompanion: SetPanelPage(EPillowPanelPage::Companion); break;
+    case EPillowControl::AvatarVictoria:
+    case EPillowControl::AvatarEku:
+    case EPillowControl::AvatarLime:
+    case EPillowControl::AvatarChiffon:
+    case EPillowControl::AvatarChocolat: SelectCompanionAvatar(Control); break;
+    case EPillowControl::Stars: SelectScene(EPillowScene::Stars); break;
+    case EPillowControl::NightScene: UseNightMode(); break;
+    case EPillowControl::RainScene: SelectScene(EPillowScene::Rain); break;
+    case EPillowControl::MoonScene: SelectScene(EPillowScene::Moon); break;
+    case EPillowControl::Constellations: ToggleConstellations(); break;
+    case EPillowControl::Meteors: PlayMeteorShower(); break;
+    case EPillowControl::Rain: ToggleRain(); break;
+    case EPillowControl::Noise: ToggleNoise(); break;
+    case EPillowControl::Companion:
+        if (IsWaitingForRoom()) { CancelPendingSummon(); }
+        else if (bCompanion) { ToggleCompanion(); }
+        else { SummonCompanion(); }
+        break;
+    case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
+    case EPillowControl::MeasureBed: ToggleBedMeasurement(); break;
+    case EPillowControl::BedsideLower: AdjustBedsideHeight(-5.0); break;
+    case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
+    case EPillowControl::SceneScan: RequestSceneScan(); break;
+    case EPillowControl::UndoCorner:
+        if (IsMeasuringBed() && !BedMeasurementCorners.IsEmpty())
+        {
+            BedMeasurementCorners.Pop();
+            SetBedsideTargetReady(false);
+            Panel->RequestRenderUpdate();
+        }
+        break;
+    case EPillowControl::Timer:
+        CancelPendingSummon();
+        bChoosingTimer = !bChoosingTimer;
+        Panel->RequestRenderUpdate();
+        break;
+    case EPillowControl::TimerOff: SetSleepTimer(0); break;
+    case EPillowControl::Timer15: SetSleepTimer(15); break;
+    case EPillowControl::Timer30: SetSleepTimer(30); break;
+    case EPillowControl::Ocean:
+    case EPillowControl::Brook:
+    case EPillowControl::Crickets:
+    case EPillowControl::ForestWind:
+    case EPillowControl::Campfire: ToggleRecording(Control); break;
+    case EPillowControl::Goodnight: EndSession(); break;
+    case EPillowControl::Close: TogglePanel(); break;
+    default: break;
+    }
+}
+
+bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
+{
+    switch (Control)
+    {
+    case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
+    case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio;
+    case EPillowControl::PageCompanion: return GetPanelPage() == EPillowPanelPage::Companion;
+    case EPillowControl::AvatarVictoria:
+    case EPillowControl::AvatarEku:
+    case EPillowControl::AvatarLime:
+    case EPillowControl::AvatarChiffon:
+    case EPillowControl::AvatarChocolat: return SelectedAvatar == Control;
+    case EPillowControl::Stars: return IsStarMode();
+    case EPillowControl::NightScene: return Scene == EPillowScene::Night;
+    case EPillowControl::RainScene: return Scene == EPillowScene::Rain;
+    case EPillowControl::MoonScene: return Scene == EPillowScene::Moon;
+    case EPillowControl::Constellations: return AreConstellationsVisible();
+    case EPillowControl::Rain: return IsRainOn();
+    case EPillowControl::Noise: return IsNoiseOn();
+    case EPillowControl::Companion: return IsCompanionOn();
+    case EPillowControl::Timer: return TimerMinutes > 0 || bChoosingTimer;
+    case EPillowControl::TimerOff: return TimerMinutes == 0;
+    case EPillowControl::Timer15: return TimerMinutes == 15;
+    case EPillowControl::Timer30: return TimerMinutes == 30;
+    case EPillowControl::Ocean:
+    case EPillowControl::Brook:
+    case EPillowControl::Crickets:
+    case EPillowControl::ForestWind:
+    case EPillowControl::Campfire: return SelectedRecording == Control;
+    default: return false;
+    }
+}
+
+bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
+{
+    const TOptional<EPillowPanelPage> Page = PillowPanelLayout::GetControlPage(Control);
+    if (!Page)
+    {
+        return Control != EPillowControl::None;
+    }
+    if (*Page != GetPanelPage())
+    {
+        return false;
+    }
+    if (*Page != EPillowPanelPage::Companion)
+    {
+        return true;
+    }
+    if (PillowPanelLayout::IsAvatar(Control))
+    {
+        return HasAvatarChoices() && !IsPlacingCompanion() && AvailableAvatars.Contains(Control);
+    }
+    if (IsPlacingCompanion())
+    {
+        if (PillowPanelLayout::IsBedsideHeightControl(Control))
+        {
+            return IsMeasuringBed() ? BedMeasurementCorners.IsEmpty() : !CurrentMattress.IsValid();
+        }
+        if (Control == EPillowControl::UndoCorner)
+        {
+            return IsMeasuringBed() && !BedMeasurementCorners.IsEmpty();
+        }
+        return Control == (IsMeasuringBed() ? EPillowControl::MeasureBed : EPillowControl::BedsidePlacement);
+    }
+    switch (Control)
+    {
+    case EPillowControl::Companion: return bCompanion || IsWaitingForRoom() || bBedsideViewValid;
+    case EPillowControl::BedsidePlacement: return bBedsideViewValid && !Companion->IsEntering();
+    case EPillowControl::MeasureBed: return bDeviceXR && !bSimulatorRoom && bBedsideViewValid && !Companion->IsEntering();
+    case EPillowControl::SceneScan:
+        return bDeviceXR && bBedsideViewValid && SceneScan->IsSupported() && !SceneScan->IsBusy() && !Companion->IsEntering();
+    default: return false;
+    }
+}
+
+FPillowControlBounds APillowStarsPawn::GetPanelBounds(const FPillowControlBounds& Bounds) const
+{
+    using namespace PillowPanelLayout;
+    if (GetPanelPage() != EPillowPanelPage::Companion || GetControlPage(Bounds.Control) != EPillowPanelPage::Companion)
+    {
+        return Bounds;
+    }
+    const bool bAvatar = IsAvatar(Bounds.Control);
+    const TConstArrayView<EPillowControl> Row = bAvatar
+        ? TConstArrayView<EPillowControl>(Avatars) : TConstArrayView<EPillowControl>(CompanionActions);
+    int32 Index = INDEX_NONE;
+    int32 Count = 0;
+    for (EPillowControl Control : Row)
+    {
+        if (IsControlVisible(Control))
+        {
+            if (Control == Bounds.Control)
+            {
+                Index = Count;
+            }
+            ++Count;
+        }
+    }
+    if (Index == INDEX_NONE)
+    {
+        return Bounds;
+    }
+    constexpr int32 Gap = 14;
+    constexpr int32 TotalWidth = 988;
+    const int32 Width = Count == 1 ? 320 : (TotalWidth - (Count - 1) * Gap) / Count;
+    return {Bounds.Control, 46 + Index * (Width + Gap), Bounds.Y, Width, Bounds.Height};
+}
+
+bool APillowStarsPawn::IsCompanionLying() const
+{
+    return bCompanion && Companion->GetCompanionPose() != EPillowCompanionPose::Seated;
+}
+
+FText APillowStarsPawn::GetCompanionPlacementHint() const
+{
+    if (!bBedsideViewValid)
+    {
+        return LOCTEXT("AwaitPlacementTracking", "等待头显定位");
+    }
+    if (IsMeasuringBed())
+    {
+        switch (BedMeasurementCorners.Num())
+        {
+        case 0: return LOCTEXT("MeasureFootCorner", "1 / 3   调好床面高度，点击床尾一角");
+        case 1: return LOCTEXT("MeasureHeadCorner", "2 / 3   沿床的长边，点击同侧床头角");
+        default: return LOCTEXT("MeasureAcrossCorner", "3 / 3   点击另一侧的床头角");
+        }
+    }
+    if (IsPlacingCompanion())
+    {
+        if (bBedsideTargetReady)
+        {
+            return LOCTEXT("ConfirmBedsidePoint", "点击确认位置");
+        }
+        return IsPlacingLyingPose() ? LOCTEXT("AimBedCenter", "从床尾指向床心，点击确认")
+            : LOCTEXT("PickBedsidePoint", "从床外指向床沿，点击放置");
+    }
+    if (!AvatarSelectionError.IsEmpty())
+    {
+        return AvatarSelectionError;
+    }
+    if (IsWaitingForRoom() || SceneScan->IsBusy())
+    {
+        return IsWaitingForRoom() ? LOCTEXT("WaitingForRoom", "正在寻找门和床，可随时取消")
+            : LOCTEXT("ScanningRoom", "正在读取房间");
+    }
+    if (bBedTooSmallForLying)
+    {
+        return LOCTEXT("BedTooSmall", "当前床面无法容纳躺姿，请重新标记床面");
+    }
+    if (bBedSurfaceMeasured)
+    {
+        return LOCTEXT("BedMeasured", "床面已标记");
+    }
+    if (bCompanion)
+    {
+        return Companion->IsEntering() ? LOCTEXT("EnteringRoom", "正在进门") : FText::GetEmpty();
+    }
+    switch (SceneScan->GetStatus())
+    {
+    case EPillowStarsSceneScanStatus::NoBed: return LOCTEXT("NoBed", "没有找到床，可以手动选床沿");
+    case EPillowStarsSceneScanStatus::PermissionDenied: return LOCTEXT("ScanDenied", "房间权限未开启，可以手动选床沿");
+    case EPillowStarsSceneScanStatus::Failed: return LOCTEXT("ScanFailed", "读取房间失败，请重试或手动选床沿");
+    default: return FText::GetEmpty();
+    }
+}
+
+FText APillowStarsPawn::GetSceneScanLabel() const
+{
+    switch (SceneScan->GetStatus())
+    {
+    case EPillowStarsSceneScanStatus::BedsReady:
+    case EPillowStarsSceneScanStatus::NoBed: return LOCTEXT("RescanRoom", "重新扫描");
+    case EPillowStarsSceneScanStatus::PermissionDenied: return LOCTEXT("GrantSceneAccess", "授权扫描");
+    case EPillowStarsSceneScanStatus::Failed: return LOCTEXT("RetryRoomScan", "重试扫描");
+    default: return bOS6Preview ? LOCTEXT("ScanRoom", "空间扫描") : LOCTEXT("CalibrateRoom", "房间标定");
+    }
+}
+
+FText APillowStarsPawn::GetAudioStatus() const
+{
+    if (bRecordingFailed)
+    {
+        return LOCTEXT("AudioFailed", "加载失败，请重试");
+    }
+    return PendingRecordingLoad ? LOCTEXT("AudioLoading", "加载中…") : FText::GetEmpty();
+}
+
+#undef LOCTEXT_NAMESPACE

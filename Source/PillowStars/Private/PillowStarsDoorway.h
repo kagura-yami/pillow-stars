@@ -32,6 +32,14 @@ constexpr double HingeInsetCm = 1.0;
 constexpr double LeafTipClearanceCm = 22.0;
 constexpr double HandDrivenClosingFraction = 0.16;
 
+inline bool IsUsableScan(const FPillowStarsDoorway& Door, double WorldToMeters)
+{
+    // Match the walking path's minimum clearance before ranking doors by proximity.
+    return Door.IsValid() && FMath::IsFinite(WorldToMeters) && WorldToMeters > 0.0
+        && Door.Width >= 0.64 * WorldToMeters && Door.Width <= 2.5 * WorldToMeters
+        && Door.Height >= 1.8 * WorldToMeters && Door.Height <= 3.5 * WorldToMeters;
+}
+
 inline bool IsViewerBlockingStep(const FVector& From, const FVector& To, const FVector& Viewer, double Clearance)
 {
     const FVector2D Step(To.X - From.X, To.Y - From.Y);
@@ -72,7 +80,8 @@ inline bool IsDoorVisibleThroughHall(const FPillowStarsDoorway& Door, const FVec
     return NearestEdge < Door.Width * 0.83;
 }
 
-inline bool Choose(TConstArrayView<FPillowStarsDoorway> Doors, const FVector& Eye, FPillowStarsDoorway& OutDoor)
+inline bool ChooseReachable(TConstArrayView<FPillowStarsDoorway> Doors, const FVector& Eye, FPillowStarsDoorway& OutDoor,
+    TFunctionRef<bool(const FPillowStarsDoorway&)> TryRoute)
 {
     OutDoor = {};
     if (Eye.ContainsNaN())
@@ -80,24 +89,37 @@ inline bool Choose(TConstArrayView<FPillowStarsDoorway> Doors, const FVector& Ey
         return false;
     }
 
-    double ClosestDistance = TNumericLimits<double>::Max();
+    TArray<FPillowStarsDoorway, TInlineAllocator<4>> Candidates;
     for (const FPillowStarsDoorway& Door : Doors)
     {
-        const FVector RoomSide = Eye - Door.Threshold;
-        const double Distance = RoomSide.SizeSquared2D();
-        if (!Door.IsValid() || Distance >= ClosestDistance)
+        if (!Door.IsValid())
         {
             continue;
         }
-
-        ClosestDistance = Distance;
-        OutDoor = Door;
-        if (FVector::DotProduct(RoomSide, OutDoor.Inward) < 0.0)
+        FPillowStarsDoorway& Candidate = Candidates.Add_GetRef(Door);
+        if (FVector::DotProduct(Eye - Candidate.Threshold, Candidate.Inward) < 0.0)
         {
-            OutDoor.Inward *= -1.0;
+            Candidate.Inward *= -1.0;
         }
     }
-    return OutDoor.IsValid();
+    Candidates.StableSort([&Eye](const FPillowStarsDoorway& A, const FPillowStarsDoorway& B)
+    {
+        return FVector::DistSquared2D(Eye, A.Threshold) < FVector::DistSquared2D(Eye, B.Threshold);
+    });
+    for (const FPillowStarsDoorway& Candidate : Candidates)
+    {
+        if (TryRoute(Candidate))
+        {
+            OutDoor = Candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool Choose(TConstArrayView<FPillowStarsDoorway> Doors, const FVector& Eye, FPillowStarsDoorway& OutDoor)
+{
+    return ChooseReachable(Doors, Eye, OutDoor, [](const FPillowStarsDoorway&) { return true; });
 }
 
 inline FPillowStarsDoorway DesktopFixture(const FTransform& RoomToWorld = FTransform::Identity)

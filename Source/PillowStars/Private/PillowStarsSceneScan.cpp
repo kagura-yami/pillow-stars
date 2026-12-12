@@ -43,7 +43,7 @@ bool LoadFunction(XrInstance Instance, const ANSICHAR* Name, FunctionType& Funct
 
 bool HasTrackedHead(IOpenXRHMD& Hmd)
 {
-    return Hmd.IsRunning() && Hmd.IsFocused() && Hmd.GetDisplayTime() > 0
+    return Hmd.GetSession() && Hmd.IsRunning() && Hmd.IsFocused() && Hmd.GetDisplayTime() > 0
         && Hmd.GetTrackingSpace() && Hmd.GetIsTracked(IXRTrackingSystem::HMDDeviceId);
 }
 
@@ -98,6 +98,8 @@ struct UPillowStarsSceneScan::FRuntime
     double Deadline = 0.0;
     double NextPoll = 0.0;
     bool bLaunchCapture = false;
+    bool bUserCapture = false;
+    bool bRecheckPermission = false;
     bool bProviderRunning = false;
     TOptional<FSceneReference> QueryReference;
     TOptional<FSceneReference> PublishedReference;
@@ -270,8 +272,12 @@ struct UPillowStarsSceneScan::FRuntime
             return false;
         }
         const FTransform EntityPose = ToFTransform(Location.location.pose, Reference.WorldToMeters);
+        if (!EntityPose.IsValid())
+        {
+            return false;
+        }
         OutPose = EntityPose * Reference.TrackingToWorld;
-        return EntityPose.IsValid() && OutPose.IsValid();
+        return OutPose.IsValid();
     }
 
     bool ReadBox(XrSenseDataSnapshotPICO Snapshot, XrSpatialEntityIdPICO Entity, const FTransform& WorldPose,
@@ -345,23 +351,25 @@ struct UPillowStarsSceneScan::FRuntime
             Door.Inward = Normal.GetSafeNormal2D();
             Door.Width = Rect.extent.width * WorldToMeters;
             Door.Height = Rect.extent.height * WorldToMeters;
-        }
-        else
-        {
-            FPillowStarsBedOccluder Bounds;
-            if (!ReadBox(Snapshot, Entity, WorldPose, WorldToMeters, Bounds)
-                || FMath::Min(Bounds.HalfExtents.X, Bounds.HalfExtents.Y) > 0.18 * WorldToMeters)
+            if (PillowStarsDoorway::IsUsableScan(Door, WorldToMeters))
             {
-                return false;
+                return true;
             }
-            const bool bDepthAlongOutward = Bounds.HalfExtents.X < Bounds.HalfExtents.Y;
-            Door.Threshold = Bounds.Center - FVector::UpVector * Bounds.HalfExtents.Z;
-            Door.Inward = bDepthAlongOutward ? Bounds.Outward : FVector::CrossProduct(FVector::UpVector, Bounds.Outward);
-            Door.Width = 2.0 * (bDepthAlongOutward ? Bounds.HalfExtents.Y : Bounds.HalfExtents.X);
-            Door.Height = 2.0 * Bounds.HalfExtents.Z;
         }
-        return Door.IsValid() && Door.Width >= 0.55 * WorldToMeters && Door.Width <= 2.5 * WorldToMeters
-            && Door.Height >= 1.42 * WorldToMeters && Door.Height <= 3.5 * WorldToMeters;
+
+        // A successful plane query can still expose an empty or partial rectangle.
+        FPillowStarsBedOccluder Bounds;
+        if (!ReadBox(Snapshot, Entity, WorldPose, WorldToMeters, Bounds)
+            || FMath::Min(Bounds.HalfExtents.X, Bounds.HalfExtents.Y) > 0.18 * WorldToMeters)
+        {
+            return false;
+        }
+        const bool bDepthAlongOutward = Bounds.HalfExtents.X < Bounds.HalfExtents.Y;
+        Door.Threshold = Bounds.Center - FVector::UpVector * Bounds.HalfExtents.Z;
+        Door.Inward = bDepthAlongOutward ? Bounds.Outward : FVector::CrossProduct(FVector::UpVector, Bounds.Outward);
+        Door.Width = 2.0 * (bDepthAlongOutward ? Bounds.HalfExtents.Y : Bounds.HalfExtents.X);
+        Door.Height = 2.0 * Bounds.HalfExtents.Z;
+        return PillowStarsDoorway::IsUsableScan(Door, WorldToMeters);
     }
 
     XrResult ReadRoom(XrSenseDataSnapshotPICO Snapshot, IOpenXRHMD& Hmd, const FSceneReference& Reference,
@@ -449,6 +457,11 @@ void UPillowStarsSceneScan::BeginPlay()
 void UPillowStarsSceneScan::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     Finish(EPillowStarsSceneScanStatus::Unavailable);
+    ResetScan();
+    bSupported = false;
+#if PLATFORM_ANDROID
+    Runtime.Reset();
+#endif
     Super::EndPlay(EndPlayReason);
 }
 
@@ -477,6 +490,16 @@ void UPillowStarsSceneScan::RequestCapture()
     Request(true);
 }
 
+void UPillowStarsSceneScan::CancelRoomQuery()
+{
+#if PLATFORM_ANDROID
+    if (Runtime && !Runtime->bUserCapture && Status == EPillowStarsSceneScanStatus::Querying)
+    {
+        Finish(EPillowStarsSceneScanStatus::Ready);
+    }
+#endif
+}
+
 void UPillowStarsSceneScan::Request(bool bCapture)
 {
 #if PLATFORM_ANDROID
@@ -486,6 +509,7 @@ void UPillowStarsSceneScan::Request(bool bCapture)
     }
     ResetScan();
     Runtime->bLaunchCapture = bCapture;
+    Runtime->bUserCapture = bCapture;
     const double Now = FPlatformTime::Seconds();
     Status = bCapture ? EPillowStarsSceneScanStatus::Capturing : EPillowStarsSceneScanStatus::Querying;
     if (UAndroidPermissionFunctionLibrary::CheckPermission(SpatialPermission))
@@ -500,7 +524,9 @@ void UPillowStarsSceneScan::Request(bool bCapture)
     }
 
     Runtime->SetPhase(FRuntime::EPhase::Permission, Now, CaptureTimeoutSeconds);
-    UAndroidPermissionCallbackProxy* Proxy = UAndroidPermissionFunctionLibrary::AcquirePermissions({SpatialPermission});
+    // AcquirePermissions dispatches to Java before it creates its callback singleton. Bind first so
+    // an immediate result (including a previously denied permission) cannot be lost on first use.
+    UAndroidPermissionCallbackProxy* Proxy = UAndroidPermissionCallbackProxy::GetInstance();
     if (!Proxy)
     {
         Finish(EPillowStarsSceneScanStatus::PermissionDenied);
@@ -511,7 +537,7 @@ void UPillowStarsSceneScan::Request(bool bCapture)
         [this](const TArray<FString>& Permissions, const TArray<bool>& Granted)
         {
             const int32 Index = Permissions.IndexOfByKey(SpatialPermission);
-            if (Index == INDEX_NONE || Runtime->Phase != FRuntime::EPhase::Permission)
+            if (Index == INDEX_NONE || !Runtime || Runtime->Phase != FRuntime::EPhase::Permission)
             {
                 return;
             }
@@ -525,6 +551,7 @@ void UPillowStarsSceneScan::Request(bool bCapture)
                 Finish(EPillowStarsSceneScanStatus::PermissionDenied);
             }
         });
+    UAndroidPermissionFunctionLibrary::AcquirePermissions({SpatialPermission});
 #endif
 }
 
@@ -541,6 +568,7 @@ void UPillowStarsSceneScan::ResetScan()
     if (Runtime)
     {
         Runtime->PublishedReference.Reset();
+        Runtime->bRecheckPermission = false;
         if (Runtime->Phase == FRuntime::EPhase::Query)
         {
             // The outstanding result belongs to the old reference space.
@@ -565,6 +593,7 @@ void UPillowStarsSceneScan::Finish(EPillowStarsSceneScanStatus NewStatus)
             && Hmd->GetInstance() == Runtime->Instance);
         Runtime->Phase = FRuntime::EPhase::Idle;
         Runtime->bLaunchCapture = false;
+        Runtime->bUserCapture = false;
     }
 #endif
     Status = NewStatus;
@@ -600,6 +629,10 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
             Runtime->Session = XR_NULL_HANDLE;
             bSupported = false;
         }
+        if (Runtime->Phase == EPhase::Capture && Now > Runtime->Deadline)
+        {
+            Finish(EPillowStarsSceneScanStatus::Unavailable);
+        }
         return;
     }
     if (Runtime->Instance != Hmd->GetInstance() || Runtime->System != Hmd->GetSystem())
@@ -615,6 +648,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
         if (bSupported && bReturningFromCapture)
         {
             UE_LOG(LogPillowSceneScan, Display, TEXT("XR instance changed during capture; querying saved room data after return."));
+            Runtime->bUserCapture = true;
             Runtime->SetPhase(EPhase::AwaitFocus, Now, CaptureTimeoutSeconds);
             Status = EPillowStarsSceneScanStatus::Querying;
         }
@@ -632,7 +666,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
         if (PreviousPhase == EPhase::Capture || PreviousPhase == EPhase::Starting || PreviousPhase == EPhase::Query)
         {
             // A system capture may recreate the session. Read the saved scan when the app next gets focus.
-            Runtime->SetPhase(EPhase::AwaitFocus, Now, CaptureTimeoutSeconds);
+            Runtime->SetPhase(EPhase::AwaitFocus, Now, Runtime->bUserCapture ? CaptureTimeoutSeconds : OperationTimeoutSeconds);
             if (PreviousPhase == EPhase::Capture)
             {
                 UE_LOG(LogPillowSceneScan, Display, TEXT("XR session changed during capture; querying saved room data after return."));
@@ -641,8 +675,23 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
         }
         ResetScan();
     }
+    if (!IsBusy() && !Runtime->PublishedReference)
+    {
+        return;
+    }
     const FSceneReference CurrentReference(*Hmd);
     const bool bFocused = HasTrackedHead(*Hmd) && CurrentReference.IsValid();
+    if (Runtime->PublishedReference)
+    {
+        // A user may revoke spatial data access in system settings while the app has lost focus.
+        if (bFocused && Runtime->bRecheckPermission && !UAndroidPermissionFunctionLibrary::CheckPermission(SpatialPermission))
+        {
+            ResetScan();
+            Finish(EPillowStarsSceneScanStatus::PermissionDenied);
+            return;
+        }
+        Runtime->bRecheckPermission = !bFocused;
+    }
     if (bFocused && ((Runtime->PublishedReference && !Runtime->PublishedReference->Matches(CurrentReference))
         || (Runtime->QueryReference && !Runtime->QueryReference->Matches(CurrentReference))))
     {
@@ -654,7 +703,7 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     }
 
     const bool bTimedOut = Now > Runtime->Deadline;
-    if (bTimedOut && Runtime->Phase != EPhase::Capture)
+    if (bTimedOut && (Runtime->Phase != EPhase::Capture || !bFocused))
     {
         UE_LOG(LogPillowSceneScan, Warning, TEXT("OpenXR room capture timed out in phase %d."), static_cast<int32>(Runtime->Phase));
         Finish(EPillowStarsSceneScanStatus::Failed);
@@ -768,7 +817,9 @@ void UPillowStarsSceneScan::TickComponent(float DeltaTime, ELevelTick TickType, 
     }
     if (!Completion.snapshot)
     {
-        UE_LOG(LogPillowSceneScan, Display, TEXT("OpenXR room query returned no snapshot."));
+        UE_LOG(LogPillowSceneScan, Warning, TEXT("OpenXR room query returned no snapshot."));
+        Finish(EPillowStarsSceneScanStatus::Failed);
+        return;
     }
     Beds = MoveTemp(NewBeds);
     Doors = MoveTemp(NewDoors);

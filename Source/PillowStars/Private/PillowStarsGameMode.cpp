@@ -15,6 +15,7 @@
 #include "PillowStarsSky.h"
 #include "PillowStarsTrackedHand.h"
 #include "Algo/Find.h"
+#include "Algo/IndexOf.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/InputComponent.h"
@@ -339,7 +340,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     const bool bWasBedsideViewValid = bBedsideViewValid;
     bBedsideViewValid = bViewValid
         && (!(IsPlacingCompanion() || ConfirmedBedsideSeat || bUsingXRBedSeat) || RefreshBedsideTrackingReference(*Hmd, Now));
-    if (bBedsideViewValid != bWasBedsideViewValid && IsPlacingCompanion())
+    if (bBedsideViewValid != bWasBedsideViewValid && Panel->IsVisible())
     {
         Panel->RequestRenderUpdate();
     }
@@ -474,7 +475,7 @@ bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, do
 #if PLATFORM_ANDROID
 void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool bViewValid)
 {
-    if (!bDeviceXR || (FApp::UseVRFocus() && !FApp::HasVRFocus()))
+    if (!bDeviceXR || !bViewValid || (FApp::UseVRFocus() && !FApp::HasVRFocus()))
     {
         HandInputs[0] = {};
         HandInputs[1] = {};
@@ -548,13 +549,10 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         bool bPinchPressed = false;
 
         FXRHandTrackingState Tracking;
-        if (bViewValid)
-        {
-            UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
-        }
+        UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
         const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
         const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
-        const bool bHandTracked = bViewValid && UPillowStarsTrackedHand::HasTrackedJoints(Tracking, UnitsPerCentimeter);
+        const bool bHandTracked = UPillowStarsTrackedHand::HasTrackedJoints(Tracking, UnitsPerCentimeter);
         if (bHandTracked)
         {
             if (!HandInput.bLoggedTrackedJoints)
@@ -818,8 +816,15 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     Hit.bOnPanel = PillowPanelLayout::Window.Contains(Hit.Pixel) || PillowPanelLayout::Navigation.Contains(Hit.Pixel);
     if (Hit.bOnPanel && bTestControls)
     {
-        Hit.Control = PillowPanelLayout::HitTest(Hit.Pixel, PanelPage,
-            [this](EPillowControl Control) { return IsControlVisible(Control); });
+        for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
+        {
+            if (Hit.Pixel.Y >= Bounds.Y && Hit.Pixel.Y < Bounds.Y + Bounds.Height
+                && IsControlVisible(Bounds.Control) && GetPanelBounds(Bounds).Contains(Hit.Pixel))
+            {
+                Hit.Control = Bounds.Control;
+                break;
+            }
+        }
     }
     return Hit;
 }
@@ -854,7 +859,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         {
             if (bCompanionPressActive && PressedCompanionTarget.bBody && CompanionHit.bBody)
             {
-                CompanionDialogue->Open();
+                CompanionDialogue->Open(Companion->IsStanding(), Companion->GetCompanionPose());
             }
             else if (bCompanionPressActive && PressedCompanionTarget.Directive == CompanionHit.Directive && CompanionHit.IsValid()
                 && !CompanionHit.bBody)
@@ -889,7 +894,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const bool bMeasureBed = IsMeasuringBed();
     const double WorldToMeters = GetWorldSettings()->WorldToMeters;
     FPillowStarsBedOccluder MeasuredSurface;
-    bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !Hit.bOnPanel && !bPanelPressActive
+    bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !bChoosingTimer && !Hit.bOnPanel && !bPanelPressActive
         && PillowStarsBedsidePlacement::TryResolveSeat(Origin, Direction, BedsidePlaneZ.GetValue(),
             Eye, CandidateEdge, bMeasureBed ? 0.20 * WorldToMeters : 75.0);
     if (bSeatTargeted && bMeasureBed)
@@ -1162,20 +1167,6 @@ void APillowStarsPawn::SetBedsideTargetReady(bool bReady)
     }
 }
 
-void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
-{
-    if (PanelPage != Page)
-    {
-        PanelPage = Page;
-        AvatarSelectionError = FText::GetEmpty();
-        if (Page != EPillowPanelPage::Companion)
-        {
-            CancelBedsidePlacement();
-        }
-        Panel->RequestRenderUpdate();
-    }
-}
-
 void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
 {
     if (Control == SelectedAvatar || !AvailableAvatars.Contains(Control))
@@ -1187,10 +1178,11 @@ void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
         && !Companion->IsEntering() && !Companion->IsStanding() && !IsPlacingCompanion();
     if (Companion->SetAvatarRig(Avatar ? FString(Avatar->Folder) : FString()))
     {
+        CancelPendingSummon();
+        CancelBedsidePlacement();
         SelectedAvatar = Control;
         AvatarSelectionError = FText::GetEmpty();
         ClearCompanion();
-        StartTrack(Purr, false);
         if (bReplaceAtBed)
         {
             PlaceConfirmedBedsideSeat();
@@ -1201,177 +1193,6 @@ void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
         AvatarSelectionError = LOCTEXT("AvatarUnavailable", "角色加载失败");
     }
     Panel->RequestRenderUpdate();
-}
-
-void APillowStarsPawn::ActivateControl(EPillowControl Control)
-{
-    UE_LOG(LogPillowPanel, Display, TEXT("Bedside control confirmed: %d."), static_cast<int32>(Control));
-    switch (Control)
-    {
-    case EPillowControl::PageScene: SetPanelPage(EPillowPanelPage::Scene); break;
-    case EPillowControl::PageAudio: SetPanelPage(EPillowPanelPage::Audio); break;
-    case EPillowControl::PageCompanion: SetPanelPage(EPillowPanelPage::Companion); break;
-    case EPillowControl::AvatarVictoria:
-    case EPillowControl::AvatarEku:
-    case EPillowControl::AvatarLime:
-    case EPillowControl::AvatarChiffon:
-    case EPillowControl::AvatarChocolat: SelectCompanionAvatar(Control); break;
-    case EPillowControl::Stars: SelectScene(EPillowScene::Stars); break;
-    case EPillowControl::NightScene: UseNightMode(); break;
-    case EPillowControl::RainScene: SelectScene(EPillowScene::Rain); break;
-    case EPillowControl::MoonScene: SelectScene(EPillowScene::Moon); break;
-    case EPillowControl::Constellations: ToggleConstellations(); break;
-    case EPillowControl::Meteors: PlayMeteorShower(); break;
-    case EPillowControl::Rain: ToggleRain(); break;
-    case EPillowControl::Noise: ToggleNoise(); break;
-    case EPillowControl::Companion:
-        if (IsMeasuringBed()) { break; }
-        if (bCompanion) { ToggleCompanion(); }
-        else { SummonCompanion(); }
-        break;
-    case EPillowControl::BedsidePlacement: ToggleBedsidePlacement(); break;
-    case EPillowControl::MeasureBed: ToggleBedMeasurement(); break;
-    case EPillowControl::BedsideLower: AdjustBedsideHeight(-5.0); break;
-    case EPillowControl::BedsideHigher: AdjustBedsideHeight(5.0); break;
-    case EPillowControl::SceneScan:
-        if (IsMeasuringBed()) { CancelBedsidePlacement(); }
-        RequestSceneScan();
-        break;
-    case EPillowControl::CompanionPose: ToggleCompanionPose(); break;
-    case EPillowControl::CompanionSupine: UseSupineCompanionPose(); break;
-    case EPillowControl::CompanionSide: UseSideCompanionPose(); break;
-    case EPillowControl::CompanionProne: UseProneCompanionPose(); break;
-    case EPillowControl::Timer: CycleTimer(); break;
-    case EPillowControl::Ocean:
-    case EPillowControl::Brook:
-    case EPillowControl::Crickets:
-    case EPillowControl::ForestWind:
-    case EPillowControl::Campfire: ToggleRecording(Control); break;
-    case EPillowControl::Goodnight: EndSession(); break;
-    case EPillowControl::Close: TogglePanel(); break;
-    default: break;
-    }
-}
-
-bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
-{
-    switch (Control)
-    {
-    case EPillowControl::PageScene: return PanelPage == EPillowPanelPage::Scene;
-    case EPillowControl::PageAudio: return PanelPage == EPillowPanelPage::Audio;
-    case EPillowControl::PageCompanion: return PanelPage == EPillowPanelPage::Companion;
-    case EPillowControl::AvatarVictoria:
-    case EPillowControl::AvatarEku:
-    case EPillowControl::AvatarLime:
-    case EPillowControl::AvatarChiffon:
-    case EPillowControl::AvatarChocolat: return SelectedAvatar == Control;
-    case EPillowControl::Stars: return IsStarMode();
-    case EPillowControl::NightScene: return Scene == EPillowScene::Night;
-    case EPillowControl::RainScene: return Scene == EPillowScene::Rain;
-    case EPillowControl::MoonScene: return Scene == EPillowScene::Moon;
-    case EPillowControl::Constellations: return AreConstellationsVisible();
-    case EPillowControl::Rain: return IsRainOn();
-    case EPillowControl::Noise: return IsNoiseOn();
-    case EPillowControl::Companion: return IsCompanionOn() || (IsPlacingCompanion() && !IsPlacingLyingPose());
-    case EPillowControl::BedsidePlacement: return IsPlacingCompanion();
-    case EPillowControl::MeasureBed: return IsMeasuringBed() || bBedSurfaceMeasured;
-    case EPillowControl::SceneScan: return SceneScan->IsBusy();
-    case EPillowControl::CompanionPose: return IsPlacingLyingPose();
-    case EPillowControl::CompanionSupine: return Companion->GetCompanionPose() == EPillowCompanionPose::Supine;
-    case EPillowControl::CompanionSide: return Companion->GetCompanionPose() == EPillowCompanionPose::Side;
-    case EPillowControl::CompanionProne: return Companion->GetCompanionPose() == EPillowCompanionPose::Prone;
-    case EPillowControl::Timer: return TimerMinutes > 0;
-    case EPillowControl::Ocean:
-    case EPillowControl::Brook:
-    case EPillowControl::Crickets:
-    case EPillowControl::ForestWind:
-    case EPillowControl::Campfire: return ActiveRecording == Control;
-    default: return false;
-    }
-}
-
-bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
-{
-    if (const TOptional<EPillowPanelPage> Page = PillowPanelLayout::GetControlPage(Control); Page && *Page != PanelPage)
-    {
-        return false;
-    }
-    if (Control >= EPillowControl::AvatarVictoria && Control <= EPillowControl::AvatarChocolat)
-    {
-        return AvailableAvatars.Contains(Control);
-    }
-    if (Control == EPillowControl::SceneScan)
-    {
-        return bDeviceXR || bOS6Preview;
-    }
-    if (Control == EPillowControl::MeasureBed)
-    {
-        return bDeviceXR && !bSimulatorRoom;
-    }
-    if (Control == EPillowControl::BedsidePlacement && IsMeasuringBed())
-    {
-        return false;
-    }
-    if (PillowPanelLayout::IsCompanionPoseControl(Control))
-    {
-        return false;
-    }
-    return !PillowPanelLayout::IsBedsideHeightControl(Control)
-        || (IsMeasuringBed() ? BedMeasurementCorners.IsEmpty() : IsPlacingCompanion() && !CurrentMattress.IsValid());
-}
-
-bool APillowStarsPawn::IsCompanionLying() const
-{
-    return bCompanion && Companion->GetCompanionPose() != EPillowCompanionPose::Seated;
-}
-
-FText APillowStarsPawn::GetCompanionPlacementHint() const
-{
-    if (!IsPlacingCompanion())
-    {
-        return !AvatarSelectionError.IsEmpty() || !bBedSurfaceMeasured ? AvatarSelectionError
-            : LOCTEXT("BedMeasured", "床面已标记");
-    }
-    if (!bBedsideViewValid)
-    {
-        return LOCTEXT("AwaitPlacementTracking", "等待头显定位");
-    }
-    if (IsMeasuringBed())
-    {
-        switch (BedMeasurementCorners.Num())
-        {
-        case 0: return LOCTEXT("MeasureFootCorner", "1/3 调到床面高度，点床尾角");
-        case 1: return LOCTEXT("MeasureHeadCorner", "2/3 点同一长边的床头角");
-        default: return LOCTEXT("MeasureAcrossCorner", "3/3 点对侧的床头角");
-        }
-    }
-    if (bBedsideTargetReady)
-    {
-        return LOCTEXT("ConfirmBedsidePoint", "点击确认位置");
-    }
-    return IsPlacingLyingPose() ? LOCTEXT("AimBedCenter", "从床尾指床心")
-        : LOCTEXT("PickBedsidePoint", "指向床沿，点击放置");
-}
-
-FText APillowStarsPawn::GetSceneScanLabel() const
-{
-    if (bAwaitingDoorSummon)
-    {
-        return LOCTEXT("ReadingDoorway", "寻找门口");
-    }
-    switch (SceneScan->GetStatus())
-    {
-    case EPillowStarsSceneScanStatus::Unavailable: return LOCTEXT("ScanUnavailable", "扫描不可用");
-    case EPillowStarsSceneScanStatus::Querying: return LOCTEXT("ReadingRoom", "读取房间");
-    case EPillowStarsSceneScanStatus::Capturing: return LOCTEXT("ScanningRoom", "扫描中");
-    case EPillowStarsSceneScanStatus::NoBed: return SceneScan->GetDoors().IsEmpty()
-        ? LOCTEXT("NoRoomFurnitureFound", "未找到门和床") : LOCTEXT("DoorWithoutBed", "已找到门，缺床");
-    case EPillowStarsSceneScanStatus::BedsReady: return bOS6Preview
-        ? LOCTEXT("RescanRoom", "重新扫描") : LOCTEXT("RecalibrateRoom", "重新标定");
-    case EPillowStarsSceneScanStatus::PermissionDenied: return LOCTEXT("GrantSceneAccess", "授权扫描");
-    case EPillowStarsSceneScanStatus::Failed: return LOCTEXT("RetryRoomScan", "重试扫描");
-    default: return bOS6Preview ? LOCTEXT("ScanRoom", "空间扫描") : LOCTEXT("CalibrateRoom", "房间标定");
-    }
 }
 
 void APillowStarsPawn::SetupPlayerInputComponent(UInputComponent* Input)
@@ -1678,32 +1499,60 @@ void APillowStarsPawn::ToggleRain()
 
 void APillowStarsPawn::ToggleCompanion()
 {
-    LeaveGoodnight();
-    if (bCompanion || bAwaitingScannedBed)
+    if (bCompanion || IsWaitingForRoom())
     {
-        BedsidePlaneZ.Reset();
-        bAwaitingScannedBed = false;
+        CancelBedsidePlacement();
         ClearCompanion();
-        StartTrack(Purr, false);
         return;
     }
+    RequestSummon(ESummonRequest::Bedside);
+}
 
-    if (bDeviceXR && bBedsideViewValid && !ConfirmedBedsideSeat.IsSet() && !IsPlacingCompanion()
-        && (bSimulatorRoom || SceneScan->IsSupported()))
+void APillowStarsPawn::SummonCompanion()
+{
+    RequestSummon(ESummonRequest::Doorway);
+}
+
+void APillowStarsPawn::RequestSummon(ESummonRequest Request)
+{
+    if (!bBedsideViewValid || IsWaitingForRoom() || IsPlacingCompanion() || (bCompanion && !bEnding))
     {
-        if (TryPlaceSimulatorCompanion() || TryPlaceScannedCompanion())
+        return;
+    }
+    LeaveGoodnight();
+    if (Request == ESummonRequest::Doorway && TryStartDoorArrival())
+    {
+        return;
+    }
+    if (!ConfirmedBedsideSeat && (TryPlaceSimulatorCompanion() || TryPlaceScannedCompanion()))
+    {
+        return;
+    }
+    if (bDeviceXR && !bSimulatorRoom && SceneScan->IsSupported()
+        && (Request == ESummonRequest::Doorway || !ConfirmedBedsideSeat))
+    {
+        if (!SceneScan->IsBusy())
         {
-            return;
+            SceneScan->RequestRoom();
         }
-        SceneScan->RequestBeds();
-        bAwaitingScannedBed = SceneScan->IsBusy();
-        if (bAwaitingScannedBed)
+        if (SceneScan->IsBusy())
         {
+            PendingSummon = Request;
+            Panel->RequestRenderUpdate();
             return;
         }
     }
-
     PlaceCompanionOrOpenBedside();
+}
+
+void APillowStarsPawn::CancelPendingSummon()
+{
+    if (IsWaitingForRoom())
+    {
+        PendingSummon = ESummonRequest::None;
+        SceneScan->CancelRoomQuery();
+        Panel->RequestRenderUpdate();
+    }
 }
 
 void APillowStarsPawn::RequestSceneScan()
@@ -1713,12 +1562,9 @@ void APillowStarsPawn::RequestSceneScan()
         return;
     }
     LeaveGoodnight();
+    CancelPendingSummon();
+    CancelBedsidePlacement();
     SceneScan->RequestCapture();
-    bAwaitingScannedBed = false;
-    if (SceneScan->IsBusy())
-    {
-        BedsidePlaneZ.Reset();
-    }
     UpdateSceneScan();
 }
 
@@ -1734,22 +1580,25 @@ void APillowStarsPawn::UpdateSceneScan()
         PresentedSceneScanStatus = Status;
         Panel->RequestRenderUpdate();
     }
-    if (bAwaitingDoorSummon && bBedsideViewValid && !SceneScan->IsBusy())
+    if (!IsWaitingForRoom() || !bBedsideViewValid || SceneScan->IsBusy())
     {
-        bAwaitingDoorSummon = false;
-        if (!bCompanion && !bEnding && !TryStartDoorArrival() && !TryPlaceScannedCompanion())
-        {
-            PlaceCompanionOrOpenBedside();
-        }
-        Panel->RequestRenderUpdate();
+        return;
     }
-    if (bAwaitingScannedBed && bBedsideViewValid && !SceneScan->IsBusy())
+
+    const ESummonRequest Request = PendingSummon;
+    PendingSummon = ESummonRequest::None;
+    Panel->RequestRenderUpdate();
+    if (bCompanion || bEnding || IsPlacingCompanion())
     {
-        bAwaitingScannedBed = false;
-        if (!TryPlaceScannedCompanion() && !bCompanion && !bEnding)
-        {
-            PlaceCompanionOrOpenBedside();
-        }
+        return;
+    }
+    if (Request == ESummonRequest::Doorway && TryStartDoorArrival())
+    {
+        return;
+    }
+    if (ConfirmedBedsideSeat || !TryPlaceScannedCompanion())
+    {
+        PlaceCompanionOrOpenBedside();
     }
 }
 
@@ -1787,7 +1636,7 @@ bool APillowStarsPawn::TryResolveScannedSeat(FVector& Seat, FVector& Facing, FPi
     {
         FVector CandidateSeat;
         FVector CandidateFacing;
-        if (PillowStarsScannedBedPlacement::TryResolveSeat(Bed, Eye, WorldToMeters, CandidateSeat, CandidateFacing, HasClearance))
+        if (PillowStarsScannedBedPlacement::TryResolveSeat(Bed, Eye, WorldToMeters, CandidateSeat, CandidateFacing, HasClearance, SceneScan->GetObstacles()))
         {
             const double DistanceSquared = FVector::DistSquared(Eye, CandidateSeat);
             if (DistanceSquared < BestDistanceSquared)
@@ -1875,7 +1724,6 @@ void APillowStarsPawn::ToggleBedsidePlacement()
         return;
     }
     CompanionDialogue->Dismiss();
-    bAwaitingScannedBed = false;
     if (IsPlacingCompanion())
     {
         CancelBedsidePlacement();
@@ -1897,8 +1745,6 @@ void APillowStarsPawn::ToggleBedMeasurement()
     else if (bDeviceXR && !bSimulatorRoom && bBedsideViewValid && !Companion->IsEntering())
     {
         CompanionDialogue->Dismiss();
-        bAwaitingDoorSummon = false;
-        bAwaitingScannedBed = false;
         BeginBedsidePlacement(EPillowCompanionPose::Seated);
         bMeasuringBed = true;
     }
@@ -1941,7 +1787,6 @@ void APillowStarsPawn::ConfirmBedMeasurement(const FVector& Point, const FPillow
         if (bCompanion)
         {
             ClearCompanion();
-            StartTrack(Purr, false);
         }
         SetCompanionPlacement(Seat, Outward, &Surface, &Surface, nullptr);
     }
@@ -1955,6 +1800,7 @@ void APillowStarsPawn::ConfirmBedMeasurement(const FVector& Point, const FPillow
 void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
 {
     LeaveGoodnight();
+    CancelPendingSummon();
     SetPanelPage(EPillowPanelPage::Companion);
     CancelBedsidePlacement();
     PlacementPose = Pose;
@@ -1984,7 +1830,7 @@ void APillowStarsPawn::ToggleCompanionPose()
 {
     if (IsPlacingLyingPose())
     {
-        BedsidePlaneZ.Reset();
+        CancelBedsidePlacement();
         Panel->RequestRenderUpdate();
         return;
     }
@@ -2045,7 +1891,6 @@ void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
         return;
     }
 
-    bAwaitingScannedBed = false;
     if (!Panel->IsVisible())
     {
         TogglePanel();
@@ -2144,6 +1989,11 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
 
 void APillowStarsPawn::ClearCompanion()
 {
+    CancelPendingSummon();
+    if (!bEnding)
+    {
+        StartTrack(Purr, false);
+    }
     CancelDoorArrival();
     CompanionDialogue->Dismiss();
     HandInputs[0].CompanionContact = {};
@@ -2241,7 +2091,6 @@ bool APillowStarsPawn::RefreshBedsideTrackingReference(IOpenXRHMD& Hmd, double N
         {
             ConfirmedBedsideSeat.Reset();
             ClearCompanion();
-            StartTrack(Purr, false);
         }
         Panel->RequestRenderUpdate();
     }
@@ -2315,28 +2164,29 @@ void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
 void APillowStarsPawn::ToggleRecording(EPillowControl Control)
 {
     LeaveGoodnight();
-    const EPillowControl PreviousRecording = ActiveRecording;
-    ActiveRecording = ActiveRecording == Control ? EPillowControl::None : Control;
+    bRecordingFailed = false;
     CancelRecordingLoad();
-
-    for (int32 Index = 0; Index < Recordings.Num(); ++Index)
+    SelectedRecording = SelectedRecording == Control ? EPillowControl::None : Control;
+    if (SelectedRecording == EPillowControl::None)
     {
-        UAudioComponent* Recording = Recordings[Index];
-        const FRecording& Ambience = AmbienceRecordings[Index];
-        if (Ambience.Control == PreviousRecording)
+        SwitchPlayingRecording(INDEX_NONE);
+    }
+    else
+    {
+        const int32 Index = Algo::IndexOfBy(AmbienceRecordings, SelectedRecording, &FRecording::Control);
+        if (!Recordings.IsValidIndex(Index))
         {
-            StartTrack(Recording, false);
-            ReleaseStoppedRecording(Recording, Index);
+            SelectedRecording = Recordings.IsValidIndex(PlayingRecordingIndex)
+                ? AmbienceRecordings[PlayingRecordingIndex].Control : EPillowControl::None;
+            bRecordingFailed = true;
         }
-        if (Ambience.Control == ActiveRecording)
+        else if (Recordings[Index]->Sound)
         {
-            if (Recording->Sound)
-            {
-                StartTrack(Recording, true);
-                continue;
-            }
-
-            const FSoftObjectPath Path(SoundAssetPath(Ambience.Asset));
+            SwitchPlayingRecording(Index);
+        }
+        else
+        {
+            const FSoftObjectPath Path(SoundAssetPath(AmbienceRecordings[Index].Asset));
             PendingRecordingLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
                 FStreamableDelegate::CreateUObject(this, &APillowStarsPawn::FinishLoadingRecording, Index, Path));
             if (!PendingRecordingLoad)
@@ -2346,6 +2196,25 @@ void APillowStarsPawn::ToggleRecording(EPillowControl Control)
         }
     }
     Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::SwitchPlayingRecording(int32 Index)
+{
+    const int32 Previous = PlayingRecordingIndex;
+    if (Previous == Index)
+    {
+        return;
+    }
+    PlayingRecordingIndex = Index;
+    if (Recordings.IsValidIndex(Index))
+    {
+        StartTrack(Recordings[Index], true);
+    }
+    if (Recordings.IsValidIndex(Previous))
+    {
+        StartTrack(Recordings[Previous], false);
+        ReleaseStoppedRecording(Recordings[Previous], Previous);
+    }
 }
 
 void APillowStarsPawn::CancelRecordingLoad()
@@ -2359,29 +2228,30 @@ void APillowStarsPawn::CancelRecordingLoad()
 
 void APillowStarsPawn::FinishLoadingRecording(int32 Index, FSoftObjectPath Path)
 {
-    if (bEnding || AmbienceRecordings[Index].Control != ActiveRecording)
+    if (bEnding || AmbienceRecordings[Index].Control != SelectedRecording)
     {
         return;
     }
 
     if (USoundWave* Sound = Cast<USoundWave>(Path.ResolveObject()))
     {
-        UAudioComponent* Recording = Recordings[Index];
-        Recording->SetSound(Sound);
-        StartTrack(Recording, true);
+        Recordings[Index]->SetSound(Sound);
+        SwitchPlayingRecording(Index);
     }
     else
     {
-        ActiveRecording = EPillowControl::None;
-        Panel->RequestRenderUpdate();
+        SelectedRecording = Recordings.IsValidIndex(PlayingRecordingIndex)
+            ? AmbienceRecordings[PlayingRecordingIndex].Control : EPillowControl::None;
+        bRecordingFailed = true;
         UE_LOG(LogPillowPanel, Warning, TEXT("Could not load ambience %s."), *Path.ToString());
     }
     PendingRecordingLoad.Reset();
+    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index)
 {
-    if (AmbienceRecordings[Index].Control != ActiveRecording && Recording->Sound && !Recording->IsPlaying())
+    if (Index != PlayingRecordingIndex && Recording->Sound && !Recording->IsPlaying())
     {
         Recording->SetSound(nullptr);
     }
@@ -2389,8 +2259,17 @@ void APillowStarsPawn::ReleaseStoppedRecording(UAudioComponent* Recording, int32
 
 void APillowStarsPawn::CycleTimer()
 {
-    LeaveGoodnight();
-    TimerMinutes = TimerMinutes == 0 ? 15 : (TimerMinutes == 15 ? 30 : 0);
+    SetSleepTimer(TimerMinutes == 0 ? 15 : (TimerMinutes == 15 ? 30 : 0));
+}
+
+void APillowStarsPawn::SetSleepTimer(int32 Minutes)
+{
+    if (Minutes > 0)
+    {
+        LeaveGoodnight();
+    }
+    bChoosingTimer = false;
+    TimerMinutes = Minutes;
     TimerDeadline = TimerMinutes > 0 ? FPlatformTime::Seconds() + TimerMinutes * 60.0 : 0.0;
     Panel->RequestRenderUpdate();
 }
@@ -2416,6 +2295,8 @@ void APillowStarsPawn::TogglePanel()
     }
     else
     {
+        bChoosingTimer = false;
+        CancelPendingSummon();
         CancelBedsidePlacement();
         CancelPanelPointer();
     }
@@ -2464,13 +2345,14 @@ void APillowStarsPawn::EndSession()
     }
 
     bEnding = true;
+    bChoosingTimer = false;
+    CancelPendingSummon();
     if (DoorArrival.bWalking)
     {
         ClearCompanion();
     }
     CancelDoorArrival();
     CompanionDialogue->Dismiss();
-    bAwaitingScannedBed = false;
     CancelBedsidePlacement();
     ConfirmedBedsideSeat.Reset();
     if (Panel->IsVisible())
@@ -2479,7 +2361,9 @@ void APillowStarsPawn::EndSession()
     }
     bNoise = false;
     bRain = false;
-    ActiveRecording = EPillowControl::None;
+    bRecordingFailed = false;
+    SelectedRecording = EPillowControl::None;
+    PlayingRecordingIndex = INDEX_NONE;
     CancelRecordingLoad();
     TimerMinutes = 0;
     TimerDeadline = 0.0;

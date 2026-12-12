@@ -170,6 +170,7 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
         Angle(ForeheadYield.Neck), Angle(ForeheadYield.Spine)));
 
     FPillowHandDeflection Released = AdvanceHands(FrameTime, {});
+    TestFalse(TEXT("Hand pressure continues settling when the hand leaves"), HandPressure.IsSettled());
     TestTrue(TEXT("Removing forehead pressure preserves joint momentum beyond the first frame"),
         Angle(Released.Neck) > Angle(ForeheadYield.Neck) * 0.65);
     for (int32 Frame = 1; Frame < 90; ++Frame)
@@ -178,6 +179,17 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("Both compliant joints return to the authored posture after release"),
         Angle(Released.Neck) < 0.2 && Angle(Released.Spine) < 0.2);
+
+    const FPillowBodyProbe DistantHand[] = {{Head.Center + FVector(100.0, 0.0, 0.0), 4.0}};
+    for (int32 Frame = 0; Frame < 240 && !HandPressure.IsSettled(); ++Frame)
+    {
+        AdvanceHands(FrameTime, DistantHand);
+    }
+    const FPillowHandDeflection Rested = AdvanceHands(FrameTime, DistantHand);
+    TestTrue(TEXT("Tracked hands out of reach allow both joints to sleep at identity"),
+        HandPressure.IsSettled() && Rested.Spine.IsIdentity(UE_SMALL_NUMBER) && Rested.Neck.IsIdentity(UE_SMALL_NUMBER));
+    const FPillowHandDeflection Renewed = AdvanceHands(FrameTime, ForeheadPress);
+    TestTrue(TEXT("A new contact wakes the joints immediately"), !HandPressure.IsSettled() && Angle(Renewed.Neck) > 0.0);
 
     HandPressure.Reset();
     FPillowHandDeflection ChestYield;

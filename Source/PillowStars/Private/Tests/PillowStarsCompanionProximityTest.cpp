@@ -426,6 +426,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Supine, {});
         TestTrue(TEXT("The seated companion starts a timed animation"), Companion->IsTransitioningPose());
         TestFalse(TEXT("A bed transition disables the contact targets"), Companion->GetHandContactTargets(RestHead, RestChest));
+        TestTrue(TEXT("Replies keep their head anchor while touch is disabled"), Companion->GetActionAnchor(RestHead));
         AdvanceInFrames(54);
         TestTrue(TEXT("The moving pose samples the clip and transfers onto the mattress"),
             Companion->IsTransitioningPose() && FMath::IsNearlyEqual(MotionRig->GetPosition(), 1.8f, 0.01f)

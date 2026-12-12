@@ -38,6 +38,8 @@ public:
     void RequestRoom();
     void RequestBeds();
     void RequestCapture();
+    // Stop an implicit summon/placement lookup without interrupting a user-started system scan.
+    void CancelRoomQuery();
     void ResetScan();
 
 protected:

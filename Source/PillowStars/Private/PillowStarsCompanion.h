@@ -176,7 +176,6 @@ private:
     bool bBodySolvePending = false;
     bool bProtectSupport = false;
     bool bBodyLying = false;
-    bool bHandPressureActive = false;
 };
 
 UCLASS()

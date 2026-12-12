@@ -2,13 +2,13 @@
 
 #include "Math/Vector2D.h"
 #include "Misc/Optional.h"
-#include "Templates/Function.h"
 
 enum class EPillowPanelPage : uint8
 {
     Scene,
     Audio,
     Companion,
+    Timer,
 };
 
 enum class EPillowControl : uint8
@@ -36,10 +36,10 @@ enum class EPillowControl : uint8
     BedsideLower,
     BedsideHigher,
     SceneScan,
-    CompanionPose,
-    CompanionSupine,
-    CompanionSide,
-    CompanionProne,
+    UndoCorner,
+    TimerOff,
+    Timer15,
+    Timer30,
     ForestWind,
     Campfire,
     PageScene,
@@ -115,24 +115,26 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::Ocean,          347,  152, 219, 78},
     {EPillowControl::Brook,          580,  152, 219, 78},
     {EPillowControl::Crickets,       813,  152, 221, 78},
-    {EPillowControl::ForestWind,     347,  261, 219, 78},
-    {EPillowControl::Campfire,       580,  261, 219, 78},
+    {EPillowControl::ForestWind,     347,  261, 336, 78},
+    {EPillowControl::Campfire,       697,  261, 337, 78},
 
-    {EPillowControl::AvatarVictoria,  46,  151, 187, 72},
-    {EPillowControl::AvatarEku,      246,  151, 186, 72},
-    {EPillowControl::AvatarLime,     445,  151, 186, 72},
-    {EPillowControl::AvatarChiffon,  644,  151, 186, 72},
-    {EPillowControl::AvatarChocolat, 843,  151, 191, 72},
-    {EPillowControl::Companion,       46,  248, 190, 72},
-    {EPillowControl::BedsidePlacement, 250, 248, 152, 72},
-    {EPillowControl::MeasureBed,     416,  248, 152, 72},
-    {EPillowControl::SceneScan,      582,  248, 194, 72},
-    {EPillowControl::BedsideLower,   790,  248, 115, 72},
-    {EPillowControl::BedsideHigher,  919,  248, 115, 72},
-    {EPillowControl::CompanionPose,   502, 326, 130, 42},
-    {EPillowControl::CompanionSupine, 636, 326, 130, 42},
-    {EPillowControl::CompanionSide,   770, 326, 130, 42},
-    {EPillowControl::CompanionProne,  904, 326, 130, 42},
+    // Companion rows are packed by GetPanelBounds according to model and device availability.
+    {EPillowControl::AvatarVictoria,   46, 146, 187, 74},
+    {EPillowControl::AvatarEku,       246, 146, 187, 74},
+    {EPillowControl::AvatarLime,      446, 146, 187, 74},
+    {EPillowControl::AvatarChiffon,   646, 146, 187, 74},
+    {EPillowControl::AvatarChocolat,  846, 146, 188, 74},
+    {EPillowControl::Companion,        46, 236, 230, 76},
+    {EPillowControl::BedsidePlacement, 294, 236, 230, 76},
+    {EPillowControl::MeasureBed,      542, 236, 230, 76},
+    {EPillowControl::SceneScan,       790, 236, 244, 76},
+    {EPillowControl::BedsideLower,    542, 236, 230, 76},
+    {EPillowControl::BedsideHigher,   790, 236, 244, 76},
+    {EPillowControl::UndoCorner,      542, 236, 230, 76},
+
+    {EPillowControl::TimerOff,        46, 176, 314, 110},
+    {EPillowControl::Timer15,        383, 176, 314, 110},
+    {EPillowControl::Timer30,        720, 176, 314, 110},
 
     BrightnessSlider,
     VolumeSlider,
@@ -170,11 +172,12 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::BedsideHigher:
     case EPillowControl::MeasureBed:
     case EPillowControl::SceneScan:
-    case EPillowControl::CompanionPose:
-    case EPillowControl::CompanionSupine:
-    case EPillowControl::CompanionSide:
-    case EPillowControl::CompanionProne:
+    case EPillowControl::UndoCorner:
         return EPillowPanelPage::Companion;
+    case EPillowControl::TimerOff:
+    case EPillowControl::Timer15:
+    case EPillowControl::Timer30:
+        return EPillowPanelPage::Timer;
     default:
         return {};
     }
@@ -190,31 +193,24 @@ inline bool IsBedsideHeightControl(EPillowControl Control)
     return Control == EPillowControl::BedsideLower || Control == EPillowControl::BedsideHigher;
 }
 
-inline bool IsCompanionPoseControl(EPillowControl Control)
+inline bool IsAvatar(EPillowControl Control)
 {
-    return Control == EPillowControl::CompanionPose || Control == EPillowControl::CompanionSupine
-        || Control == EPillowControl::CompanionSide || Control == EPillowControl::CompanionProne;
+    return Control >= EPillowControl::AvatarVictoria && Control <= EPillowControl::AvatarChocolat;
 }
+
+inline constexpr EPillowControl Avatars[] = {
+    EPillowControl::AvatarVictoria, EPillowControl::AvatarEku, EPillowControl::AvatarLime,
+    EPillowControl::AvatarChiffon, EPillowControl::AvatarChocolat
+};
+
+inline constexpr EPillowControl CompanionActions[] = {
+    EPillowControl::Companion, EPillowControl::BedsidePlacement, EPillowControl::MeasureBed,
+    EPillowControl::SceneScan, EPillowControl::BedsideLower, EPillowControl::BedsideHigher, EPillowControl::UndoCorner
+};
 
 inline float SliderFraction(EPillowControl Control, double X)
 {
     const FPillowControlBounds& Bounds = Control == EPillowControl::BrightnessSlider ? BrightnessSlider : VolumeSlider;
     return static_cast<float>(FMath::Clamp((X - Bounds.X - TrackInset) / (Bounds.Width - 2.0 * TrackInset), 0.0, 1.0));
-}
-
-inline EPillowControl HitTest(const FVector2D& Point, EPillowPanelPage Page, TFunctionRef<bool(EPillowControl)> IsVisible)
-{
-    for (const FPillowControlBounds& Bounds : Controls)
-    {
-        if (Bounds.Contains(Point))
-        {
-            const TOptional<EPillowPanelPage> ControlPage = GetControlPage(Bounds.Control);
-            if ((!ControlPage.IsSet() || ControlPage.GetValue() == Page) && IsVisible(Bounds.Control))
-            {
-                return Bounds.Control;
-            }
-        }
-    }
-    return EPillowControl::None;
 }
 }
