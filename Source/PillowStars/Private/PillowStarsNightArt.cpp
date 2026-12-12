@@ -222,6 +222,195 @@ struct FLandscape
             }
         }
     }
+
+    // Compact, soft-edged pools of light. Only visit pixels inside the local bounds.
+    void Glow(int32 Cx, int32 Cy, int32 Rx, int32 Ry, const FVector3f& Light)
+    {
+        const float InvX = 1.0f / (Rx * Rx);
+        const float InvY = 1.0f / (Ry * Ry);
+        for (int32 Y = FMath::Max(0, Cy - Ry); Y <= FMath::Min(Height - 1, Cy + Ry); ++Y)
+        {
+            const float Row = 1.0f - FMath::Square(Y - Cy) * InvY;
+            for (int32 X = FMath::Max(0, Cx - Rx); X <= FMath::Min(Width - 1, Cx + Rx); ++X)
+            {
+                const float Falloff = FMath::Max(0.0f, Row - FMath::Square(X - Cx) * InvX);
+                At(X, Y) += Light * (Falloff * Falloff);
+            }
+        }
+    }
+
+    void FireflyMeadow()
+    {
+        Sky({7, 23, 45}, {63, 155, 146});
+        Glow(133, 68, 152, 66, {42, 52, 13});
+        for (int32 X = 0; X < Width; ++X)
+        {
+            const float Valley = FMath::Square((X - 150.0f) / 160.0f);
+            const float Far = 64.0f - Valley * 19.0f + 6.0f * FMath::Sin(X * 0.053f)
+                + 2.0f * FMath::Cos(X * 0.14f) + 1.2f * Seed.FRand();
+            const float Woods = 79.0f - Valley * 25.0f - 6.0f * FMath::Sin(X * 0.036f) - 4.0f * Seed.FRand();
+            const float Field = 85.0f - Valley * 7.0f + 2.0f * FMath::Cos(X * 0.038f);
+            for (int32 Y = FMath::FloorToInt(FMath::Min(Far, Woods)); Y < Height; ++Y)
+            {
+                Dab(X, Y, {22, 76, 90}, Y - Far + 1.0f);
+                Dab(X, Y, {9, 49, 56}, Y - Woods + 1.0f);
+                const float Light = FMath::Clamp(1.0f - (Y - Field) / 39.0f, 0.0f, 1.0f);
+                Dab(X, Y, FVector3f(6, 30, 34) + FVector3f(26, 68, 31) * Light, Y - Field + 1.0f);
+            }
+        }
+        Glow(147, 78, 156, 16, {22, 53, 26});
+
+        // Layer bent blades from the far bank to the two dark foreground tufts.
+        for (int32 I = 0; I < 1000; ++I)
+        {
+            const int32 X = Seed.RandRange(0, Width - 1);
+            const int32 Root = 87 + I / 20;
+            const float Side = FMath::Square((X - 156.0f) / 154.0f);
+            const float Scale = (Root - 83) * (0.18f + 0.39f * Seed.FRand()) + Side * 44.0f * Seed.FRand();
+            const int32 Size = FMath::RoundToInt(Scale) + 2;
+            const float Bend = (Seed.FRand() - 0.44f) * Scale * 0.78f;
+            const FVector3f Green = FVector3f(1, 21, 23) + FVector3f(52, 87, 36)
+                * (FMath::Square(Seed.FRand()) * (1.0f - 0.7f * Side));
+            for (int32 J = 0; J < Size; ++J)
+            {
+                const float T = static_cast<float>(J) / Size;
+                const float Stem = X + Bend * T * (0.5f + 0.5f * T);
+                const int32 Column = FMath::FloorToInt(Stem);
+                const float Frac = Stem - Column;
+                Dab(Column, Root - J, Green, 1.0f - Frac);
+                Dab(Column + 1, Root - J, Green, Frac);
+            }
+        }
+        for (int32 I = 0; I < 64; ++I)
+        {
+            const int32 X = Seed.RandRange(0, Width - 1);
+            const int32 Y = Seed.RandRange(47, 113);
+            Glow(X, Y, 4, 4, FVector3f(55, 63, 12) * Seed.FRand());
+            Dab(X, Y, {227, 243, 113}, 0.20f + 0.62f * Seed.FRand());
+        }
+        // The larger, closer insects have a golden centre and green light on the grass.
+        const FIntVector Lights[] = {{17, 73, 2}, {55, 47, 3}, {83, 83, 4}, {107, 66, 2}, {132, 31, 2},
+            {147, 96, 3}, {166, 54, 5}, {190, 73, 2}, {227, 88, 4}, {259, 56, 3}, {294, 101, 2}};
+        for (const auto& P : Lights)
+        {
+            Glow(P.X, P.Y, P.Z * 6, P.Z * 6, {48, 76, 0});
+            Glow(P.X, P.Y, P.Z * 2, P.Z * 2, {95, 106, 2});
+            Glow(P.X, P.Y, P.Z, P.Z, {182, 154, 90});
+        }
+    }
+
+    void Campfire()
+    {
+        Sky({9, 13, 36}, {92, 60, 87});
+        Glow(157, 84, 139, 75, {78, 30, 3});
+        for (int32 X = 0; X < Width; X += 5)
+        {
+            const int32 Size = Seed.RandRange(14, 49);
+            Pine(X, 93 - Size, Size, {35, 30, 53});
+        }
+        for (int32 X = 0; X < Width; X += 10)
+        {
+            const int32 Size = 22 + FMath::RoundToInt(FMath::Abs(X - 157) * (0.24f + 0.35f * Seed.FRand()));
+            Pine(X, 100 - Size, Size + 4, {12, 16, 34});
+        }
+        for (int32 Y = 87; Y < Height; ++Y)
+        {
+            for (int32 X = 0; X < Width; ++X)
+            {
+                Dab(X, Y, {22, 16, 27}, (Y - 87) * 0.12f);
+            }
+        }
+        Glow(164, 80, 104, 92, {114, 35, 0});
+        Glow(162, 92, 121, 25, {69, 33, 4});
+        Glow(162, 73, 46, 53, {135, 61, 7});
+        for (int32 I = 0; I < 150; ++I)
+        {
+            const int32 X = Seed.RandRange(88, 230);
+            const int32 Y = Seed.RandRange(92, 112);
+            Glow(X, Y, Seed.RandRange(1, 5), 2, FVector3f(190, 70, 8) * Seed.FRand());
+        }
+        // Taper each tongue to its own wind-bent tip. Paint the pale interior last.
+        const auto Flame = [&](int32 X, int32 Size, float Half, float Bend, const FVector3f& Tint)
+        {
+            for (int32 J = 0; J < Size; ++J)
+            {
+                const float T = static_cast<float>(J) / Size;
+                const float Center = X + T * (T * Bend + 7.0f * FMath::Sin(T * 7.3f + X * 0.16f));
+                const float Spread = Half * (1.0f - T) * (1.0f + 0.35f * FMath::Sin(T * 6.28f));
+                for (int32 K = FMath::FloorToInt(Center - Spread); K <= FMath::CeilToInt(Center + Spread); ++K)
+                {
+                    Dab(K, 94 - J, Tint, Spread + 0.6f - FMath::Abs(K - Center));
+                }
+            }
+        };
+        Flame(143, 43, 14, -13, {246, 93, 21});
+        Flame(180, 55, 15, 7, {250, 105, 16});
+        Flame(163, 79, 23, -8, {255, 134, 21});
+        Flame(155, 56, 15, -6, {255, 188, 47});
+        Flame(173, 41, 13, 9, {255, 206, 74});
+        Flame(162, 36, 14, 5, {255, 242, 153});
+        Glow(164, 86, 37, 33, {45, 46, 37});
+
+        for (int32 Log = 0; Log < 2; ++Log)
+        {
+            const int32 Side = Log == 0 ? -1 : 1;
+            for (int32 J = 0; J < 13; ++J)
+            {
+                const float Grain = J < 2 ? 1.0f : 0.06f + Seed.FRand() * 0.26f;
+                for (int32 K = 0; K < 84; ++K)
+                {
+                    const int32 X = 163 + Side * (K - 42);
+                    const int32 Y = 76 + J + K / 4 + Log * 2;
+                    At(X, Y) = FVector3f(35, 17, 22) + FVector3f(209, 79, 13) * Grain * (0.5f + Seed.FRand() * 0.5f);
+                }
+            }
+            Glow(163 + Side * 41, 103 + Log * 2, 6, 6, {115, 51, 9});
+        }
+        for (int32 I = 0; I < 52; ++I)
+        {
+            const int32 X = Seed.RandRange(98, 222);
+            const int32 Y = Seed.RandRange(10, 78);
+            const int32 Length = Seed.RandRange(1, 4);
+            Glow(X, Y, 3, Length + 2, {61, 20, 2});
+            Glow(X, Y, 1, Length, {170, 102, 18});
+        }
+    }
+
+    void DuskClouds()
+    {
+        Sky({38, 38, 71}, {205, 146, 151});
+        Glow(142, 66, 171, 71, {82, 45, 24});
+        Glow(140, 49, 65, 51, {45, 44, 23});
+        for (int32 X = 0; X < Width; ++X)
+        {
+            const float Peak = 65.0f - 17.0f * FMath::Square((X - 146.0f) / 150.0f)
+                - 8.0f * FMath::Cos(X * 0.055f) + 1.7f * FMath::Sin(X * 0.14f) + Seed.FRand();
+            const float Wisps = 44.0f + 2.4f * FMath::Sin(X * 0.064f) - X * 0.024f;
+            for (int32 Y = 20; Y < 90; ++Y)
+            {
+                const float Disc = FMath::Square(X - 140) + FMath::Square(Y - 49);
+                Dab(X, Y, {255, 232, 199}, (146.0f - Disc) / 23.0f);
+                Dab(X, Y, {247, 195, 183}, 0.44f / (1.0f + FMath::Square((Y - Wisps) / 1.8f)));
+                Dab(X, Y, {103, 87, 126}, 0.75f * FMath::SmoothStep(Peak - 1.0f, Peak + 1.0f, static_cast<float>(Y)));
+            }
+            // Lift the lit edges out of successive bands of violet shadow.
+            for (int32 I = 0; I < 5; ++I)
+            {
+                const float Drift = X + 89.0f * I;
+                const float Crest = 68.0f + I * 13.0f + 5.1f * FMath::Sin(Drift * 0.033f)
+                    + 2.4f * FMath::Cos(Drift * 0.072f) + 1.2f * FMath::Sin(Drift * 0.155f);
+                const float Light = (1.0f - I * 0.17f) / (1.0f + FMath::Square((X - 140) / 112.0f));
+                const FVector3f Rim = FVector3f(121, 110, 146) + FVector3f(112, 75, 32) * Light;
+                const FVector3f Shade = FVector3f(92, 81, 117) - FVector3f(12, 11, 10) * I;
+                for (int32 Y = FMath::FloorToInt(Crest) - 4; Y < (I == 4 ? Height : 102 + I * 13); ++Y)
+                {
+                    const float Layer = Y - Crest;
+                    Dab(X, Y, FMath::Lerp(Rim, Shade, FMath::SmoothStep(-1.0f, 16.0f, Layer)),
+                        FMath::SmoothStep(-4.0f, 2.0f, Layer));
+                }
+            }
+        }
+    }
 };
 }
 
@@ -234,6 +423,9 @@ TSharedPtr<FSlateDynamicImageBrush> MakeBrush(int32 Index)
     case 0: Scene.MilkyWay(); Footer = FVector3f(13, 18, 34); break;
     case 1: Scene.PineRain(); Footer = FVector3f(9, 25, 28); break;
     case 2: Scene.MoonlitSea(); Footer = FVector3f(11, 19, 31); break;
+    case 3: Scene.FireflyMeadow(); Footer = FVector3f(6, 25, 29); break;
+    case 4: Scene.Campfire(); Footer = FVector3f(30, 17, 23); break;
+    case 5: Scene.DuskClouds(); Footer = FVector3f(25, 22, 42); break;
     default: return nullptr;
     }
 

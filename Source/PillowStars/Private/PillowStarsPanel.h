@@ -21,6 +21,7 @@ public:
 private:
     void AddTonight(const TSharedRef<SCanvas>& Canvas);
     TSharedRef<SWidget> MakeProgramTile(const FPillowNightProgram& Program, bool bPlaying) const;
+    TSharedRef<SWidget> MakeSceneTile(const FPillowNightProgram& Program) const;
     TSharedRef<SWidget> MakeControl(EPillowControl Control) const;
     TSharedRef<SWidget> MakeSlider(const FPillowControlBounds& Bounds) const;
     FText GetControlLabel(EPillowControl Control) const;
@@ -28,6 +29,5 @@ private:
 
     TWeakObjectPtr<APillowStarsPawn> Session;
     TSharedPtr<const FCompositeFont> PanelFont;
-    TSharedPtr<FSlateDynamicImageBrush> EnvironmentSelection;
-    TSharedPtr<FSlateDynamicImageBrush> NightArt[3];
+    TSharedPtr<FSlateDynamicImageBrush> NightArt[6];
 };

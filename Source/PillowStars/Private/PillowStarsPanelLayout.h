@@ -72,6 +72,16 @@ enum class EPillowControl : uint8
     AvatarChiffon,
     AvatarChocolat,
     MeasureBed,
+    TonightClassic,
+    TonightWoodland,
+    MeadowNight,
+    HearthNight,
+    QuietNight,
+    FireflyScene,
+    EmberScene,
+    SkyLevel,
+    Timer5,
+    ExtendTimer,
 };
 
 struct FPillowControlBounds
@@ -114,6 +124,7 @@ inline const FPillowPanelSurface Window{FVector2D(16, 12), FVector2D(1048, 458),
 inline const FPillowPanelSurface Navigation{FVector2D(172, 487), FVector2D(736, 62), 31.0};
 inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 46, 382, 310, 72};
 inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 381, 382, 286, 72};
+inline constexpr FPillowControlBounds SkySlider{EPillowControl::SkyLevel, 650, 287, 384, 72};
 inline constexpr FPillowControlBounds MixerSliders[] = {
     {EPillowControl::RainLevel,        46, 111, 469, 76},
     {EPillowControl::NoiseLevel,      565, 111, 469, 76},
@@ -138,20 +149,28 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::PlayMix,       605, 292, 207, 62},
     {EPillowControl::SaveMix,       827, 292, 207, 62},
 
-    {EPillowControl::StarBreath,      46, 145, 316, 204},
-    {EPillowControl::ForestRain,     382, 145, 316, 204},
-    {EPillowControl::MoonTide,       718, 145, 316, 204},
+    {EPillowControl::TonightClassic, 607,  98, 207, 49},
+    {EPillowControl::TonightWoodland,823,  98, 211, 49},
+    {EPillowControl::MeadowNight,     46, 158, 316, 204},
+    {EPillowControl::HearthNight,    382, 158, 316, 204},
+    {EPillowControl::QuietNight,     718, 158, 316, 204},
+    {EPillowControl::StarBreath,      46, 158, 316, 204},
+    {EPillowControl::ForestRain,     382, 158, 316, 204},
+    {EPillowControl::MoonTide,       718, 158, 316, 204},
     {EPillowControl::ResumeBedtime,  392, 268, 202,  78},
     {EPillowControl::SkipBreath,     610, 268, 202,  78},
     {EPillowControl::BedtimeSky,     610, 268, 202,  78},
     {EPillowControl::ExitBedtime,    828, 268, 206,  78},
 
-    {EPillowControl::NightScene,      46,  144, 247, 94},
-    {EPillowControl::Stars,          307,  144, 247, 94},
-    {EPillowControl::RainScene,       46,  253, 247, 94},
-    {EPillowControl::MoonScene,      307,  253, 247, 94},
-    {EPillowControl::Constellations, 607,  152, 427, 78},
-    {EPillowControl::Meteors,        607,  261, 427, 78},
+    {EPillowControl::NightScene,      46, 141, 178, 104},
+    {EPillowControl::Stars,          236, 141, 178, 104},
+    {EPillowControl::RainScene,      426, 141, 178, 104},
+    {EPillowControl::MoonScene,       46, 255, 178, 104},
+    {EPillowControl::FireflyScene,   236, 255, 178, 104},
+    {EPillowControl::EmberScene,     426, 255, 178, 104},
+    {EPillowControl::Constellations, 650, 141, 384,  62},
+    {EPillowControl::Meteors,        650, 215, 384,  62},
+    SkySlider,
 
     {EPillowControl::Rain,            46,  152, 252, 78},
     {EPillowControl::Noise,           46,  261, 252, 78},
@@ -175,11 +194,13 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::BedsideHigher,   790, 236, 244, 76},
     {EPillowControl::UndoCorner,      542, 236, 230, 76},
 
-    {EPillowControl::TimerOff,        46, 176, 187, 110},
-    {EPillowControl::Timer10,        246, 176, 187, 110},
-    {EPillowControl::Timer15,        446, 176, 187, 110},
-    {EPillowControl::Timer20,        646, 176, 187, 110},
-    {EPillowControl::Timer30,        846, 176, 188, 110},
+    {EPillowControl::TimerOff,        46, 161, 153, 106},
+    {EPillowControl::Timer5,         213, 161, 153, 106},
+    {EPillowControl::Timer10,        380, 161, 153, 106},
+    {EPillowControl::Timer15,        547, 161, 153, 106},
+    {EPillowControl::Timer20,        714, 161, 153, 106},
+    {EPillowControl::Timer30,        881, 161, 153, 106},
+    {EPillowControl::ExtendTimer,    753, 288, 281,  66},
 
     BrightnessSlider,
     VolumeSlider,
@@ -191,6 +212,11 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
 {
     switch (Control)
     {
+    case EPillowControl::TonightClassic:
+    case EPillowControl::TonightWoodland:
+    case EPillowControl::MeadowNight:
+    case EPillowControl::HearthNight:
+    case EPillowControl::QuietNight:
     case EPillowControl::StarBreath:
     case EPillowControl::ForestRain:
     case EPillowControl::MoonTide:
@@ -199,6 +225,9 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::BedtimeSky:
     case EPillowControl::ExitBedtime:
         return EPillowPanelPage::Tonight;
+    case EPillowControl::FireflyScene:
+    case EPillowControl::EmberScene:
+    case EPillowControl::SkyLevel:
     case EPillowControl::NightScene:
     case EPillowControl::Stars:
     case EPillowControl::RainScene:
@@ -235,6 +264,8 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::SceneScan:
     case EPillowControl::UndoCorner:
         return EPillowPanelPage::Companion;
+    case EPillowControl::Timer5:
+    case EPillowControl::ExtendTimer:
     case EPillowControl::TimerOff:
     case EPillowControl::Timer10:
     case EPillowControl::Timer15:
@@ -253,7 +284,8 @@ inline bool IsMixerSlider(EPillowControl Control)
 
 inline bool IsSlider(EPillowControl Control)
 {
-    return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider || IsMixerSlider(Control);
+    return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider
+        || Control == EPillowControl::SkyLevel || IsMixerSlider(Control);
 }
 
 inline bool IsBedsideHeightControl(EPillowControl Control)
@@ -282,6 +314,7 @@ inline float SliderFraction(EPillowControl Control, double X)
     {
         return static_cast<float>(FMath::Clamp((X - Bounds.X - TrackInset) / (Bounds.Width - 2.0 * TrackInset), 0.0, 1.0));
     };
+    if (Control == EPillowControl::SkyLevel) { return Fraction(SkySlider); }
     for (const auto& Bounds : MixerSliders)
     {
         if (Bounds.Control == Control)

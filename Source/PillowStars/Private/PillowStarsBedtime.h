@@ -9,27 +9,34 @@ enum class EPillowScene : uint8
     Stars,
     Rain,
     Moon,
+    Fireflies,
+    Embers,
 };
 
 struct FPillowNightProgram
 {
     EPillowControl Control;
+    EPillowControl SceneControl;
     EPillowScene Scene;
     EPillowControl Recording;
     int32 Minutes;
     int32 Art;
-    bool bRain;
+    EPillowControl Layer;
+    EPillowControl Collection;
     bool bBreath;
     FText Name;
     FText Description;
 
     static const FPillowNightProgram* Find(EPillowControl Control);
+    static const FPillowNightProgram* ForScene(EPillowControl Control);
 };
 
 struct FPillowBedtimeSession
 {
     const FPillowNightProgram* Program = nullptr;
     double Start = 0.0;
+    double RecoveryStart = 0.0;
+    float RecoveryGain = 1.0f;
     bool bGuiding = false;
     EPillowScene SkyToRestore = EPillowScene::Stars;
     EPillowScene PreviousScene = EPillowScene::Stars;

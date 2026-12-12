@@ -14,7 +14,7 @@ class UPillowStarsAtmosphere : public USceneComponent
 
 public:
     void Build(float InDetailScale = 1.0f);
-    void Show(bool bShowRain, bool bShowMoon);
+    void Show(bool bShowRain, bool bShowMoon, bool bShowFireflies = false, bool bShowEmbers = false);
     void PositionMoon(const FVector& Eye, const FRotator& ViewRotation);
     void SetSessionFade(float Fade);
     void Advance(float DeltaSeconds);
@@ -30,7 +30,22 @@ private:
         double Width;
     };
 
+    enum class EFirelight : uint8 { None, Fireflies, Embers };
+
+    struct FMote
+    {
+        FVector Anchor;
+        FVector Side;
+        FQuat Rotation;
+        double Phase;
+        double Frequency;
+        double Lift;
+        double Scale;
+    };
+
     void UpdateRainTransforms(float DeltaSeconds);
+    void PrepareFirelight();
+    void UpdateFirelight(float DeltaSeconds);
     void ApplyVisibleLight();
 
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Rain;
@@ -39,8 +54,17 @@ private:
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MoonMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MoonDiscMaterial;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Firelight;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FirelightMaterial;
     TArray<FRainDrop> Drops;
     TArray<FTransform> RainTransforms;
+    TArray<FMote> Motes;
+    TArray<FTransform> MoteTransforms;
+    TArray<float> MotePulses;
+    EFirelight SelectedFirelight = EFirelight::None;
+    EFirelight PreparedFirelight = EFirelight::None;
+    double FireflyTime = 0.0;
+    double EmberTime = 0.0;
     float DetailScale = 1.0f;
     float SessionFade = 1.0f;
 };

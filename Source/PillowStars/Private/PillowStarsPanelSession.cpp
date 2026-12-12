@@ -24,16 +24,23 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
+    if (const auto* Program = FPillowNightProgram::Find(Control))
+    {
+        BeginBedtime(*Program);
+        return;
+    }
+    if (const auto* Choice = FPillowNightProgram::ForScene(Control))
+    {
+        SelectScene(Choice->Scene);
+        return;
+    }
     switch (Control)
     {
     case EPillowControl::PageTonight: SetPanelPage(EPillowPanelPage::Tonight); break;
-    case EPillowControl::StarBreath:
-    case EPillowControl::ForestRain:
-    case EPillowControl::MoonTide:
-        if (const auto* Program = FPillowNightProgram::Find(Control))
-        {
-            BeginBedtime(*Program);
-        }
+    case EPillowControl::TonightClassic:
+    case EPillowControl::TonightWoodland:
+        NightCollection = Control;
+        Panel->RequestRenderUpdate();
         break;
     case EPillowControl::ExitBedtime: ExitBedtime(); break;
     case EPillowControl::ResumeBedtime: TogglePanel(); break;
@@ -55,10 +62,6 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::AvatarLime:
     case EPillowControl::AvatarChiffon:
     case EPillowControl::AvatarChocolat: SelectCompanionAvatar(Control); break;
-    case EPillowControl::Stars: SelectScene(EPillowScene::Stars); break;
-    case EPillowControl::NightScene: UseNightMode(); break;
-    case EPillowControl::RainScene: SelectScene(EPillowScene::Rain); break;
-    case EPillowControl::MoonScene: SelectScene(EPillowScene::Moon); break;
     case EPillowControl::Constellations: ToggleConstellations(); break;
     case EPillowControl::Meteors: PlayMeteorShower(); break;
     case EPillowControl::Rain: ToggleRain(); break;
@@ -86,6 +89,8 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         bChoosingTimer = !bChoosingTimer;
         Panel->RequestRenderUpdate();
         break;
+    case EPillowControl::ExtendTimer: ExtendSleepTimer(); break;
+    case EPillowControl::Timer5: SetSleepTimer(5); break;
     case EPillowControl::TimerOff: SetSleepTimer(0); break;
     case EPillowControl::Timer10: SetSleepTimer(10); break;
     case EPillowControl::Timer15: SetSleepTimer(15); break;
@@ -104,6 +109,10 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
 
 bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 {
+    if (const auto* Choice = FPillowNightProgram::ForScene(Control))
+    {
+        return Scene == Choice->Scene;
+    }
     switch (Control)
     {
     case EPillowControl::PageTonight: return GetPanelPage() == EPillowPanelPage::Tonight;
@@ -115,10 +124,9 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::AvatarLime:
     case EPillowControl::AvatarChiffon:
     case EPillowControl::AvatarChocolat: return SelectedAvatar == Control;
-    case EPillowControl::Stars: return IsStarMode();
-    case EPillowControl::NightScene: return Scene == EPillowScene::Night;
-    case EPillowControl::RainScene: return Scene == EPillowScene::Rain;
-    case EPillowControl::MoonScene: return Scene == EPillowScene::Moon;
+    case EPillowControl::TonightClassic:
+    case EPillowControl::TonightWoodland: return NightCollection == Control;
+    case EPillowControl::Timer5: return TimerMinutes == 5;
     case EPillowControl::Constellations: return AreConstellationsVisible();
     case EPillowControl::Rain: return IsRainOn();
     case EPillowControl::Noise: return IsNoiseOn();
@@ -157,13 +165,16 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     {
         return false;
     }
+    if (Control == EPillowControl::ExtendTimer) { return TimerMinutes > 0; }
     if (Control == EPillowControl::PlayMix) { return HasSavedMix() && !MatchesSavedMix(); }
     if (Control == EPillowControl::SaveMix) { return !PendingRecordingLoad && CaptureMix().HasAudibleLayer() && !MatchesSavedMix(); }
     if (*Page == EPillowPanelPage::Tonight)
     {
         if (!Bedtime.Program)
         {
-            return FPillowNightProgram::Find(Control) != nullptr;
+            if (Control == EPillowControl::TonightClassic || Control == EPillowControl::TonightWoodland) { return true; }
+            const auto* Program = FPillowNightProgram::Find(Control);
+            return Program && Program->Collection == NightCollection;
         }
         return Control == EPillowControl::ResumeBedtime || Control == EPillowControl::ExitBedtime
             || Control == (IsBreathing() ? EPillowControl::SkipBreath : EPillowControl::BedtimeSky);

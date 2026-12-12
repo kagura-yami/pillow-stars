@@ -12,17 +12,46 @@
 
 #define LOCTEXT_NAMESPACE "PillowStarsBedtime"
 
-const FPillowNightProgram* FPillowNightProgram::Find(EPillowControl Control)
+static TConstArrayView<FPillowNightProgram> GetPrograms()
 {
     static const FPillowNightProgram Programs[] = {
-        { EPillowControl::StarBreath, EPillowScene::Stars, EPillowControl::Brook, 10, 0, false, true,
+        { EPillowControl::StarBreath, EPillowControl::Stars, EPillowScene::Stars, EPillowControl::Brook, 10, 0,
+            EPillowControl::None, EPillowControl::TonightClassic, true,
             LOCTEXT("StarBreath", "星河呼吸"), LOCTEXT("StarSound", "一分钟呼吸 · 溪水") },
-        { EPillowControl::ForestRain, EPillowScene::Rain, EPillowControl::ForestWind, 15, 1, true, false,
+        { EPillowControl::ForestRain, EPillowControl::RainScene, EPillowScene::Rain, EPillowControl::ForestWind, 15, 1,
+            EPillowControl::Rain, EPillowControl::TonightClassic, false,
             LOCTEXT("ForestRain", "松林听雨"), LOCTEXT("ForestSound", "窗边细雨 · 林风") },
-        { EPillowControl::MoonTide, EPillowScene::Moon, EPillowControl::Ocean, 20, 2, false, false,
+        { EPillowControl::MoonTide, EPillowControl::MoonScene, EPillowScene::Moon, EPillowControl::Ocean, 20, 2,
+            EPillowControl::None, EPillowControl::TonightClassic, false,
             LOCTEXT("MoonTide", "月下潮汐"), LOCTEXT("TideSound", "一弯新月 · 海浪") },
+        { EPillowControl::MeadowNight, EPillowControl::FireflyScene, EPillowScene::Fireflies, EPillowControl::Crickets, 15, 3,
+            EPillowControl::None, EPillowControl::TonightWoodland, false,
+            LOCTEXT("MeadowNight", "萤火草甸"), LOCTEXT("MeadowSound", "草间流萤 · 夜虫") },
+        { EPillowControl::HearthNight, EPillowControl::EmberScene, EPillowScene::Embers, EPillowControl::Campfire, 20, 4,
+            EPillowControl::None, EPillowControl::TonightWoodland, false,
+            LOCTEXT("HearthNight", "炉边余烬"), LOCTEXT("HearthSound", "点点火星 · 篝火") },
+        { EPillowControl::QuietNight, EPillowControl::NightScene, EPillowScene::Night, EPillowControl::None, 5, 5,
+            EPillowControl::Noise, EPillowControl::TonightWoodland, false,
+            LOCTEXT("QuietNight", "静夜留白"), LOCTEXT("QuietSound", "无光效 · 白噪音") },
     };
-    for (const auto& Program : Programs)
+    return Programs;
+}
+
+const FPillowNightProgram* FPillowNightProgram::ForScene(EPillowControl Control)
+{
+    for (const auto& Program : GetPrograms())
+    {
+        if (Control == Program.SceneControl)
+        {
+            return &Program;
+        }
+    }
+    return nullptr;
+}
+
+const FPillowNightProgram* FPillowNightProgram::Find(EPillowControl Control)
+{
+    for (const auto& Program : GetPrograms())
     {
         if (Control == Program.Control)
         {
@@ -49,13 +78,14 @@ void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program)
     Bedtime.PreviousDeadline = TimerDeadline;
 
     Bedtime.Program = &Program;
-    Bedtime.SkyToRestore = Program.Scene;
+    Bedtime.SkyToRestore = Program.Scene != EPillowScene::Night ? Program.Scene
+        : (Scene != EPillowScene::Night ? Scene : EPillowScene::Stars);
     Bedtime.bGuiding = Program.bBreath;
     Bedtime.Start = FPlatformTime::Seconds();
     bConstellations = false;
     bRecordingFailed = false;
     SelectScene(Program.Scene);
-    ApplyMix({Levels, Program.bRain, false, Program.Recording});
+    ApplyMix({Levels, Program.Layer == EPillowControl::Rain, Program.Layer == EPillowControl::Noise, Program.Recording});
     SetSleepTimer(Program.Minutes);
     if (Panel->IsVisible())
     {
@@ -87,6 +117,13 @@ void APillowStarsPawn::ExitBedtime()
 
 void APillowStarsPawn::ToggleNightSky()
 {
+    if (SkyBrightness == 0.0f)
+    {
+        // Let the user choose how bright to go after deliberately dimming to zero.
+        if (Scene == EPillowScene::Night) { SelectScene(Bedtime.SkyToRestore); }
+        SetPanelPage(EPillowPanelPage::Scene);
+        return;
+    }
     if (Scene == EPillowScene::Night)
     {
         SelectScene(Bedtime.SkyToRestore);
@@ -107,7 +144,7 @@ void APillowStarsPawn::SetNightGain(float Value)
     NightGain = Value;
     ApplyTrackVolume();
     Sky->SetSessionFade(Value, true);
-    Atmosphere->SetSessionFade(Value);
+    Atmosphere->SetSessionFade(Value * SkyBrightness);
 }
 
 void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
@@ -132,6 +169,12 @@ void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
     if (bShow || BreathGuide->IsVisible())
     {
         BreathGuide->ShowCue(Elapsed, bShow);
+    }
+    if (Bedtime.RecoveryStart > 0.0)
+    {
+        const float ElapsedRecovery = static_cast<float>(Now - Bedtime.RecoveryStart);
+        SetNightGain(FMath::Lerp(Bedtime.RecoveryGain, 1.0f, FMath::SmoothStep(0.0f, 2.0f, ElapsedRecovery)));
+        if (ElapsedRecovery >= 2.0f) { Bedtime.RecoveryStart = 0.0; }
     }
     if (TimerDeadline > 0.0 && TimerDeadline - Now < FPillowBedtimeSession::WindDownSeconds)
     {
@@ -179,9 +222,12 @@ FText APillowStarsPawn::GetNightDetail() const
         return LOCTEXT("Loading", "正在加载声景…");
     }
     TArray<FText> MixLabels;
-    if (Scene == EPillowScene::Stars) { MixLabels.Add(LOCTEXT("Sky", "星空")); }
-    if (Scene == EPillowScene::Rain) { MixLabels.Add(LOCTEXT("RainScene", "雨丝")); }
-    if (Scene == EPillowScene::Moon) { MixLabels.Add(LOCTEXT("Moon", "月夜")); }
+    if (SkyBrightness == 0.0f) { MixLabels.Add(LOCTEXT("NoLight", "光效已关闭")); }
+    else if (Scene == EPillowScene::Stars) { MixLabels.Add(LOCTEXT("Sky", "星空")); }
+    else if (Scene == EPillowScene::Rain) { MixLabels.Add(LOCTEXT("RainScene", "雨丝")); }
+    else if (Scene == EPillowScene::Moon) { MixLabels.Add(LOCTEXT("Moon", "月夜")); }
+    else if (Scene == EPillowScene::Fireflies) { MixLabels.Add(LOCTEXT("Meadow", "萤火")); }
+    else if (Scene == EPillowScene::Embers) { MixLabels.Add(LOCTEXT("Ember", "余烬")); }
     if (bRain) { MixLabels.Add(LOCTEXT("Rain", "细雨")); }
     if (bNoise) { MixLabels.Add(LOCTEXT("Noise", "白噪音")); }
     switch (SelectedRecording)

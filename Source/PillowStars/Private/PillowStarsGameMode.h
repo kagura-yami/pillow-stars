@@ -91,6 +91,7 @@ public:
     FText GetCompanionPlacementHint() const;
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
+    FText GetTimerSummary() const;
     FText GetVolumeLabel() const;
     FText GetBrightnessLabel() const;
     float GetSliderValue(EPillowControl Control) const;
@@ -158,6 +159,7 @@ private:
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
     int32 GetTimerSeconds(double Now) const;
     void SetSleepTimer(int32 Minutes);
+    void ExtendSleepTimer();
     void BeginBedtime(const FPillowNightProgram& Program);
     void ExitBedtime();
     void AdvanceBedtime(double Now, bool bViewValid);
@@ -215,6 +217,7 @@ private:
 #endif
     void SynchronizeMode();
     void ApplyEnvironmentBrightness();
+    void SyncSkyVisibility();
     void SetSliderValue(EPillowControl Control, float Value);
     void DarkenRoom();
     void BrightenRoom();
@@ -397,6 +400,8 @@ private:
     bool bCompanionSleepingAudio = false;
     TOptional<EPillowStarsSceneScanStatus> PresentedSceneScanStatus;
     bool bEnding = false;
+    EPillowControl NightCollection = EPillowControl::TonightClassic;
+    float SkyBrightness = 1.0f;
     bool bChoosingTimer = false;
     int32 TimerMinutes = 0;
     float Volume = 0.45f;

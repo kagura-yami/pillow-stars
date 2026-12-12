@@ -1,6 +1,7 @@
 #if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
 
 #include "PillowStarsGameMode.h"
+#include "PillowStarsAtmosphere.h"
 #include "PillowStarsBedPosePlacement.h"
 #include "PillowStarsCompanion.h"
 #include "PillowStarsCompanionDialogue.h"
@@ -999,6 +1000,156 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("The program ends with the headset-removal hint"), IsGoodnightHintVisible(Pawn));
     }
 
+    static void CheckWoodlandShelf(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using namespace PillowPanelLayout;
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Click(Pawn, Eye, EPillowControl::FireflyScene);
+        Test.TestTrue(TEXT("The firefly tile selects only fireflies"), Pawn.Scene == EPillowScene::Fireflies
+            && Pawn.IsControlSelected(EPillowControl::FireflyScene) && !Pawn.IsControlSelected(EPillowControl::EmberScene));
+        Click(Pawn, Eye, EPillowControl::EmberScene);
+        Test.TestTrue(TEXT("The ember tile replaces fireflies"), Pawn.Scene == EPillowScene::Embers
+            && Pawn.IsControlSelected(EPillowControl::EmberScene) && !Pawn.IsControlSelected(EPillowControl::FireflyScene));
+
+        const float Room = Pawn.Brightness;
+        const float Master = Pawn.Volume;
+        Test.TestEqual(TEXT("Sky brightness starts at full intensity"), Pawn.GetSliderValue(EPillowControl::SkyLevel), 1.0f);
+        const auto DragSky = [&](float Fraction)
+        {
+            const double X = SkySlider.X + TrackInset + Fraction * (SkySlider.Width - 2.0 * TrackInset);
+            const FVector Target = OnPanel(Pawn, FVector2D(X, SkySlider.Y + SliderTrackY + 3.5));
+            Point(Pawn, Eye, Center(Pawn, EPillowControl::SkyLevel), true);
+            Point(Pawn, Eye, Target);
+            Point(Pawn, Eye, Target, false, true);
+            Test.TestTrue(TEXT("Sky drag follows the painted track independently of room, volume and scene"),
+                FMath::IsNearlyEqual(Pawn.GetSliderValue(EPillowControl::SkyLevel), Fraction, 0.001f)
+                && Pawn.Brightness == Room && Pawn.Volume == Master && Pawn.Scene == EPillowScene::Embers);
+        };
+        DragSky(0.0f);
+        DragSky(0.42f);
+        Capture(TEXT("PanelScene64.png"));
+        DragSky(1.0f);
+        Click(Pawn, Eye, EPillowControl::NightScene);
+
+        Click(Pawn, Eye, EPillowControl::Timer);
+        Test.TestFalse(TEXT("An inactive timer cannot be extended"), Pawn.IsControlVisible(EPillowControl::ExtendTimer));
+        Click(Pawn, Eye, EPillowControl::Timer5);
+        Test.TestTrue(TEXT("Five minutes returns to the scene page with a new deadline"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Scene && Pawn.IsControlSelected(EPillowControl::Timer5)
+            && FMath::IsNearlyEqual(Pawn.TimerDeadline - FPlatformTime::Seconds(), 300.0, 1.0));
+        Click(Pawn, Eye, EPillowControl::TimerOff);
+        Click(Pawn, Eye, EPillowControl::PageTonight);
+        const auto CheckShelf = [&](bool bWoodland)
+        {
+            Test.TestTrue(TEXT("The active collection is selected and the other remains available"),
+                Pawn.IsControlSelected(EPillowControl::TonightWoodland) == bWoodland
+                && Pawn.IsControlSelected(EPillowControl::TonightClassic) != bWoodland);
+            // Both collections occupy the same three hitboxes. Only the visible card may receive the ray.
+            for (const auto Card : {EPillowControl::StarBreath, EPillowControl::ForestRain, EPillowControl::MoonTide,
+                EPillowControl::MeadowNight, EPillowControl::HearthNight, EPillowControl::QuietNight})
+            {
+                const bool bNew = Card == EPillowControl::MeadowNight || Card == EPillowControl::HearthNight
+                    || Card == EPillowControl::QuietNight;
+                Point(Pawn, Eye, Center(Pawn, Card));
+                Test.TestTrue(TEXT("Each collection exposes exactly its own three cards"),
+                    Pawn.IsControlVisible(Card) == (bNew == bWoodland) && Pawn.IsControlHovered(Card) == (bNew == bWoodland));
+            }
+        };
+        CheckShelf(false);
+        Click(Pawn, Eye, EPillowControl::TonightWoodland);
+        CheckShelf(true);
+        Click(Pawn, Eye, EPillowControl::TonightClassic);
+        CheckShelf(false);
+        Click(Pawn, Eye, EPillowControl::TonightWoodland);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TonightWoodland.png"));
+        Click(Pawn, Eye, EPillowControl::MeadowNight);
+    }
+
+    static void CheckWoodlandLoop(FAutomationTestBase& Test, APillowStarsPawn& Pawn, bool bMeadow)
+    {
+        const EPillowControl Program = bMeadow ? EPillowControl::MeadowNight : EPillowControl::HearthNight;
+        const EPillowControl Track = bMeadow ? EPillowControl::Crickets : EPillowControl::Campfire;
+        const FName Asset(bMeadow ? TEXT("S_Crickets") : TEXT("S_Campfire"));
+        const int32 Index = Pawn.PlayingRecordingIndex;
+        Test.TestTrue(TEXT("Woodland starts its timed scene with the panel and guide hidden"),
+            Pawn.GetNightProgram() && Pawn.GetNightProgram()->Control == Program && !Pawn.IsBreathing()
+            && !Pawn.Panel->IsVisible() && Pawn.TimerMinutes == (bMeadow ? 15 : 20)
+            && Pawn.Scene == (bMeadow ? EPillowScene::Fireflies : EPillowScene::Embers));
+        Test.TestTrue(FString::Printf(TEXT("Only the requested recording is active (%s)"), *Asset.ToString()),
+            !Pawn.bRain && !Pawn.bNoise && !Pawn.bRecordingFailed && !Pawn.PendingRecordingLoad
+            && Pawn.SelectedRecording == Track && Pawn.Recordings.IsValidIndex(Index) && Pawn.Recordings[Index]->Sound
+            && Pawn.Recordings[Index]->Sound->GetFName() == Asset);
+    }
+
+    static void NextWoodlandProgram(FAutomationTestBase& Test, APillowStarsPawn& Pawn, bool bMeadow)
+    {
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const auto Scene = Pawn.Scene;
+        const int32 Track = Pawn.PlayingRecordingIndex;
+        const double Deadline = Pawn.TimerDeadline;
+        if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Test.TestTrue(TEXT("Playback replaces both shelves with program controls"),
+            !Pawn.IsControlVisible(EPillowControl::TonightClassic) && !Pawn.IsControlVisible(EPillowControl::TonightWoodland)
+            && !Pawn.IsControlVisible(EPillowControl::MeadowNight) && Pawn.IsControlVisible(EPillowControl::BedtimeSky));
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Test.TestTrue(TEXT("Dimming the lights keeps the recording and deadline"),
+            Pawn.IsSkyOff() && Pawn.PlayingRecordingIndex == Track && Pawn.TimerDeadline == Deadline);
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Test.TestTrue(TEXT("Restoring the lights returns to the active scene"), Pawn.Scene == Scene);
+        Click(Pawn, Eye, EPillowControl::ExitBedtime);
+        Test.TestTrue(TEXT("Leaving the collection program restores the untimed, silent room"),
+            !Pawn.GetNightProgram() && Pawn.IsSkyOff() && !Pawn.TimerMinutes && Pawn.SelectedRecording == EPillowControl::None);
+        if (!Pawn.IsControlVisible(EPillowControl::QuietNight)) { Click(Pawn, Eye, EPillowControl::TonightWoodland); }
+        Click(Pawn, Eye, bMeadow ? EPillowControl::HearthNight : EPillowControl::QuietNight);
+    }
+
+    static void CheckQuietNight(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        Test.TestTrue(TEXT("Quiet Night starts five minutes of white noise without a recording or sky"),
+            Pawn.GetNightProgram() && Pawn.GetNightProgram()->Control == EPillowControl::QuietNight
+            && Pawn.IsSkyOff() && Pawn.bNoise && !Pawn.bRain && Pawn.TimerMinutes == 5 && !Pawn.IsBreathing()
+            && !Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == INDEX_NONE && Pawn.SelectedRecording == EPillowControl::None);
+        if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Capture(TEXT("TonightQuiet.png"));
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Test.TestTrue(TEXT("A previously unlit room falls back to stars"), Pawn.IsStarMode() && Pawn.bNoise);
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Pawn.SetSliderValue(EPillowControl::SkyLevel, 0.0f);
+        Click(Pawn, Eye, EPillowControl::BedtimeSky);
+        Test.TestTrue(TEXT("Zero brightness opens the light control without brightening the room"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Scene && Pawn.IsStarMode() && Pawn.bNoise
+            && Pawn.GetSliderValue(EPillowControl::SkyLevel) == 0.0f);
+        Pawn.SetSliderValue(EPillowControl::SkyLevel, 1.0f);
+        Click(Pawn, Eye, EPillowControl::NightScene);
+        Click(Pawn, Eye, EPillowControl::PageTonight);
+        const double Start = Pawn.Bedtime.Start;
+        const double Deadline = FPlatformTime::Seconds() + 22.5;
+        Pawn.TimerDeadline = Deadline;
+        Pawn.AdvanceBedtime(FPlatformTime::Seconds(), true);
+        const float Taper = Pawn.NightGain;
+        Click(Pawn, Eye, EPillowControl::Timer);
+        Test.TestTrue(TEXT("A running timer offers an extension during the taper"),
+            Taper < 1.0f && Pawn.IsControlVisible(EPillowControl::ExtendTimer));
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TimerExtend.png"));
+        Click(Pawn, Eye, EPillowControl::ExtendTimer);
+        Test.TestTrue(TEXT("Extend adds five minutes to the existing deadline without restarting playback"),
+            Pawn.TimerDeadline == Deadline + 300.0 && Pawn.GetPanelPage() == EPillowPanelPage::Tonight
+            && Pawn.Bedtime.Start == Start && Pawn.GetNightProgress() > 0.0f && Pawn.bNoise && Pawn.IsSkyOff()
+            && Pawn.NightGain == Taper);
+        const double ExtendedAt = FPlatformTime::Seconds();
+        Pawn.AdvanceBedtime(ExtendedAt + 1.0, true);
+        Test.TestTrue(TEXT("The gain recovers progressively"), Pawn.NightGain > Taper && Pawn.NightGain < 1.0f);
+        Pawn.AdvanceBedtime(ExtendedAt + 2.1, true);
+        Test.TestEqual(TEXT("The full gain returns within two seconds"), Pawn.NightGain, 1.0f);
+        Click(Pawn, Eye, EPillowControl::ExitBedtime);
+        Test.TestTrue(TEXT("Leaving Quiet Night clears the extension and noise"),
+            !Pawn.GetNightProgram() && !Pawn.bNoise && !Pawn.TimerMinutes && Pawn.IsSkyOff());
+    }
+
     static void ExpireTimer(APillowStarsPawn& Pawn)
     {
         Pawn.CycleTimer();
@@ -1021,7 +1172,8 @@ struct FCompanionPreviewComparison
 
 bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectStars = false,
     TArray<FColor>* CapturedPixels = nullptr, TOptional<FRotator> Direction = {}, TOptional<float> FieldOfView = {},
-    const FCompanionPreviewComparison* Comparison = nullptr, bool bIncludeSeparateTranslucency = false)
+    const FCompanionPreviewComparison* Comparison = nullptr, bool bIncludeSeparateTranslucency = false,
+    int32 MinimumLitPixels = 501)
 {
     USceneCaptureComponent2D* Capture = NewObject<USceneCaptureComponent2D>(&Player);
     Capture->bCaptureEveryFrame = false;
@@ -1077,7 +1229,87 @@ bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectSt
     {
         *CapturedPixels = MoveTemp(Pixels);
     }
-    return bSaved && (Comparison || (bExpectStars ? StarsInUpperView > 12 : LitPixels > 500));
+    return bSaved && (Comparison || (bExpectStars ? StarsInUpperView > 12 : LitPixels >= MinimumLitPixels));
+}
+
+// Opt-in only. Record the actual scene component in fixed 1/30 s steps so the preview
+// does not change speed with the readback cost. Never compiled into an Android build.
+bool RecordWoodlandPreview(APlayerController& Player, APillowStarsPawn& Pawn, bool bMeadow)
+{
+    UPillowStarsAtmosphere* Atmosphere = Pawn.FindComponentByClass<UPillowStarsAtmosphere>();
+    if (!Atmosphere) { return false; }
+    const FString Filename = FPaths::ProjectSavedDir() / TEXT("DesktopChecks")
+        / (bMeadow ? TEXT("Fireflies.bgra") : TEXT("Embers.bgra"));
+    TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*Filename));
+    if (!Frames) { return false; }
+
+    auto* Capture = NewObject<USceneCaptureComponent2D>(&Player);
+    Capture->bCaptureEveryFrame = false;
+    Capture->bCaptureOnMovement = false;
+    Capture->CaptureSource = SCS_FinalColorLDR;
+    Capture->ShowFlags.SetSeparateTranslucency(true);
+    Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
+    Capture->TextureTarget->InitCustomFormat(1152, 720, PF_B8G8R8A8, false);
+    Capture->TextureTarget->UpdateResourceImmediate(true);
+    Capture->SetWorldLocationAndRotation(Player.PlayerCameraManager->GetCameraLocation(),
+        FRotator(bMeadow ? 0.0 : -10.0, 0.0, 0.0));
+    Capture->FOVAngle = 90.0f;
+    Capture->RegisterComponentWithWorld(Player.GetWorld());
+    auto* Target = Capture->TextureTarget->GameThread_GetRenderTargetResource();
+    FReadSurfaceDataFlags Flags(RCM_UNorm);
+    Flags.SetLinearToGamma(false);
+    TArray<FColor> Frame;
+    for (int32 Index = 0; Index < 240; ++Index)
+    {
+        Atmosphere->Advance(1.0f / 30.0f);
+        Capture->CaptureScene();
+        if (!Target->ReadPixels(Frame, Flags) || Frame.Num() != 1152 * 720) { break; }
+        Frames->Serialize(Frame.GetData(), Frame.Num() * sizeof(FColor));
+        if (Frames->IsError()) { break; }
+    }
+    Capture->DestroyComponent();
+    const bool bComplete = Frames->Tell() == 240LL * 1152 * 720 * sizeof(FColor);
+    return Frames->Close() && bComplete;
+}
+
+void CaptureWoodlandLights(FAutomationTestBase& Test, APlayerController& Player, bool bMeadow,
+    TArray<FColor>& FirstFrame, bool bLater)
+{
+    const TCHAR* Name = bMeadow ? (bLater ? TEXT("FirefliesLater.png") : TEXT("Fireflies.png"))
+        : (bLater ? TEXT("EmbersLater.png") : TEXT("Embers.png"));
+    TArray<FColor> Frame;
+    const FRotator View(bMeadow ? 0.0 : -10.0, 0.0, 0.0);
+    Test.TestTrue(FString::Printf(TEXT("Capture sparse lights in %s"), Name),
+        CapturePreview(Player, Name, false, &Frame, View, 90.0f, nullptr, true, 21));
+    const auto IsLight = [bMeadow](const FColor& Pixel)
+    {
+        return bMeadow ? Pixel.G > 65 && Pixel.G > Pixel.R + 4 && Pixel.R > Pixel.B + 16
+            : Pixel.R > 65 && Pixel.R > Pixel.G + 8 && Pixel.G > Pixel.B + 8;
+    };
+    int32 Lights = 0;
+    int32 Appeared = 0;
+    int32 Disappeared = 0;
+    for (int32 Index = 0; Index < Frame.Num(); ++Index)
+    {
+        const bool bLight = IsLight(Frame[Index]);
+        Lights += bLight;
+        if (bLater && FirstFrame.IsValidIndex(Index))
+        {
+            const bool bWasLight = IsLight(FirstFrame[Index]);
+            Appeared += bLight && !bWasLight;
+            Disappeared += bWasLight && !bLight;
+        }
+    }
+    Test.TestTrue(FString::Printf(TEXT("Distinctive light color in %s (%d pixels)"), Name, Lights), Lights > 20);
+    if (bLater)
+    {
+        Test.TestTrue(FString::Printf(TEXT("Lights move with a fixed view in %s (+%d, -%d)"), Name, Appeared, Disappeared),
+            Appeared > 5 && Disappeared > 5);
+    }
+    else
+    {
+        FirstFrame = MoveTemp(Frame);
+    }
 }
 
 bool CapturePanelPreview(APlayerController& Player, const APillowStarsPawn& Pawn, const TCHAR* Name, TArray<FColor>* OutPixels = nullptr)
@@ -1798,6 +2030,55 @@ bool FCheckDesktopSession::Update()
         {
             Check->TestTrue(TEXT("The final taper renders"), CapturePanelPreview(*Player, *Pawn, TEXT("TonightWindDown.png")));
         });
+        return true;
+    }));
+    const auto CapturePanel = [Check, Player, Pawn](const TCHAR* Name)
+    {
+        Check->TestTrue(FString::Printf(TEXT("Panel capture %s"), Name), CapturePanelPreview(*Player, *Pawn, Name));
+    };
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
+    {
+        FPillowStarsPanelTestAccess::CheckWoodlandShelf(*Check, *Pawn, CapturePanel);
+        return true;
+    }));
+    for (const bool bMeadow : {true, false})
+    {
+        const TSharedRef<TArray<FColor>> FirstFrame = MakeShared<TArray<FColor>>();
+        // Panel captures can consume an entire wall-clock delay in a single game tick.
+        // Give the new instance batch two actual frame submissions before reading its colors.
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([StartFrame = uint64(0)]() mutable
+        {
+            if (!StartFrame) { StartFrame = GFrameCounter; }
+            return GFrameCounter >= StartFrame + 2;
+        }));
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.6f));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, bMeadow, FirstFrame, Deadline = 0.0]() mutable
+        {
+            if (Deadline == 0.0) { Deadline = FPlatformTime::Seconds() + 10.0; }
+            if (FPillowStarsPanelTestAccess::IsLoadingRecording(*Pawn) && FPlatformTime::Seconds() < Deadline)
+            {
+                return false;
+            }
+            FPillowStarsPanelTestAccess::CheckWoodlandLoop(*Check, *Pawn, bMeadow);
+            CaptureWoodlandLights(*Check, *Player, bMeadow, FirstFrame.Get(), false);
+            return true;
+        }));
+        ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.85f));
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, bMeadow, FirstFrame]()
+        {
+            CaptureWoodlandLights(*Check, *Player, bMeadow, FirstFrame.Get(), true);
+            if (FParse::Param(FCommandLine::Get(), TEXT("PillowCaptureWoodland")))
+            {
+                Check->TestTrue(TEXT("Export eight seconds of fixed-step atmosphere"),
+                    RecordWoodlandPreview(*Player, *Pawn, bMeadow));
+            }
+            FPillowStarsPanelTestAccess::NextWoodlandProgram(*Check, *Pawn, bMeadow);
+            return true;
+        }));
+    }
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
+    {
+        FPillowStarsPanelTestAccess::CheckQuietNight(*Check, *Pawn, CapturePanel);
         return true;
     }));
     return true;

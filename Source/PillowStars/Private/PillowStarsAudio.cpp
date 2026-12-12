@@ -287,6 +287,7 @@ float APillowStarsPawn::GetSliderValue(EPillowControl Control) const
     switch (Control)
     {
     case EPillowControl::BrightnessSlider: return Brightness;
+    case EPillowControl::SkyLevel: return SkyBrightness;
     case EPillowControl::VolumeSlider: return Volume;
     case EPillowControl::RainLevel: return bRain ? Levels.Rain : 0.0f;
     case EPillowControl::NoiseLevel: return bNoise ? Levels.Noise : 0.0f;

@@ -12,6 +12,7 @@ namespace
 const FName Starlight(TEXT("Starlight"));
 const FName StarFade(TEXT("StarFade"));
 const FName Tint(TEXT("Tint"));
+const FName GlowTint(TEXT("GlowTint"));
 constexpr double RainHeight = 550.0;
 constexpr double RainTop = 425.0;
 constexpr float MoonRadius = 78.0f;
@@ -144,6 +145,20 @@ void UPillowStarsAtmosphere::Build(float InDetailScale)
     Rain->AddInstances(RainTransforms, false, false, false);
     Rain->RegisterComponent();
 
+    if (UMaterialInterface* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Firelight.M_Firelight")))
+    {
+        FirelightMaterial = UMaterialInstanceDynamic::Create(Glow, this);
+        Firelight = NewObject<UInstancedStaticMeshComponent>(GetOwner(), TEXT("AtmosphereFirelight"));
+        Firelight->SetupAttachment(this);
+        Firelight->SetStaticMesh(Plane);
+        Firelight->SetMaterial(0, FirelightMaterial);
+        Firelight->SetNumCustomDataFloats(1);
+        Firelight->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Firelight->SetCastShadow(false);
+        Firelight->SetVisibility(false);
+        Firelight->RegisterComponent();
+    }
+
     MoonMaterial = UMaterialInstanceDynamic::Create(Moonlight, this);
     Moon = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("AtmosphereMoon"));
     Moon->SetupAttachment(this);
@@ -175,8 +190,10 @@ void UPillowStarsAtmosphere::Build(float InDetailScale)
     UE_LOG(LogTemp, Display, TEXT("Pillow Stars: rain and crescent scenes loaded."));
 }
 
-void UPillowStarsAtmosphere::Show(bool bShowRain, bool bShowMoon)
+void UPillowStarsAtmosphere::Show(bool bShowRain, bool bShowMoon, bool bShowFireflies, bool bShowEmbers)
 {
+    const EFirelight Next = bShowFireflies ? EFirelight::Fireflies : bShowEmbers ? EFirelight::Embers : EFirelight::None;
+    const bool bChangeFirelight = Firelight && SelectedFirelight != Next;
     const bool bChangeRain = Rain && Rain->GetVisibleFlag() != bShowRain;
     const bool bChangeMoon = Moon && Moon->GetVisibleFlag() != bShowMoon;
     if (bChangeRain)
@@ -187,7 +204,12 @@ void UPillowStarsAtmosphere::Show(bool bShowRain, bool bShowMoon)
     {
         Moon->SetVisibility(bShowMoon, true);
     }
-    if (bChangeRain || bChangeMoon)
+    if (bChangeFirelight)
+    {
+        SelectedFirelight = Next;
+        Firelight->SetVisibility(Next != EFirelight::None);
+    }
+    if (bChangeRain || bChangeMoon || bChangeFirelight)
     {
         ApplyVisibleLight();
     }
@@ -215,6 +237,15 @@ void UPillowStarsAtmosphere::ApplyVisibleLight()
 {
     // GetVisibleFlag retains the user's scene choice even when the fade reaches zero.
     const bool bDark = SessionFade <= KINDA_SMALL_NUMBER;
+    if (Firelight && Firelight->GetVisibleFlag())
+    {
+        if (!bDark && PreparedFirelight != SelectedFirelight)
+        {
+            PrepareFirelight();
+        }
+        FirelightMaterial->SetScalarParameterValue(StarFade, SessionFade);
+        Firelight->SetHiddenInGame(bDark);
+    }
     if (Rain && Rain->GetVisibleFlag())
     {
         RainMaterial->SetScalarParameterValue(Starlight, 0.080f * DetailScale * SessionFade);
@@ -237,14 +268,102 @@ void UPillowStarsAtmosphere::ApplyVisibleLight()
 
 void UPillowStarsAtmosphere::Advance(float DeltaSeconds)
 {
-    if (!Rain || !Rain->IsVisible() || DeltaSeconds <= 0.0f)
+    if (DeltaSeconds <= 0.0f)
     {
         return;
     }
 
-    UpdateRainTransforms(DeltaSeconds);
-    // UE 5.6 tracks TransformChanged per instance. A full state rebuild recreates the proxy every frame.
-    Rain->BatchUpdateInstancesTransforms(0, RainTransforms, false, false, true);
+    if (Firelight && Firelight->IsVisible())
+    {
+        UpdateFirelight(DeltaSeconds);
+    }
+    if (Rain && Rain->IsVisible())
+    {
+        UpdateRainTransforms(DeltaSeconds);
+        // UE 5.6 tracks TransformChanged per instance. A full state rebuild recreates the proxy every frame.
+        Rain->BatchUpdateInstancesTransforms(0, RainTransforms, false, false, true);
+    }
+}
+
+void UPillowStarsAtmosphere::PrepareFirelight()
+{
+    const bool bEmbers = SelectedFirelight == EFirelight::Embers;
+    FirelightMaterial->SetVectorParameterValue(Tint,
+        bEmbers ? FLinearColor(0.71f, 0.32f, 0.065f) : FLinearColor(0.42f, 0.54f, 0.10f));
+    FirelightMaterial->SetVectorParameterValue(GlowTint,
+        bEmbers ? FLinearColor(0.46f, 0.095f, 0.013f) : FLinearColor(0.18f, 0.34f, 0.025f));
+
+    // Scatter the insects across a broad band. Sparks share a handful of low updrafts.
+    // The planes face the room origin, never the tracked head. The material fades out nearby fragments.
+    constexpr int32 Plumes = 14;
+    constexpr int32 Count = Plumes * 9;
+    FRandomStream Random(bEmbers ? 7513 : 4621);
+    Motes.Reset(Count);
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const double Angle = bEmbers
+            ? 2.0 * PI * (Index % Plumes) / Plumes + Random.FRandRange(-0.14f, 0.14f)
+            : 2.0 * PI * Index / Count + Random.FRandRange(-0.08f, 0.08f);
+        const double Distance = Random.FRandRange(385.0f, 665.0f);
+        const FVector Outward(FMath::Cos(Angle), FMath::Sin(Angle), 0.0);
+        const FVector Side(-Outward.Y, Outward.X, 0.0);
+        const double Height = bEmbers ? Random.FRandRange(-0.40f, -0.24f)
+            : -0.31 + 0.81 * FMath::Square(Random.FRand());
+        const FVector Anchor = Distance * (Outward + FVector::UpVector * Height);
+        const double Lift = bEmbers ? Distance * Random.FRandRange(0.31f, 0.58f) : Random.FRandRange(7.0f, 22.0f);
+        const double Frequency = bEmbers ? Random.FRandRange(0.049f, 0.083f) : Random.FRandRange(0.104f, 0.185f);
+        const FVector Axis = bEmbers ? Side + FVector::UpVector * Random.FRandRange(-0.33f, 0.33f) : Side;
+        const FQuat Rotation = FRotationMatrix::MakeFromXZ(Axis, -Anchor).ToQuat();
+        const double Scale = Distance * Random.FRandRange(0.00032f, 0.00061f) * FMath::Sqrt(DetailScale);
+        Motes.Add({Anchor, Side, Rotation, Random.FRand(), Frequency, Lift, Scale});
+    }
+    MoteTransforms.SetNum(Count);
+    MotePulses.SetNum(Count);
+    PreparedFirelight = SelectedFirelight;
+    UpdateFirelight(0.0f);
+}
+
+void UPillowStarsAtmosphere::UpdateFirelight(float DeltaSeconds)
+{
+    const bool bEmbers = PreparedFirelight == EFirelight::Embers;
+    double& Time = bEmbers ? EmberTime : FireflyTime;
+    Time += DeltaSeconds;
+    for (int32 Index = 0; Index < Motes.Num(); ++Index)
+    {
+        const FMote& Mote = Motes[Index];
+        const double Cycle = Time * Mote.Frequency + Mote.Phase;
+        const double Phase = 2.0 * PI * Cycle;
+        FVector Position = Mote.Anchor;
+        FVector Scale(Mote.Scale, Mote.Scale, 1.0);
+        if (bEmbers)
+        {
+            const double Age = FMath::Frac(Cycle);
+            Position.Z += Mote.Lift * Age;
+            Position += Mote.Side * ((9.0 + 19.0 * Age) * FMath::Sin(1.63 * Phase) + 21.0 * Age);
+            Scale.X *= 0.68 - 0.22 * Age;
+            Scale.Y *= 1.43 - 0.56 * Age;
+            // Complete the fade before recycling, even for a missed frame at the loop boundary.
+            MotePulses[Index] = FMath::SmoothStep(0.02, 0.17, Age) * (1.0 - FMath::SmoothStep(0.53, 0.97, Age));
+        }
+        else
+        {
+            Position.Z += Mote.Lift * FMath::Sin(0.47 * Phase);
+            Position += Mote.Side * (25.0 * FMath::Sin(0.34 * Phase) + 6.0 * FMath::Sin(0.84 * Phase));
+            const double Wave = 0.5 + 0.5 * FMath::Sin(Phase);
+            MotePulses[Index] = 0.065 + 0.935 * Wave * (0.45 + 0.55 * Wave);
+        }
+        MoteTransforms[Index] = FTransform(Mote.Rotation, Position, Scale);
+    }
+
+    if (Firelight->GetInstanceCount() == 0)
+    {
+        Firelight->AddInstances(MoteTransforms, false, false, false);
+    }
+    else
+    {
+        Firelight->BatchUpdateInstancesTransforms(0, MoteTransforms, false, false, true);
+    }
+    Firelight->SetCustomData(0, Motes.Num() - 1, MotePulses, false);
 }
 
 void UPillowStarsAtmosphere::UpdateRainTransforms(float DeltaSeconds)

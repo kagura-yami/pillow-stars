@@ -375,7 +375,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         const float Remaining = static_cast<float>(FMath::Clamp((FadeDeadline - Now) / GoodnightFadeSeconds, 0.0, 1.0));
         const float Fade = FMath::SmoothStep(0.0f, 1.0f, Remaining);
         Sky->SetSessionFade(Fade * NightGain);
-        Atmosphere->SetSessionFade(Fade * NightGain);
+        Atmosphere->SetSessionFade(Fade * NightGain * SkyBrightness);
         Companion->SetSessionFade(Fade);
         if (Remaining == 0.0f)
         {
@@ -395,7 +395,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         }
         Goodnight->SetHintVisible(bShowHint);
     }
-    if (IsStarMode())
+    if (IsStarMode() && SkyBrightness > 0.0f)
     {
         Sky->Advance(DeltaSeconds, View->GetForwardVector());
     }
@@ -1044,7 +1044,10 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const FVector PanelEnd = Hit.bOnPanel || (bSliding && Hit.bOnPlane) ? Hit.Point : RayEnd;
     const FVector End = bSeatTargeted ? CandidateEdge : PanelEnd;
     const bool bTargeted = bSeatTargeted || Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
-    DrawPointer(Origin, Direction, End, bSeatTargeted ? 0.027 : (bTargeted ? 0.015 : 0.009), bTargeted, bShowBeam);
+    // Limit the cursor to a fraction of a glyph, even when the panel is scaled down.
+    const double PanelDot = FMath::Clamp(Panel->GetRelativeScale3D().X * 0.105, 0.006, 0.011);
+    const double DotScale = bSeatTargeted ? 0.027 : Hit.bOnPanel ? PanelDot : (bTargeted ? 0.015 : 0.009);
+    DrawPointer(Origin, Direction, End, DotScale, bTargeted, bShowBeam);
 }
 
 void APillowStarsPawn::DrawPointer(const FVector& Origin, const FVector& Direction, const FVector& End,
@@ -1323,8 +1326,7 @@ void APillowStarsPawn::SynchronizeMode()
     // The OS 6 simulator composites its room under this dimmer, behind the virtual sky and panel.
     const bool bUseRoomDimmer = bAlphaPassthrough || (bNativePassthrough && bOS6Preview);
     RoomShade->SetMaterial(0, bUseRoomDimmer && TranslucentShade ? TranslucentShade : PreviewShade);
-    Sky->SetSkyVisibility(IsStarMode(), bConstellations);
-    Atmosphere->Show(Scene == EPillowScene::Rain, Scene == EPillowScene::Moon);
+    SyncSkyVisibility();
     ApplyEnvironmentBrightness();
     Panel->RequestRenderUpdate();
 #if PLATFORM_ANDROID
@@ -1335,6 +1337,14 @@ void APillowStarsPawn::SynchronizeMode()
             bAlphaPassthrough ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND : XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
     }
 #endif
+}
+
+void APillowStarsPawn::SyncSkyVisibility()
+{
+    const bool bLit = SkyBrightness > 0.0f;
+    Sky->SetSkyVisibility(bLit && IsStarMode(), bConstellations);
+    Atmosphere->Show(bLit && Scene == EPillowScene::Rain, bLit && Scene == EPillowScene::Moon,
+        bLit && Scene == EPillowScene::Fireflies, bLit && Scene == EPillowScene::Embers);
 }
 
 void APillowStarsPawn::ApplyEnvironmentBrightness()
@@ -1366,7 +1376,17 @@ void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
         SetMixerLevel(Control, Rounded);
         return;
     }
-    if (Control == EPillowControl::BrightnessSlider && Brightness != Rounded)
+    if (Control == EPillowControl::SkyLevel && SkyBrightness != Rounded)
+    {
+        const bool bVisibilityChanged = (SkyBrightness == 0.0f) != (Rounded == 0.0f);
+        SkyBrightness = Rounded;
+        // Keep the optical dimmer and companion lighting untouched. Exposure does not interrupt a meteor shower.
+        Sky->SetExposureScale((bOS6Preview ? 1.8f : 1.0f) * SkyBrightness);
+        Atmosphere->SetSessionFade(NightGain * SkyBrightness);
+        if (bVisibilityChanged) { SyncSkyVisibility(); }
+        Panel->RequestRenderUpdate();
+    }
+    else if (Control == EPillowControl::BrightnessSlider && Brightness != Rounded)
     {
         Brightness = Rounded;
         ApplyEnvironmentBrightness();
@@ -1415,7 +1435,7 @@ void APillowStarsPawn::LeaveGoodnight()
     Goodnight->SetHintVisible(false);
     ClearCompanion();
     Sky->SetSessionFade(1.0f);
-    Atmosphere->SetSessionFade(1.0f);
+    Atmosphere->SetSessionFade(SkyBrightness);
     Companion->SetSessionFade(1.0f);
 }
 
@@ -2131,10 +2151,29 @@ void APillowStarsPawn::SetSleepTimer(int32 Minutes)
     bChoosingTimer = false;
     if (Bedtime.Program)
     {
+        Bedtime.RecoveryStart = 0.0;
         SetNightGain(1.0f);
     }
     TimerMinutes = Minutes;
     TimerDeadline = TimerMinutes > 0 ? FPlatformTime::Seconds() + TimerMinutes * 60.0 : 0.0;
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::ExtendSleepTimer()
+{
+    const double Now = FPlatformTime::Seconds();
+    if (TimerMinutes <= 0 || TimerDeadline <= Now)
+    {
+        return;
+    }
+    TimerMinutes += 5;
+    TimerDeadline += 5.0 * 60.0;
+    if (Bedtime.Program && NightGain < 1.0f && Bedtime.RecoveryStart == 0.0)
+    {
+        Bedtime.RecoveryStart = Now;
+        Bedtime.RecoveryGain = NightGain;
+    }
+    bChoosingTimer = false;
     Panel->RequestRenderUpdate();
 }
 
@@ -2253,6 +2292,16 @@ void APillowStarsPawn::SelectReleased()
 int32 APillowStarsPawn::GetTimerSeconds(double Now) const
 {
     return TimerMinutes == 0 ? 0 : FMath::Max(0, FMath::CeilToInt(TimerDeadline - Now));
+}
+
+FText APillowStarsPawn::GetTimerSummary() const
+{
+    if (TimerMinutes == 0)
+    {
+        return LOCTEXT("NoDeadline", "不定时 · 点「晚安」结束");
+    }
+    const auto End = FDateTime::Now() + FTimespan::FromSeconds(FMath::Max(0.0, TimerDeadline - FPlatformTime::Seconds()));
+    return FText::Format(LOCTEXT("EndTime", "剩余 {0}   ·   {1} 结束"), GetTimerLabel(), FText::FromString(End.ToString(TEXT("%H:%M"))));
 }
 
 FText APillowStarsPawn::GetTimerLabel() const
