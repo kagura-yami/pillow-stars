@@ -350,7 +350,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     {
         const FPillowStarsDoorway& Door = *Arrival.Door;
         const TOptional<double> Facing = NearbyGreetingYaw(Arrival.FloorPose, Viewer, Unit);
-        const bool bCanGreet = Facing.IsSet() && ((Viewer - Door.Threshold) | Door.Inward) > 0.0
+        const bool bCanGreet = !IsDrowsy() && Facing.IsSet() && ((Viewer - Door.Threshold) | Door.Inward) > 0.0
             && FMath::Abs(FMath::FindDeltaAngleDegrees(Door.Inward.Rotation().Yaw, *Facing)) <= GreetingConeDegrees
             && PillowStarsDoorway::IsDoorVisibleThroughHall(Door, Viewer);
         if (AdvanceGroundedTurn(Step, Facing.Get(0.0), bCanGreet))
@@ -519,13 +519,15 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     {
         DeferCompanionRest();
     }
-    const bool bQuiet = Bedtime.bGuiding || NightGain < 1.0f;
-    Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing, View->GetForwardVector(), bQuiet);
+    const bool bQuiet = bEnding || Bedtime.bGuiding || NightLightGain < 1.0f || NightGain < 1.0f;
+    const EPillowCompanionRoutine Routine = IsDrowsy() ? EPillowCompanionRoutine::Drowsy
+        : (bQuiet ? EPillowCompanionRoutine::Quiet : EPillowCompanionRoutine::Normal);
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing, View->GetForwardVector(), Routine);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);
     const bool bInvited = Companion->ConsumeSeatInvitation();
-    if (bDialogueTarget && !bQuiet)
+    if (bDialogueTarget && Routine != EPillowCompanionRoutine::Quiet)
     {
         const bool bHasRestSurface = !bBedTooSmallForLying && (CurrentMattress.IsValid() || CurrentLyingPose.IsSet());
         switch (Companion->ConsumeRestCue(bHasRestSurface))
@@ -540,7 +542,7 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
             RequestCompanionPose(EPillowCompanionPose::Prone);
             break;
         default:
-            if (bInvited)
+            if (bInvited && Routine == EPillowCompanionRoutine::Normal)
             {
                 CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "SeatInvitation", "坐我旁边吧"));
             }

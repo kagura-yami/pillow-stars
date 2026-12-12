@@ -36,6 +36,7 @@
 #include "Sound/SoundBase.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/SWidget.h"
+#include "Widgets/Text/STextBlock.h"
 #include "Layout/Children.h"
 
 struct FPillowStarsPanelTestAccess
@@ -300,6 +301,51 @@ struct FPillowStarsPanelTestAccess
         ClickVisible(Control);
     }
 
+    // Exercise precisely the surface under the controller, without implicit page navigation.
+    static void PressVisible(FAutomationTestBase& Test, APillowStarsPawn& Pawn, EPillowControl Control)
+    {
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const FVector Target = Center(Pawn, Control);
+        Point(Pawn, Eye, Target);
+        if (Test.TestTrue(FString::Printf(TEXT("Ray reaches the visible button %d"), static_cast<int32>(Control)),
+            Control != EPillowControl::OpenRelease && Pawn.IsControlVisible(Control) && Pawn.IsControlHovered(Control)))
+        {
+            Point(Pawn, Eye, Target, true);
+            Point(Pawn, Eye, Target, false, true);
+        }
+    }
+
+    static void ExpandPlaybackPanel(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        const double Deadline = Pawn.TimerDeadline;
+        Test.TestTrue(TEXT("Playback reopens the mini panel"), Pawn.Panel->IsVisible() && Pawn.IsMiniPanel());
+        PressVisible(Test, Pawn, EPillowControl::ExpandPanel);
+        Test.TestTrue(TEXT("Expand opens full controls without changing playback time"),
+            Pawn.Panel->IsVisible() && !Pawn.IsMiniPanel() && Pawn.TimerDeadline == Deadline);
+    }
+
+    // Check the rendered Slate branch, including nested card labels, not just the timer getter.
+    static bool HasVisibleClock(SWidget& Widget)
+    {
+        if (!Widget.GetVisibility().IsVisible()) { return false; }
+        if (Widget.GetType() == TEXT("STextBlock"))
+        {
+            const FString Text = static_cast<STextBlock&>(Widget).GetText().ToString();
+            for (int32 Index = 1; Index + 1 < Text.Len(); ++Index)
+            {
+                if ((Text[Index] == ':' || Text[Index] == 0xFF1A) && FChar::IsDigit(Text[Index - 1])
+                    && FChar::IsDigit(Text[Index + 1])) { return true; }
+            }
+            return false;
+        }
+        FChildren* Children = Widget.GetChildren();
+        for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+        {
+            if (HasVisibleClock(Children->GetChildAt(Index).Get())) { return true; }
+        }
+        return false;
+    }
+
     static void CheckPanelFollow(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
     {
         const FTransform Camera = Pawn.View->GetComponentTransform();
@@ -406,6 +452,7 @@ struct FPillowStarsPanelTestAccess
         TGuardValue<FString> TestFile(Pawn.MixFile, Temp);
         TGuardValue<TOptional<FPillowSavedMix>> TestFavorite(Pawn.SavedMix, TOptional<FPillowSavedMix>());
         if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        ExpandPlaybackPanel(Test, Pawn);
         Click(Pawn, Eye, EPillowControl::PageAudio);
         Click(Pawn, Eye, EPillowControl::OpenMixer);
         Test.TestTrue(TEXT("Mixer is inside Sound and intercepts only its visible controls"),
@@ -937,10 +984,16 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("The guide returns on the original timeline"), Pawn.BreathGuide->IsVisible());
         Pawn.TogglePanel();
         Pawn.AdvanceBedtime(Start + 12.0, true);
+        Test.TestTrue(TEXT("The mini panel pauses the breathing cue without ending the exercise"),
+            !Pawn.BreathGuide->IsVisible() && Pawn.IsBreathing() && !Pawn.IsControlVisible(EPillowControl::SkipBreath));
+        Capture(TEXT("MiniBreathing.png"), true);
+        Test.TestFalse(TEXT("The mini panel never shows a countdown"), HasVisibleClock(*Pawn.Panel->GetSlateWidget()));
+        ExpandPlaybackPanel(Test, Pawn);
         Test.TestTrue(TEXT("Opening controls suppresses the lamp and offers skip"),
             !Pawn.BreathGuide->IsVisible() && Pawn.IsControlVisible(EPillowControl::SkipBreath)
             && !Pawn.IsControlVisible(EPillowControl::BedtimeSky));
         Capture(TEXT("TonightGuiding.png"), true);
+        Test.TestTrue(TEXT("The full player shows the countdown by default"), HasVisibleClock(*Pawn.Panel->GetSlateWidget()));
         const double GuideDeadline = Pawn.TimerDeadline;
         const auto PreviousLevels = Pawn.Bedtime.PreviousMix.Levels;
         Pawn.SetMixerLevel(EPillowControl::NatureLevel, 0.23f);
@@ -949,6 +1002,7 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("Skipping keeps the mix and original deadline"),
             !Pawn.IsBreathing() && !Pawn.Panel->IsVisible() && Pawn.TimerDeadline == GuideDeadline);
         Pawn.TogglePanel();
+        ExpandPlaybackPanel(Test, Pawn);
         Click(Pawn, Eye, EPillowControl::ExitBedtime);
         Test.TestTrue(TEXT("Exit restores the old deadline without prolonging the previous timer"),
             !Pawn.GetNightProgram() && Pawn.TimerDeadline == OriginalDeadline && Pawn.TimerMinutes == 30
@@ -959,6 +1013,7 @@ struct FPillowStarsPanelTestAccess
             Pawn.Scene == EPillowScene::Rain && Pawn.bRain && Pawn.SelectedRecording == EPillowControl::ForestWind
             && Pawn.TimerMinutes == 15 && !Pawn.IsBreathing());
         Pawn.TogglePanel();
+        ExpandPlaybackPanel(Test, Pawn);
         Click(Pawn, Eye, EPillowControl::BedtimeSky);
         Test.TestTrue(TEXT("Hiding the weather keeps both sound layers"), Pawn.IsSkyOff() && Pawn.bRain
             && Pawn.SelectedRecording == EPillowControl::ForestWind);
@@ -970,6 +1025,7 @@ struct FPillowStarsPanelTestAccess
             Pawn.TimerMinutes == 20 && Pawn.Scene == EPillowScene::Moon && !Pawn.bRain
             && Pawn.SelectedRecording == EPillowControl::Ocean && !Pawn.IsBreathing());
         Pawn.TogglePanel();
+        ExpandPlaybackPanel(Test, Pawn);
     }
 
     static void CheckWindDown(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> Capture)
@@ -980,20 +1036,40 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("The active ocean loop is ready for the final taper"), !Pawn.bRecordingFailed
             && !Pawn.PendingRecordingLoad && Pawn.SelectedRecording == EPillowControl::Ocean
             && Pawn.PlayingRecordingIndex != INDEX_NONE);
-        Pawn.TimerDeadline = FPlatformTime::Seconds() + 22.5;
-        Pawn.AdvanceBedtime(FPlatformTime::Seconds(), true);
+        const double Now = FPlatformTime::Seconds();
+        Pawn.TimerDeadline = Now + 22.5;
+        Pawn.AdvanceBedtime(Pawn.TimerDeadline - 60.0, true);
+        Test.TestTrue(TEXT("Moonlight softens before the ocean changes volume"),
+            Pawn.NightLightGain < 1.0f && Pawn.NightLightGain > 0.0f && Pawn.NightGain == 1.0f);
+        Pawn.AdvanceBedtime(Now, true);
         Test.TestTrue(TEXT("Last 45 seconds reduce playback, preserving volume and passthrough settings"),
             FMath::IsNearlyEqual(Pawn.NightGain, 0.70f, 0.01f) && Volume == Pawn.Volume && Room == Pawn.Brightness);
         Pawn.Panel->RequestRenderUpdate();
         Capture();
+        Pawn.AdvanceBedtime(Pawn.TimerDeadline - 15.0, true);
+        Test.TestTrue(TEXT("The moon is out while the ocean is still audible"),
+            Pawn.NightLightGain == 0.0f && Pawn.NightGain > 0.0f && Room == Pawn.Brightness);
         Click(Pawn, Eye, EPillowControl::TimerOff);
         Test.TestTrue(TEXT("Removing the deadline cancels attenuation, not the mix"),
-            Pawn.NightGain == 1.0f && Pawn.GetNightProgram() && !Pawn.TimerMinutes);
+            Pawn.NightGain == 1.0f && Pawn.NightLightGain == 1.0f && Pawn.GetNightProgram() && !Pawn.TimerMinutes);
         Click(Pawn, Eye, EPillowControl::ExitBedtime);
         Click(Pawn, Eye, EPillowControl::StarBreath);
         Pawn.AdvanceBedtime(Pawn.Bedtime.Start + 60.0, true);
         Test.TestTrue(TEXT("The guide ends on its own without ending the program"),
             Pawn.GetNightProgram() && !Pawn.IsBreathing() && !Pawn.BreathGuide->IsVisible());
+        TapPanelShortcut(Pawn);
+        ExpandPlaybackPanel(Test, Pawn);
+        Click(Pawn, Eye, EPillowControl::ExitBedtime);
+        Click(Pawn, Eye, EPillowControl::StarBreath);
+        const double Deadline = Pawn.TimerDeadline;
+        Pawn.AdvanceBedtime(Pawn.Bedtime.Start + 2.0, true);
+        Test.TestTrue(TEXT("The breathing guide is running before settling"), Pawn.BreathGuide->IsVisible());
+        TapPanelShortcut(Pawn);
+        PressVisible(Test, Pawn, EPillowControl::Drowsy);
+        Pawn.AdvanceBedtime(Pawn.Bedtime.Start + 5.0, true);
+        Test.TestTrue(TEXT("Drowsy stops the breathing cue without restarting the stream or timer"),
+            Pawn.IsDrowsy() && !Pawn.IsBreathing() && !Pawn.BreathGuide->IsVisible() && !Pawn.Panel->IsVisible()
+            && Pawn.SelectedRecording == EPillowControl::Brook && Pawn.TimerDeadline == Deadline);
         Pawn.TimerDeadline = FPlatformTime::Seconds() - 1.0;
         Pawn.Tick(0.0f);
         Test.TestTrue(TEXT("Program expiration uses the ordinary goodnight path without a stale loader"),
@@ -1092,6 +1168,7 @@ struct FPillowStarsPanelTestAccess
         const int32 Track = Pawn.PlayingRecordingIndex;
         const double Deadline = Pawn.TimerDeadline;
         if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        ExpandPlaybackPanel(Test, Pawn);
         Test.TestTrue(TEXT("Playback replaces both shelves with program controls"),
             !Pawn.IsControlVisible(EPillowControl::TonightClassic) && !Pawn.IsControlVisible(EPillowControl::TonightWoodland)
             && !Pawn.IsControlVisible(EPillowControl::MeadowNight) && Pawn.IsControlVisible(EPillowControl::BedtimeSky));
@@ -1115,7 +1192,32 @@ struct FPillowStarsPanelTestAccess
             && Pawn.IsSkyOff() && Pawn.bNoise && !Pawn.bRain && Pawn.TimerMinutes == 5 && !Pawn.IsBreathing()
             && !Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == INDEX_NONE && Pawn.SelectedRecording == EPillowControl::None);
         if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        ExpandPlaybackPanel(Test, Pawn);
         Capture(TEXT("TonightQuiet.png"));
+        const double OriginalDeadline = Pawn.TimerDeadline;
+        Test.TestFalse(TEXT("Hiding the time is opt-in"), Pawn.IsTimeHidden());
+        PressVisible(Test, Pawn, EPillowControl::Settings);
+        PressVisible(Test, Pawn, EPillowControl::HideTime);
+        Test.TestTrue(TEXT("General settings reflect the user's clock preference"),
+            Pawn.IsTimeHidden() && Pawn.IsControlSelected(EPillowControl::HideTime));
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("SettingsHideTime.png"));
+        PressVisible(Test, Pawn, EPillowControl::Settings);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TonightHiddenTime.png"));
+        Test.TestFalse(TEXT("The active card omits the hidden countdown"), HasVisibleClock(*Pawn.Panel->GetSlateWidget()));
+        PressVisible(Test, Pawn, EPillowControl::Timer);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TimerHiddenTime.png"));
+        Test.TestTrue(TEXT("The picker still offers durations without showing a countdown or end time"),
+            !HasVisibleClock(*Pawn.Panel->GetSlateWidget()) && Pawn.IsControlVisible(EPillowControl::Timer10)
+            && Pawn.IsControlVisible(EPillowControl::ExtendTimer) && Pawn.IsControlSelected(EPillowControl::Timer5));
+        PressVisible(Test, Pawn, EPillowControl::Timer);
+        PressVisible(Test, Pawn, EPillowControl::Settings);
+        PressVisible(Test, Pawn, EPillowControl::HideTime);
+        PressVisible(Test, Pawn, EPillowControl::Settings);
+        Test.TestTrue(TEXT("Clock preferences do not change the playing session"),
+            !Pawn.IsTimeHidden() && Pawn.TimerDeadline == OriginalDeadline && Pawn.bNoise);
         Click(Pawn, Eye, EPillowControl::BedtimeSky);
         Test.TestTrue(TEXT("A previously unlit room falls back to stars"), Pawn.IsStarMode() && Pawn.bNoise);
         Click(Pawn, Eye, EPillowControl::BedtimeSky);
@@ -1132,6 +1234,7 @@ struct FPillowStarsPanelTestAccess
         Pawn.TimerDeadline = Deadline;
         Pawn.AdvanceBedtime(FPlatformTime::Seconds(), true);
         const float Taper = Pawn.NightGain;
+        const float Light = Pawn.NightLightGain;
         Click(Pawn, Eye, EPillowControl::Timer);
         Test.TestTrue(TEXT("A running timer offers an extension during the taper"),
             Taper < 1.0f && Pawn.IsControlVisible(EPillowControl::ExtendTimer));
@@ -1141,12 +1244,16 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("Extend adds five minutes to the existing deadline without restarting playback"),
             Pawn.TimerDeadline == Deadline + 300.0 && Pawn.GetPanelPage() == EPillowPanelPage::Tonight
             && Pawn.Bedtime.Start == Start && Pawn.GetNightProgress() > 0.0f && Pawn.bNoise && Pawn.IsSkyOff()
-            && Pawn.NightGain == Taper);
-        const double ExtendedAt = FPlatformTime::Seconds();
-        Pawn.AdvanceBedtime(ExtendedAt + 1.0, true);
-        Test.TestTrue(TEXT("The gain recovers progressively"), Pawn.NightGain > Taper && Pawn.NightGain < 1.0f);
-        Pawn.AdvanceBedtime(ExtendedAt + 2.1, true);
-        Test.TestEqual(TEXT("The full gain returns within two seconds"), Pawn.NightGain, 1.0f);
+            && Pawn.NightGain <= Taper && Pawn.NightLightGain <= Light);
+        // Wall time advances during the panel capture. Use the gains at the actual click as the ceiling.
+        const float HeldGain = Pawn.NightGain;
+        const float HeldLight = Pawn.NightLightGain;
+        Pawn.AdvanceBedtime(FPlatformTime::Seconds() + 2.1, true);
+        Test.TestTrue(TEXT("The extended program holds both gains instead of restoring the old levels"),
+            FMath::IsNearlyEqual(Pawn.NightGain, HeldGain) && FMath::IsNearlyEqual(Pawn.NightLightGain, HeldLight));
+        Pawn.AdvanceBedtime(Pawn.TimerDeadline - 10.0, true);
+        Test.TestTrue(TEXT("The extended program still finishes with a taper"),
+            Pawn.NightGain < HeldGain && Pawn.NightLightGain == 0.0f);
         Click(Pawn, Eye, EPillowControl::ExitBedtime);
         Test.TestTrue(TEXT("Leaving Quiet Night clears the extension and noise"),
             !Pawn.GetNightProgram() && !Pawn.bNoise && !Pawn.TimerMinutes && Pawn.IsSkyOff());
@@ -1176,18 +1283,7 @@ struct FPillowStarsPanelTestAccess
     {
         using Button = EPillowControl;
         const FVector Eye = Pawn.View->GetComponentLocation();
-        // Only press the control actually under the ray. Do not navigate implicitly or ever activate the external link.
-        const auto Press = [&](Button Control)
-        {
-            const FVector Target = Center(Pawn, Control);
-            Point(Pawn, Eye, Target);
-            if (Test.TestTrue(FString::Printf(TEXT("Settings flow reaches button %d"), static_cast<int32>(Control)),
-                Control != Button::OpenRelease && Pawn.IsControlVisible(Control) && Pawn.IsControlHovered(Control)))
-            {
-                Point(Pawn, Eye, Target, true);
-                Point(Pawn, Eye, Target, false, true);
-            }
-        };
+        const auto Press = [&](Button Control) { PressVisible(Test, Pawn, Control); };
         const auto Snapshot = [&](const TCHAR* Name)
         {
             Pawn.CancelPanelPointer();
@@ -1205,6 +1301,7 @@ struct FPillowStarsPanelTestAccess
                 && !Pawn.IsControlVisible(Button::Noise) && !Pawn.IsControlVisible(Button::OpenMixer)
                 && !Pawn.IsControlVisible(Button::Timer10) && !Pawn.IsControlVisible(Button::QuickMix)
                 && Pawn.IsControlVisible(Button::FollowView) == (Section == Button::SettingsGeneral)
+                && Pawn.IsControlVisible(Button::HideTime) == (Section == Button::SettingsGeneral)
                 && Pawn.IsControlVisible(Button::ResetPanel) == (Section == Button::SettingsGeneral)
                 && Pawn.IsControlVisible(Button::OpenRelease) == (Section == Button::SettingsUpdates)
                 && Pawn.IsControlVisible(Button::Terms) == (Section == Button::SettingsPrivacy)
@@ -1290,6 +1387,7 @@ struct FPillowStarsPanelTestAccess
         Press(Button::Close);
         Test.TestFalse(TEXT("Close hides the whole panel"), Pawn.Panel->IsVisible());
         if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        ExpandPlaybackPanel(Test, Pawn);
         Test.TestTrue(TEXT("Reopening resumes the original page with all session values intact"),
             Pawn.GetPanelPage() == EPillowPanelPage::Scene && Pawn.Scene == Scene && Pawn.Brightness == Room
             && Pawn.GetSliderValue(Button::SkyLevel) == Lights && Pawn.Volume == Master && Pawn.bNoise
@@ -1300,6 +1398,136 @@ struct FPillowStarsPanelTestAccess
         Press(Button::Noise);
         Press(Button::PageTonight);
         Pawn.CancelPanelPointer();
+    }
+
+    static void CheckMiniPlayback(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using namespace PillowPanelLayout;
+        using Button = EPillowControl;
+        const auto Press = [&](Button Control) { PressVisible(Test, Pawn, Control); };
+        const FTransform Camera = Pawn.View->GetComponentTransform();
+        const FVector Eye = Camera.GetLocation();
+        const float Room = Pawn.Brightness;
+        const float Light = Pawn.SkyBrightness;
+        Press(Button::PageScene);
+        Press(Button::Stars);
+        Press(Button::PageAudio);
+        Press(Button::Rain);
+        Press(Button::Noise);
+        Press(Button::Close);
+        TapPanelShortcut(Pawn);
+        Test.TestTrue(TEXT("A manual mix without a program or timer also opens compact controls"),
+            Pawn.IsMiniPanel() && Pawn.bRain && Pawn.bNoise && !Pawn.GetNightProgram() && !Pawn.TimerMinutes);
+        for (const auto& Rect : Controls)
+        {
+            Point(Pawn, Eye, Center(Pawn, Rect.Control));
+            Test.TestEqual(TEXT("The mini panel exposes only its own controls"),
+                Pawn.IsControlVisible(Rect.Control), FindMiniControl(Rect.Control) != nullptr);
+            Test.TestEqual(TEXT("The active mini controls match their ray targets"),
+                Pawn.IsControlHovered(Rect.Control), Pawn.IsControlVisible(Rect.Control));
+        }
+        const FVector DockRay = (Center(Pawn, Button::PageAudio) - Eye).GetSafeNormal();
+        Test.TestFalse(TEXT("The hidden dock cannot consume a ray"), Pawn.TracePanel(Eye, DockRay).bOnPanel);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("MiniMix.png"));
+
+        const FVector Handle = Center(Pawn, Button::Move);
+        const double Now = FPlatformTime::Seconds();
+        const float BeforeGrab = Pawn.Volume;
+        Point(Pawn, Eye, Handle, true);
+        Pawn.AdjustMiniVolume(0.0, Now);
+        Pawn.AdjustMiniVolume(-0.92, Now + 0.1);
+        Test.TestEqual(TEXT("Dragging reserves the stick for panel placement"), Pawn.Volume, BeforeGrab);
+        Pawn.AdvanceMiniPanel(Pawn.MiniPanelDeadline + 1.0);
+        Test.TestTrue(TEXT("Idle timeout never interrupts a grab"), Pawn.bDragging && Pawn.Panel->IsVisible());
+        Point(Pawn, Eye, Handle, false, true);
+        const auto Slider = Pawn.GetPanelBounds(VolumeSlider);
+        const double X = Slider.X + TrackInset + 0.31 * (Slider.Width - 2.0 * TrackInset);
+        const FVector Target = OnPanel(Pawn, FVector2D(X, Slider.Y + SliderTrackY + 3.5));
+        Point(Pawn, Eye, Center(Pawn, Button::VolumeSlider), true);
+        Pawn.AdvanceMiniPanel(Pawn.MiniPanelDeadline + 1.0);
+        Point(Pawn, Eye, Target);
+        Test.TestTrue(TEXT("A held mini slider survives the timeout and uses the compact track coordinates"),
+            Pawn.IsControlPressed(Button::VolumeSlider) && FMath::IsNearlyEqual(Pawn.Volume, 0.31f)
+            && Pawn.Brightness == Room && Pawn.SkyBrightness == Light);
+        Point(Pawn, Eye, Target, false, true);
+        Pawn.AdjustMiniVolume(0.0, Now + 0.2);
+        Pawn.AdjustMiniVolume(0.90, Now + 0.3);
+        Pawn.AdjustMiniVolume(0.92, Now + 2.0);
+        Test.TestTrue(TEXT("Holding the stick raises volume by exactly one step"),
+            FMath::IsNearlyEqual(Pawn.Volume, 0.36f, 0.001f));
+        Pawn.AdjustMiniVolume(0.0, Now + 2.1);
+        Pawn.AdjustMiniVolume(-0.90, Now + 2.2);
+        Test.TestTrue(TEXT("Centering the stick enables another volume step"),
+            FMath::IsNearlyEqual(Pawn.Volume, 0.31f, 0.001f));
+        Pawn.CancelPanelPointer();
+        Pawn.AdvanceMiniPanel(Pawn.MiniPanelDeadline - 0.1);
+        Test.TestTrue(TEXT("Release allows time for a second action"), Pawn.Panel->IsVisible());
+        Pawn.AdvanceMiniPanel(Pawn.MiniPanelDeadline + 0.1);
+        Test.TestTrue(TEXT("Idle controls hide without ending the mix"), !Pawn.Panel->IsVisible() && Pawn.bRain && Pawn.bNoise);
+
+        TapPanelShortcut(Pawn);
+        Press(Button::ExtendTimer);
+        Test.TestTrue(TEXT("The first five-minute action starts a timer for an untimed mix"),
+            Pawn.TimerMinutes == 5 && FMath::IsNearlyEqual(Pawn.TimerDeadline - FPlatformTime::Seconds(), 300.0, 1.0));
+        const double Deadline = FPlatformTime::Seconds() + 10.0;
+        Pawn.TimerDeadline = Deadline;
+        Pawn.AdvanceBedtime(Deadline - 60.0, true);
+        Test.TestTrue(TEXT("A standalone timer starts with light attenuation only"),
+            Pawn.NightLightGain < 1.0f && Pawn.NightLightGain > 0.0f && Pawn.NightGain == 1.0f);
+        Pawn.AdvanceBedtime(Deadline - 10.0, true);
+        const float Audio = Pawn.NightGain;
+        Test.TestTrue(TEXT("The two manual layers continue tapering after lights go out"),
+            Pawn.NightLightGain == 0.0f && Audio < 1.0f && Audio > 0.0f
+            && FMath::IsNearlyEqual(Pawn.Rain->VolumeMultiplier, 0.31f * Pawn.Levels.Rain * Audio, 0.0001f)
+            && FMath::IsNearlyEqual(Pawn.Noise->VolumeMultiplier, 0.31f * Pawn.Levels.Noise * Audio, 0.0001f));
+        Press(Button::ExtendTimer);
+        Pawn.AdvanceBedtime(Deadline + 120.0, true);
+        Test.TestTrue(TEXT("Extending a dark manual mix never relights it or raises its level"),
+            Pawn.TimerDeadline == Deadline + 300.0 && Pawn.NightLightGain == 0.0f && Pawn.NightGain <= Audio
+            && Pawn.Brightness == Room && Pawn.SkyBrightness == Light && Pawn.IsStarMode());
+        ExpandPlaybackPanel(Test, Pawn);
+        Press(Button::Timer);
+        Press(Button::TimerOff);
+        Press(Button::Timer);
+        Press(Button::Drowsy);
+        Test.TestTrue(TEXT("Drowsy from the timer page provides ten minutes for an untimed mix"),
+            Pawn.IsDrowsy() && !Pawn.Panel->IsVisible() && Pawn.TimerMinutes == 10
+            && FMath::IsNearlyEqual(Pawn.TimerDeadline - FPlatformTime::Seconds(), 600.0, 1.0));
+        const double DrowsyDeadline = Pawn.TimerDeadline;
+        Pawn.Bedtime.LightTransitionStart -= 30.0;
+        Pawn.AdvanceBedtime(FPlatformTime::Seconds(), true);
+        Test.TestTrue(TEXT("Drowsy settles the sky independently of the room, mix and camera"),
+            Pawn.NightLightGain > 0.0f && Pawn.NightLightGain < 0.5f && Pawn.NightGain == 1.0f
+            && Pawn.Brightness == Room && Pawn.SkyBrightness == Light && Pawn.bRain && Pawn.bNoise
+            && Pawn.View->GetComponentTransform().Equals(Camera));
+        const float Dimmed = Pawn.NightLightGain;
+        TapPanelShortcut(Pawn);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("MiniDrowsy.png"));
+        Test.TestFalse(TEXT("Drowsy controls are free of clocks"), HasVisibleClock(*Pawn.Panel->GetSlateWidget()));
+        Press(Button::ExtendTimer);
+        Test.TestTrue(TEXT("Extending leaves the quiet routine intact"), Pawn.IsDrowsy()
+            && Pawn.TimerDeadline == DrowsyDeadline + 300.0 && FMath::IsNearlyEqual(Pawn.NightLightGain, Dimmed));
+        Press(Button::Drowsy);
+        Test.TestFalse(TEXT("The user can leave the quiet routine"), Pawn.IsDrowsy());
+        Press(Button::Drowsy);
+        Test.TestTrue(TEXT("Settling again preserves the chosen deadline"),
+            Pawn.IsDrowsy() && Pawn.TimerDeadline == DrowsyDeadline + 300.0 && !Pawn.Panel->IsVisible());
+        TapPanelShortcut(Pawn);
+        Press(Button::Goodnight);
+        Test.TestTrue(TEXT("Goodnight ends quiet playback from the mini panel"),
+            Pawn.IsEnding() && !Pawn.IsDrowsy() && !Pawn.Panel->IsVisible() && !Pawn.TimerMinutes);
+        CompleteGoodnightFade(Pawn);
+        Test.TestTrue(TEXT("The headset hint appears once after quiet playback"), IsGoodnightHintVisible(Pawn));
+        Pawn.GoodnightHintDeadline = FPlatformTime::Seconds() - 1.0;
+        Pawn.Tick(0.0f);
+        Test.TestFalse(TEXT("The headset hint expires"), IsGoodnightHintVisible(Pawn));
+        TapPanelShortcut(Pawn);
+        Test.TestTrue(TEXT("An ended session opens the full panel"), Pawn.Panel->IsVisible() && !Pawn.IsMiniPanel());
+        TapPanelShortcut(Pawn);
+        Pawn.Tick(0.0f);
+        Test.TestFalse(TEXT("Closing controls cannot revive the hint"), IsGoodnightHintVisible(Pawn));
     }
 
     static void ExpireTimer(APillowStarsPawn& Pawn)
@@ -1820,6 +2048,8 @@ bool FCheckDesktopSession::Update()
         Pawn->TogglePanel();
         Check->TestTrue(TEXT("The new size and depth persist after release and reopening"),
             Panel->GetComponentTransform().Equals(ReleasedPanel));
+        PanelTest::ExpandPlaybackPanel(*Check, *Pawn);
+        Check->TestTrue(TEXT("Expanding keeps the mini panel's transform"), Panel->GetComponentTransform().Equals(ReleasedPanel));
         PanelTest::Point(*Pawn, Origin, PanelTest::Center(*Pawn, EPillowControl::Noise));
         Check->TestTrue(TEXT("Button hits follow the resized panel"), Pawn->IsControlHovered(EPillowControl::Noise));
         PanelTest::CheckPanelFollow(*Check, *Pawn);
@@ -1888,6 +2118,7 @@ bool FCheckDesktopSession::Update()
         using PanelTest = FPillowStarsPanelTestAccess;
         CapturePreview(*Player, TEXT("RainScene.png"), false, nullptr, FRotator(10.0, -25.0, 0.0));
         Pawn->TogglePanel();
+        PanelTest::ExpandPlaybackPanel(*Check, *Pawn);
         const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
         PanelTest::Click(*Pawn, Origin, EPillowControl::MoonScene);
         Check->TestTrue(TEXT("Moon preset is selected"), Pawn->IsControlSelected(EPillowControl::MoonScene));
@@ -1911,6 +2142,7 @@ bool FCheckDesktopSession::Update()
         }
         Check->TestTrue(TEXT("The crescent renders softly near the center of the moon preview"), MoonLight > 30);
         Pawn->TogglePanel();
+        PanelTest::ExpandPlaybackPanel(*Check, *Pawn);
         const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
         PanelTest::Click(*Pawn, Origin, EPillowControl::Stars);
         Check->TestTrue(TEXT("Star preset can be restored from moon mode"), Pawn->IsStarMode());
@@ -2062,6 +2294,7 @@ bool FCheckDesktopSession::Update()
     {
         using PanelTest = FPillowStarsPanelTestAccess;
         Check->TestTrue(TEXT("Tab shows the panel again"), Panel->IsVisible());
+        PanelTest::ExpandPlaybackPanel(*Check, *Pawn);
         const FString Timer = Pawn->GetTimerLabel().ToString();
         Check->TestTrue(TEXT("6 advances to the 30-minute timer"), Timer.EndsWith(TEXT("30:00")) || Timer.Contains(TEXT("29:")));
         PanelTest::TapPanelShortcut(*Pawn);
@@ -2236,6 +2469,11 @@ bool FCheckDesktopSession::Update()
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
     {
         FPillowStarsPanelTestAccess::CheckSettings(*Check, *Pawn, CapturePanel);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
+    {
+        FPillowStarsPanelTestAccess::CheckMiniPlayback(*Check, *Pawn, CapturePanel);
         return true;
     }));
     return true;

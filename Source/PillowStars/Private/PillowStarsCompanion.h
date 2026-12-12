@@ -38,6 +38,13 @@ enum class EPillowCompanionRestCue : uint8
     ReadInBed,
 };
 
+enum class EPillowCompanionRoutine : uint8
+{
+    Normal,
+    Quiet,   // Keep still during guidance or a fade.
+    Drowsy,  // The user explicitly asked to settle.
+};
+
 struct FPillowCompanionActivityPose
 {
     FVector InvitePoint = FVector::ZeroVector;
@@ -203,7 +210,8 @@ public:
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
     void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume,
-        bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector, bool bQuiet = false);
+        bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector,
+        EPillowCompanionRoutine InRoutine = EPillowCompanionRoutine::Normal);
     void DeferAutonomousRest();
     EPillowCompanionRestCue ConsumeRestCue(bool bCanRecline);
     bool ConsumeSeatInvitation();
@@ -323,7 +331,8 @@ private:
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;
     bool bUserInteracting = false;
-    bool bQuietProgram = false;
+    EPillowCompanionRoutine Routine = EPillowCompanionRoutine::Normal;
+    bool bDrowsyPoseChosen = false;
     bool bConversing = false;
     bool bWasConversing = false;
     bool bUserNearby = false;

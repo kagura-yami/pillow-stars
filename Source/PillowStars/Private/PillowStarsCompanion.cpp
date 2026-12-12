@@ -1675,6 +1675,8 @@ void UPillowStarsCompanion::TransitionTo(const FTransform& Placement, EPillowCom
     {
         RestPlacement = Placement;
     }
+    // After the first request, respect the chosen pose until this wind-down ends.
+    bDrowsyPoseChosen = Routine == EPillowCompanionRoutine::Drowsy;
     RequestedPose = Pose;
     SetBedOccluder(Bed);
     if (!IsTransitioningPose())
@@ -1997,7 +1999,8 @@ float UPillowStarsCompanion::AdvanceHandReaction(float DeltaSeconds)
     const float Release = 1.0f - FMath::SmoothStep(bPettingReaction ? 0.37f : 0.11f, Duration, HandReactionAge);
     const bool bSeated = CurrentPose == EPillowCompanionPose::Seated;
     const float Degrees = bPettingReaction ? (bSeated ? 5.0f : 3.0f) : (bSeated ? 8.0f : 4.0f);
-    const FQuat Target(HandReactionAxis, FMath::DegreesToRadians(Degrees * Release));
+    const float Response = Routine == EPillowCompanionRoutine::Drowsy ? 0.45f : 1.0f;
+    const FQuat Target(HandReactionAxis, FMath::DegreesToRadians(Degrees * Release * Response));
     MotionRig->HeadReaction = FQuat::Slerp(InitialHeadReaction, Target, Attack);
     // A stroke keeps its relaxed head tilt after the brief blink ends.
     return bPettingReaction
@@ -2057,7 +2060,6 @@ void UPillowStarsCompanion::SetRoomBrightness(float Brightness)
     if (ActivityProps && BedAction == EPillowCompanionBedAction::Read && RoomBrightness <= UE_KINDA_SMALL_NUMBER)
     {
         BedAction = EPillowCompanionBedAction::Daydream;
-        DeferAutonomousRest();
         ActivityProps->Clear();
     }
     ApplyRoomLighting();

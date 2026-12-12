@@ -278,7 +278,7 @@ void UPillowStarsCompanionProps::SetBedOccluders(const FPillowStarsBedOccluder& 
 }
 
 void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewer, const FVector& Head,
-    const FVector& LeftHand, const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume)
+    const FVector& LeftHand, const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume, bool bQuiet)
 {
     if (!SleepBubble)
     {
@@ -315,7 +315,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     }
 
     TouchSoundCooldown = FMath::Max(0.0f, TouchSoundCooldown - DeltaSeconds);
-    if (bShowBook)
+    if (bShowBook && !bQuiet)
     {
         NextPageTurnSeconds -= DeltaSeconds;
         if (NextPageTurnSeconds <= 0.0f)
@@ -331,7 +331,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     if (InteractionAudio && InteractionAudio->IsPlaying())
     {
         const bool bPageSound = InteractionAudio->GetSound() == PageTurn.Get();
-        if (Volume <= UE_KINDA_SMALL_NUMBER || (bPageSound && !bShowBook))
+        if (Volume <= UE_KINDA_SMALL_NUMBER || (bPageSound && (!bShowBook || bQuiet)))
         {
             StopInteractionAudio();
         }
@@ -349,8 +349,8 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
         }
     }
 
-    const bool bShowSleep = bSleeping && !Head.ContainsNaN() && !Viewer.ContainsNaN();
-    if (bShowSleep)
+    const bool bValidSleep = bSleeping && !Head.ContainsNaN() && !Viewer.ContainsNaN();
+    if (bValidSleep && !bQuiet)
     {
         const bool bStarting = !SleepBubble->IsVisible();
         SleepSeconds += DeltaSeconds;
@@ -371,10 +371,6 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
             RedrawSeconds = 0.0f;
             SleepBubble->RequestRenderUpdate();
         }
-        if (SleepBreath)
-        {
-            SleepBreath->SetWorldLocation(Head);
-        }
     }
     else if (SleepBubble->IsVisible())
     {
@@ -385,8 +381,9 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     if (SleepBreath && SleepBreath->GetSound())
     {
         const float Level = FMath::Clamp(Volume, 0.0f, 1.0f) * SleepVoiceGain;
-        if (bShowSleep && Level > UE_KINDA_SMALL_NUMBER)
+        if (bValidSleep && Level > UE_KINDA_SMALL_NUMBER)
         {
+            SleepBreath->SetWorldLocation(Head);
             if (!bSleepVoiceActive)
             {
                 SleepBreath->Stop();

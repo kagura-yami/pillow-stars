@@ -31,7 +31,7 @@ void SPillowStarsPanel::AddSettings(const TSharedRef<SCanvas>& Canvas)
     };
 
     constexpr auto General = EPillowControl::SettingsGeneral;
-    Label(General, 342, 110, 26, Title, LOCTEXT("Panel", "面板与视角"), true);
+    Label(General, 342, 110, 26, Title, LOCTEXT("Panel", "面板与睡前偏好"), true);
     Canvas->AddSlot().Position(FVector2D(342, 161)).Size(FVector2D(692, 42))
     [
         SNew(STextBlock).Font(Font(20)).ColorAndOpacity(Copy)
@@ -43,14 +43,14 @@ void SPillowStarsPanel::AddSettings(const TSharedRef<SCanvas>& Canvas)
                 : LOCTEXT("Pinned", "面板已固定，收起后重新呼出可回到眼前");
         })
     ];
-    Canvas->AddSlot().Position(FVector2D(342, 303)).Size(FVector2D(692, 45))
+    Canvas->AddSlot().Position(FVector2D(688, 306)).Size(FVector2D(346, 45))
     [
         SNew(STextBlock).Font(Font(19)).ColorAndOpacity(Highlight)
         .Visibility_Lambda([Visible] { return Visible(EPillowControl::SettingsGeneral); })
         .Text_Lambda([WeakSession = Session]
         {
             return WeakSession.IsValid() && !WeakSession->GetSettingsFeedback().IsEmpty()
-                ? WeakSession->GetSettingsFeedback() : LOCTEXT("Saved", "跟随偏好保存在本机，可随时更改");
+                ? WeakSession->GetSettingsFeedback() : LOCTEXT("ClockHint", "隐藏倒计时、进度和结束时刻");
         })
     ];
 
@@ -102,7 +102,7 @@ void SPillowStarsPanel::AddSettings(const TSharedRef<SCanvas>& Canvas)
         "头部和手部追踪用于定位与互动，可改用手柄。\n"
         "经授权读取房间标记，用于识别门、床和遮挡。\n"
         "应用不录音，也不上传房间画面。\n"
-        "跟随偏好与收藏混音保存在本机。\n"
+        "面板偏好与收藏混音保存在本机。\n"
         "点「打开发布页」时，浏览器会访问 GitHub。"));
     Document(EPillowControl::Credits, LOCTEXT("Credits",
         "角色   Victoria Rubin · pixiv · CC0 1.0\n"

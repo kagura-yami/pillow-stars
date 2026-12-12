@@ -19,7 +19,7 @@ public:
     void Build();
     void SetBedOccluders(const FPillowStarsBedOccluder& Bed, const FPillowStarsBedOccluder& Pillow, bool bEnabled);
     void Update(float DeltaSeconds, const FVector& Viewer, const FVector& Head, const FVector& LeftHand,
-        const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume);
+        const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume, bool bQuiet);
     void PlayTouchSound(bool bHeadStroke, const FVector& Position, float Volume);
     void StopInteractionAudio();
     void Clear();

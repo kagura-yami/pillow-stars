@@ -374,11 +374,81 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     RestCues.Reset();
     Companion->Place(Seat, FVector::ForwardVector);
     Companion->SetRoomBrightness(1.0f);
-    ObserveRest(26.0f, FVector::ForwardVector, false, true);
-    TestTrue(TEXT("Bright rooms leave more time for active companionship"), RestCues.IsEmpty());
-    ObserveRest(22.0f, FVector::ForwardVector, false, true);
-    TestTrue(TEXT("A brighter quiet room starts reading on the fitted bed"),
+    ObserveRest(18.0f, FVector::ForwardVector, false, true);
+    TestTrue(TEXT("The companion leaves time for interaction before settling"), RestCues.IsEmpty());
+    ObserveRest(8.0f, FVector::ForwardVector, false, true);
+    TestTrue(TEXT("Full passthrough permits reading without delaying the fitted-bed cue"),
         RestCues.Num() == 1 && RestCues[0] == EPillowCompanionRestCue::ReadInBed);
+
+    // Moving and turning the headset, then extending the timer, must not cancel an explicit wind-down.
+    Companion->Place(Seat, FVector::ForwardVector);
+    constexpr auto Drowsy = EPillowCompanionRoutine::Drowsy;
+    const auto WindDownFrame = [&](int32 Frame, bool bBedKnown, bool bUsingPanel)
+    {
+        const bool bTurn = Frame % 2 != 0;
+        Companion->SetActivityContext(bBedKnown ? Mattress : FPillowStarsBedOccluder{}, bUsingPanel, 0.55f,
+            false, bTurn ? FVector::ForwardVector : FVector::RightVector, Drowsy);
+        Companion->Advance(0.05f, Viewer + FVector(0.0, bTurn ? 24.0 : 0.0, 0.0));
+        Rig->RefreshBoneTransforms();
+        return Companion->ConsumeRestCue(bBedKnown);
+    };
+    bool bUninvited = false;
+    for (int32 Frame = 0; Frame < 80; ++Frame)
+    {
+        bUninvited |= WindDownFrame(Frame, false, false) != EPillowCompanionRestCue::None
+            || Companion->ConsumeSeatInvitation() || Rig->GestureWave > 0.0 || Rig->ActivityPose.Dangle > 0.0
+            || !Rig->ActivityPose.Glance.IsNearlyZero(0.1);
+    }
+    TestTrue(TEXT("Without a bed, drowsy mode remains quietly seated and never requests placement"),
+        !bUninvited && Companion->GetCompanionPose() == EPillowCompanionPose::Seated);
+    TestTrue(TEXT("A panel press defers movement only until release, then one side-lying cue is issued"),
+        WindDownFrame(81, true, true) == EPillowCompanionRestCue::None
+        && WindDownFrame(82, true, false) == EPillowCompanionRestCue::LieOnSide
+        && WindDownFrame(83, true, false) == EPillowCompanionRestCue::None);
+
+    Companion->Place(Seat, FVector::ForwardVector);
+    Companion->SetActivityContext(Mattress, false, 0.55f);
+    Companion->TransitionTo(FTransform(FVector(-55.0, 0.0, 50.0)), EPillowCompanionPose::Prone, Mattress);
+    for (int32 Frame = 0; Frame < 400 && !Book->IsVisible(); ++Frame) { Tick(); }
+    for (int32 Frame = 0; Frame < 20; ++Frame) { Tick(); }
+    TestTrue(TEXT("The companion is reading when the user initiates wind-down"), Book->IsVisible());
+    const FVector BookAnchor = Companion->GetComponentLocation();
+    WindDownFrame(0, true, false);
+    TestTrue(TEXT("The hands begin lowering the book before rolling over"),
+        Book->IsVisible() && Rig->ActivityPose.Reading > 0.6 && Rig->ActivityPose.Reading < 1.0
+        && !Companion->IsTransitioningPose());
+    bool bRolled = false;
+    bool bQuietRoll = true;
+    for (int32 Frame = 1; Frame < 160; ++Frame)
+    {
+        WindDownFrame(Frame, true, Frame % 8 == 0);
+        bRolled |= Companion->IsTransitioningPose();
+        bQuietRoll &= !SleepBubble->IsVisible() && (!bRolled || !Book->IsVisible())
+            && Companion->GetComponentLocation().Equals(BookAnchor, 0.2);
+    }
+    TestTrue(TEXT("After putting the book away she sleeps on her side without a floating bubble"),
+        bRolled && bQuietRoll && Companion->GetCompanionPose() == EPillowCompanionPose::Side
+        && Companion->GetBedAction() == EPillowCompanionBedAction::Sleep && Rig->GetMorphTarget(Blink) > 0.95f
+        && Rig->GetActivityHead(Head) && FVector::Distance(Head, SleepVoice->GetComponentLocation()) < 6.0);
+    if (TestTrue(TEXT("A sleeping companion still accepts direct touch"), Companion->GetHandContactTargets(Head, Chest)))
+    {
+        Companion->ReactToHandContact(true, Head + FVector::UpVector * 6.0);
+        Companion->DeferAutonomousRest();
+        for (int32 Frame = 0; Frame < 6; ++Frame) { WindDownFrame(Frame, true, false); }
+        const double Tilt = FMath::RadiansToDegrees(Rig->HeadReaction.GetAngle());
+        TestTrue(TEXT("A stroke elicits a small tilt without opening her eyes or leaving the pillow"),
+            Tilt > 0.1 && Tilt < 2.0 && Companion->GetBedAction() == EPillowCompanionBedAction::Sleep
+            && Rig->GetMorphTarget(Blink) > 0.95f && !SleepBubble->IsVisible()
+            && Companion->GetComponentLocation().Equals(BookAnchor, 0.2));
+    }
+    Companion->TransitionTo(FTransform(Seat), EPillowCompanionPose::Seated, Mattress);
+    bool bRespectedSit = true;
+    for (int32 Frame = 0; Frame < 300; ++Frame)
+    {
+        bRespectedSit &= WindDownFrame(Frame, true, false) == EPillowCompanionRestCue::None;
+    }
+    TestTrue(TEXT("A direct request to sit takes precedence over automatic rest"),
+        bRespectedSit && !Companion->IsTransitioningPose() && Companion->GetCompanionPose() == EPillowCompanionPose::Seated);
 
     UPillowStarsCompanionDialogue* Dialogue = NewObject<UPillowStarsCompanionDialogue>(Owner);
     Dialogue->SetupAttachment(Companion);

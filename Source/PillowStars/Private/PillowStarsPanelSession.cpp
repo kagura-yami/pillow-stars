@@ -3,13 +3,15 @@
 #include "PillowStarsCompanion.h"
 #include "PillowStarsSceneScan.h"
 #include "Components/WidgetComponent.h"
+#include "HAL/PlatformTime.h"
 
 #define LOCTEXT_NAMESPACE "PillowStars"
 
 void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 {
-    if (PanelPage != Page || bChoosingTimer || IsInSettings())
+    if (PanelPage != Page || bChoosingTimer || IsInSettings() || IsMiniPanel())
     {
+        bMiniPanel = false;
         SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
         PanelPage = Page;
@@ -42,6 +44,11 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     }
     switch (Control)
     {
+    case EPillowControl::ExpandPanel:
+        bMiniPanel = false;
+        Panel->RequestRenderUpdate();
+        break;
+    case EPillowControl::Drowsy: ToggleDrowsy(); break;
     case EPillowControl::PageTonight: SetPanelPage(EPillowPanelPage::Tonight); break;
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland:
@@ -96,7 +103,11 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         SettingsSection = EPillowControl::None;
         Panel->RequestRenderUpdate();
         break;
-    case EPillowControl::ExtendTimer: ExtendSleepTimer(); break;
+    case EPillowControl::ExtendTimer:
+        if (IsMiniPanel()) { MiniFeedbackDeadline = FPlatformTime::Seconds() + 2.2; }
+        if (IsMiniPanel() && TimerMinutes == 0) { SetSleepTimer(5); }
+        else { ExtendSleepTimer(); }
+        break;
     case EPillowControl::Timer5: SetSleepTimer(5); break;
     case EPillowControl::TimerOff: SetSleepTimer(0); break;
     case EPillowControl::Timer10: SetSleepTimer(10); break;
@@ -130,6 +141,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Privacy:
     case EPillowControl::Credits: return SettingsSection == EPillowControl::SettingsPrivacy && Control == SettingsDocument;
     case EPillowControl::FollowView: return bFollowPanel;
+    case EPillowControl::HideTime: return bHideTime;
     case EPillowControl::PageTonight: return GetPanelPage() == EPillowPanelPage::Tonight;
     case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
     case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio || GetPanelPage() == EPillowPanelPage::Mixer;
@@ -163,6 +175,8 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 
 bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
 {
+    if (IsMiniPanel()) { return PillowPanelLayout::FindMiniControl(Control) != nullptr; }
+    if (Control == EPillowControl::ExpandPanel) { return false; }
     if (Control == EPillowControl::QuickMix)
     {
         return GetPanelPage() == EPillowPanelPage::Tonight && !Bedtime.Program && HasSavedMix();
@@ -185,6 +199,7 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
         switch (Control)
         {
         case EPillowControl::FollowView:
+        case EPillowControl::HideTime:
         case EPillowControl::ResetPanel: return SettingsSection == EPillowControl::SettingsGeneral;
         case EPillowControl::OpenRelease: return SettingsSection == EPillowControl::SettingsUpdates;
         case EPillowControl::Terms:
@@ -241,6 +256,11 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
 FPillowControlBounds APillowStarsPawn::GetPanelBounds(const FPillowControlBounds& Bounds) const
 {
     using namespace PillowPanelLayout;
+    if (IsMiniPanel())
+    {
+        if (const auto* Mini = FindMiniControl(Bounds.Control)) { return *Mini; }
+        return Bounds;
+    }
     if (GetPanelPage() != EPillowPanelPage::Companion || GetControlPage(Bounds.Control) != EPillowPanelPage::Companion)
     {
         return Bounds;

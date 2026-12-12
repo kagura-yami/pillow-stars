@@ -58,6 +58,8 @@ constexpr float ControlDistance = 145.0f;
 constexpr float PanelFollowSpeed = 18.0f;
 constexpr double GoodnightFadeSeconds = 5.0;
 constexpr double PanelShortcutHoldSeconds = 0.85;
+constexpr double MiniPanelTimeout = 8.0;
+constexpr double HintSeconds = 8.0;
 constexpr float PointerReach = 420.0f;
 constexpr double DefaultPanelScale = 0.084;
 constexpr double MinimumPanelDistance = 80.0;
@@ -357,12 +359,13 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         CancelPanelShortcut();
         EndSession();
     }
+    AdvanceMiniPanel(Now);
     AdvanceBedtime(Now, bViewValid);
     if (TimerDeadline > 0.0 && Now >= TimerDeadline)
     {
         EndSession();
     }
-    if (Panel->IsVisible())
+    if (Panel->IsVisible() && !IsMiniPanel() && !IsTimeHidden())
     {
         const int32 SecondsLeft = GetTimerSeconds(Now);
         if (PresentedTimerSeconds != SecondsLeft)
@@ -375,18 +378,20 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     {
         const float Remaining = static_cast<float>(FMath::Clamp((FadeDeadline - Now) / GoodnightFadeSeconds, 0.0, 1.0));
         const float Fade = FMath::SmoothStep(0.0f, 1.0f, Remaining);
-        Sky->SetSessionFade(Fade * NightGain);
-        Atmosphere->SetSessionFade(Fade * NightGain * SkyBrightness);
+        Sky->SetSessionFade(Fade * NightLightGain);
+        Atmosphere->SetSessionFade(Fade * NightLightGain * SkyBrightness);
         Companion->SetSessionFade(Fade);
         if (Remaining == 0.0f)
         {
             FadeDeadline = 0.0;
+            GoodnightHintDeadline = Now + HintSeconds;
             ClearCompanion();
             Scene = EPillowScene::Night;
             SynchronizeMode();
         }
     }
-    const bool bShowHint = bEnding && FadeDeadline == 0.0 && bViewValid && !Panel->IsVisible();
+    if (Panel->IsVisible()) { GoodnightHintDeadline = 0.0; }
+    const bool bShowHint = bEnding && Now < GoodnightHintDeadline && bViewValid;
     if (bShowHint != Goodnight->IsVisible())
     {
         if (bShowHint)
@@ -395,6 +400,11 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
             Goodnight->SetWorldLocationAndRotation(View->GetComponentLocation() + Forward * 145.0, (-Forward).Rotation());
         }
         Goodnight->SetHintVisible(bShowHint);
+    }
+    if (bShowHint)
+    {
+        const float Alpha = FMath::SmoothStep(0.0f, 1.5f, static_cast<float>(GoodnightHintDeadline - Now));
+        Goodnight->SetTintColorAndOpacity(FLinearColor(1.0f, 1.0f, 1.0f, Alpha));
     }
     if (IsStarMode() && SkyBrightness > 0.0f)
     {
@@ -447,6 +457,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
     {
         HandInputs[0] = {};
         HandInputs[1] = {};
+        bMiniVolumeArmed = false;
         ActiveHand = INDEX_NONE;
         if (LeftTrackedHand) { LeftTrackedHand->HideTrackedPose(); }
         if (RightTrackedHand) { RightTrackedHand->HideTrackedPose(); }
@@ -666,6 +677,24 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         }
     }
 
+    if (IsMiniPanel() && Input)
+    {
+        // Either controller can adjust volume without aiming. Grabbing always owns the sticks.
+        double StickY = 0.0;
+        bool bCanAdjust = CapturedHand == INDEX_NONE && SelectingHand == INDEX_NONE;
+        bool bHasStick = false;
+        for (int32 Index = 0; Index < UE_ARRAY_COUNT(Hands); ++Index)
+        {
+            if (!StickActions[Index] || !Rays[Index].bTracked || Rays[Index].bFromHand) { continue; }
+            bHasStick = true;
+            const FVector2D Axis = Input->GetActionValue(StickActions[Index]).Get<FVector2D>();
+            bCanAdjust &= !HandInputs[Index].Grip.bDown && !HandInputs[Index].Trigger.bDown
+                && FMath::Abs(Axis.X) < 0.50 && !Axis.ContainsNaN();
+            if (FMath::Abs(Axis.Y) > FMath::Abs(StickY)) { StickY = Axis.Y; }
+        }
+        if (bHasStick && bCanAdjust) { AdjustMiniVolume(StickY, Now); }
+        else { bMiniVolumeArmed = false; }
+    }
     if (Contact.Type != EPillowHandContact::None)
     {
         UE_LOG(LogPillowPanel, Display, TEXT("Tracked hand triggered a companion %s."),
@@ -781,9 +810,18 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
     const FVector Local = Transform.InverseTransformPosition(Hit.Point);
     Hit.Pixel = FVector2D(-Local.Y, -Local.Z) + PillowPanelLayout::Size * Panel->GetPivot();
     Hit.bOnPlane = true;
-    Hit.bOnPanel = PillowPanelLayout::Window.Contains(Hit.Pixel) || PillowPanelLayout::Navigation.Contains(Hit.Pixel);
+    Hit.bOnPanel = IsMiniPanel() ? PillowPanelLayout::MiniWindow.Contains(Hit.Pixel)
+        : PillowPanelLayout::Window.Contains(Hit.Pixel) || PillowPanelLayout::Navigation.Contains(Hit.Pixel);
     if (Hit.bOnPanel && bTestControls)
     {
+        if (IsMiniPanel())
+        {
+            for (const auto& Rect : PillowPanelLayout::MiniControls)
+            {
+                if (Rect.Contains(Hit.Pixel)) { Hit.Control = Rect.Control; break; }
+            }
+            return Hit;
+        }
         for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
         {
             if (Hit.Pixel.Y >= Bounds.Y && Hit.Pixel.Y < Bounds.Y + Bounds.Height
@@ -807,6 +845,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     {
         if (Panel->IsVisible() && (HoveredControl != PreviousHover || PressedControl != PreviousPress))
         {
+            if (IsMiniPanel()) { MiniPanelDeadline = FPlatformTime::Seconds() + MiniPanelTimeout; }
             Panel->RequestRenderUpdate();
         }
     };
@@ -957,7 +996,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const bool bSliding = bPanelPressActive && PillowPanelLayout::IsSlider(PressedControl);
     if (bSliding && Hit.bOnPlane && !bReleased)
     {
-        SetSliderValue(PressedControl, PillowPanelLayout::SliderFraction(PressedControl, Hit.Pixel.X));
+        SetSliderValue(PressedControl, PillowPanelLayout::SliderFraction(PressedControl, Hit.Pixel.X, IsMiniPanel()));
     }
     if (bPanelPressActive && !bSliding && !bDragging && !bReleased
         && (bImmediateGrab || PressedControl == EPillowControl::Move))
@@ -1388,7 +1427,7 @@ void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
         SkyBrightness = Rounded;
         // Keep the optical dimmer and companion lighting untouched. Exposure does not interrupt a meteor shower.
         Sky->SetExposureScale((bOS6Preview ? 1.8f : 1.0f) * SkyBrightness);
-        Atmosphere->SetSessionFade(NightGain * SkyBrightness);
+        Atmosphere->SetSessionFade(NightLightGain * SkyBrightness);
         if (bVisibilityChanged) { SyncSkyVisibility(); }
         Panel->RequestRenderUpdate();
     }
@@ -1437,7 +1476,9 @@ void APillowStarsPawn::LeaveGoodnight()
 
     bEnding = false;
     SetNightGain(1.0f);
+    NightLightGain = 1.0f;
     FadeDeadline = 0.0;
+    GoodnightHintDeadline = 0.0;
     Goodnight->SetHintVisible(false);
     ClearCompanion();
     Sky->SetSessionFade(1.0f);
@@ -2154,13 +2195,11 @@ void APillowStarsPawn::SetSleepTimer(int32 Minutes)
         LeaveGoodnight();
     }
     bChoosingTimer = false;
-    if (Bedtime.Program)
-    {
-        Bedtime.RecoveryStart = 0.0;
-        SetNightGain(1.0f);
-    }
+    WindDown = {};
     TimerMinutes = Minutes;
-    TimerDeadline = TimerMinutes > 0 ? FPlatformTime::Seconds() + TimerMinutes * 60.0 : 0.0;
+    const double Now = FPlatformTime::Seconds();
+    TimerDeadline = TimerMinutes > 0 ? Now + TimerMinutes * 60.0 : 0.0;
+    if (!bEnding) { UpdateNightGains(Now); }
     Panel->RequestRenderUpdate();
 }
 
@@ -2171,13 +2210,10 @@ void APillowStarsPawn::ExtendSleepTimer()
     {
         return;
     }
+    WindDown.ExtendAt(TimerDeadline - Now);
     TimerMinutes += 5;
     TimerDeadline += 5.0 * 60.0;
-    if (Bedtime.Program && NightGain < 1.0f && Bedtime.RecoveryStart == 0.0)
-    {
-        Bedtime.RecoveryStart = Now;
-        Bedtime.RecoveryGain = NightGain;
-    }
+    UpdateNightGains(Now);
     bChoosingTimer = false;
     Panel->RequestRenderUpdate();
 }
@@ -2198,6 +2234,12 @@ void APillowStarsPawn::RestorePanelSizeAndPosition()
 void APillowStarsPawn::TogglePanel()
 {
     const bool bShow = !Panel->IsVisible();
+    bMiniPanel = bShow && !bEnding && !IsPlacingCompanion() && !IsWaitingForRoom()
+        && (Bedtime.Program || IsDrowsy() || TimerMinutes > 0 || bNoise || bRain || SelectedRecording != EPillowControl::None);
+    MiniPanelDeadline = bMiniPanel ? FPlatformTime::Seconds() + MiniPanelTimeout : 0.0;
+    bMiniVolumeArmed = false;
+    MiniFeedbackDeadline = 0.0;
+    GoodnightHintDeadline = 0.0;
     if (bShow && (!bPanelMoved || !bFollowPanel))
     {
         PositionControls();
@@ -2214,6 +2256,40 @@ void APillowStarsPawn::TogglePanel()
         CancelPendingSummon();
         CancelBedsidePlacement();
         CancelPanelPointer();
+    }
+}
+
+void APillowStarsPawn::AdjustMiniVolume(double StickY, double Now)
+{
+    if (!IsMiniPanel() || bPanelPressActive || bDragging || bCompanionPressActive)
+    {
+        bMiniVolumeArmed = false;
+        return;
+    }
+    if (FMath::Abs(StickY) < 0.25) { bMiniVolumeArmed = true; }
+    if (bMiniVolumeArmed && FMath::Abs(StickY) >= 0.7)
+    {
+        bMiniVolumeArmed = false;
+        SetVolume(Volume + (StickY > 0.0 ? 0.05f : -0.05f));
+        MiniPanelDeadline = Now + MiniPanelTimeout;
+    }
+}
+
+void APillowStarsPawn::AdvanceMiniPanel(double Now)
+{
+    if (!IsMiniPanel()) { return; }
+    if (MiniFeedbackDeadline > 0.0 && Now >= MiniFeedbackDeadline)
+    {
+        MiniFeedbackDeadline = 0.0;
+        Panel->RequestRenderUpdate();
+    }
+    if (bPanelPressActive || bDragging || bCompanionPressActive || PanelShortcutDeadline > 0.0)
+    {
+        MiniPanelDeadline = Now + MiniPanelTimeout;
+    }
+    else if (Now >= MiniPanelDeadline)
+    {
+        TogglePanel();
     }
 }
 
@@ -2261,6 +2337,7 @@ void APillowStarsPawn::EndSession()
 
     bEnding = true;
     Bedtime = {};
+    WindDown = {};
     BreathGuide->ShowCue(0.0, false);
     PanelPage = EPillowPanelPage::Tonight;
     SettingsSection = EPillowControl::None;
@@ -2313,6 +2390,7 @@ FText APillowStarsPawn::GetTimerSummary() const
     {
         return LOCTEXT("NoDeadline", "不定时 · 点「晚安」结束");
     }
+    if (IsTimeHidden()) { return LOCTEXT("HiddenEnd", "已定时 · 到时自动淡出"); }
     const auto End = FDateTime::Now() + FTimespan::FromSeconds(FMath::Max(0.0, TimerDeadline - FPlatformTime::Seconds()));
     return FText::Format(LOCTEXT("EndTime", "剩余 {0}   ·   {1} 结束"), GetTimerLabel(), FText::FromString(End.ToString(TEXT("%H:%M"))));
 }
@@ -2323,6 +2401,7 @@ FText APillowStarsPawn::GetTimerLabel() const
     {
         return LOCTEXT("TimerOff", "定时");
     }
+    if (IsTimeHidden()) { return LOCTEXT("HiddenClock", "已定时"); }
     const int32 Total = GetTimerSeconds(FPlatformTime::Seconds());
     return FText::Format(LOCTEXT("TimerOn", "{0}:{1}"), Total / 60, FText::FromString(FString::Printf(TEXT("%02d"), Total % 60)));
 }

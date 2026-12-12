@@ -23,7 +23,7 @@ private:
     void AddTonight(const TSharedRef<SCanvas>& Canvas);
     TSharedRef<SWidget> MakeProgramTile(const FPillowNightProgram& Program, bool bPlaying) const;
     TSharedRef<SWidget> MakeSceneTile(const FPillowNightProgram& Program) const;
-    TSharedRef<SWidget> MakeControl(EPillowControl Control) const;
+    TSharedRef<SWidget> MakeControl(EPillowControl Control, bool bMini = false) const;
     TSharedRef<SWidget> MakeSlider(const FPillowControlBounds& Bounds) const;
     FText GetControlLabel(EPillowControl Control) const;
     FSlateFontInfo Font(int32 Size, bool bMedium = false, int32 LetterSpacing = 0) const;

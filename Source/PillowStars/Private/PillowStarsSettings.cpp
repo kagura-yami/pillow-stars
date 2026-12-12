@@ -12,6 +12,7 @@ namespace
 {
 constexpr const TCHAR* PanelSettingsSection = TEXT("PillowStars.Panel");
 constexpr const TCHAR* FollowPanelKey = TEXT("FollowView");
+constexpr const TCHAR* HideTimeKey = TEXT("HideTime");
 
 bool CanUsePanelPreferences()
 {
@@ -25,6 +26,7 @@ void APillowStarsPawn::ReadPanelPreferences()
     if (CanUsePanelPreferences())
     {
         GConfig->GetBool(PanelSettingsSection, FollowPanelKey, bFollowPanel, GGameUserSettingsIni);
+        GConfig->GetBool(PanelSettingsSection, HideTimeKey, bHideTime, GGameUserSettingsIni);
     }
 }
 
@@ -64,9 +66,17 @@ void APillowStarsPawn::ActivateSettings(EPillowControl Control)
             GConfig->Flush(false, GGameUserSettingsIni);
         }
         break;
+    case EPillowControl::HideTime:
+        bHideTime = !bHideTime;
+        if (CanUsePanelPreferences())
+        {
+            GConfig->SetBool(PanelSettingsSection, HideTimeKey, bHideTime, GGameUserSettingsIni);
+            GConfig->Flush(false, GGameUserSettingsIni);
+        }
+        break;
     case EPillowControl::ResetPanel:
         RestorePanelSizeAndPosition();
-        SettingsFeedback = LOCTEXT("Restored", "面板已回到眼前，大小已恢复");
+        SettingsFeedback = LOCTEXT("Restored", "已回中并恢复大小");
         break;
     case EPillowControl::OpenRelease:
         {

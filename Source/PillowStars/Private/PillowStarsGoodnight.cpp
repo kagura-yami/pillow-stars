@@ -19,7 +19,7 @@ UPillowStarsGoodnight::UPillowStarsGoodnight(const FObjectInitializer& ObjectIni
     : Super(ObjectInitializer)
 {
     SetWidgetSpace(EWidgetSpace::World);
-    SetBlendMode(EWidgetBlendMode::Masked);
+    SetBlendMode(EWidgetBlendMode::Transparent);
     SetDrawSize(FVector2D(380.0, 72.0));
     SetRelativeScale3D(FVector(0.085));
     SetCollisionEnabled(ECollisionEnabled::NoCollision);

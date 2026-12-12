@@ -58,6 +58,15 @@ const FSlateRoundedBoxBrush Track(FLinearColor(FColor(160, 177, 184, 133)), 4.0f
 const FSlateRoundedBoxBrush SliderFill(Accent, 4.0f);
 const FSlateRoundedBoxBrush SliderThumb(Ink, 11.0f, OnPrimary, 1.6f);
 const FSlateRoundedBoxBrush ActiveThumb(FLinearColor::White, 11.0f, Accent, 2.4f);
+const FLinearColor SoftInk(FColor::FromHex(TEXT("DBD2C7")));
+const FLinearColor Amber(FColor::FromHex(TEXT("E4C49C")));
+const FSlateRoundedBoxBrush SoftFill(Amber, 4.0f);
+const FSlateRoundedBoxBrush SoftThumb(SoftInk, 11.0f, FLinearColor(FColor(58, 46, 40)), 1.6f);
+const FSlateRoundedBoxBrush SoftAction(FLinearColor(FColor(54, 51, 54, 166)), 26.0f,
+    FLinearColor(FColor(217, 207, 195, 49)), 1.3f);
+const FSlateRoundedBoxBrush QuietAction(FLinearColor(FColor(62, 46, 35, 213)), 26.0f,
+    FLinearColor(FColor(232, 192, 140, 102)), 1.5f);
+const FSlateRoundedBoxBrush QuietHover(FLinearColor(FColor(103, 78, 57, 240)), 26.0f, Amber, 1.5f);
 const FSlateNoResource Empty;
 
 struct FGlassPalette
@@ -70,6 +79,7 @@ struct FGlassPalette
 
 const FGlassPalette WindowPalette{{19, 23, 30}, {184, 206, 216}, 14.0f, 234.0f};
 const FGlassPalette DockPalette{{22, 28, 37}, {182, 207, 217}, 8.0f, 236.0f};
+const FGlassPalette BedsidePalette{{24, 23, 26}, {202, 182, 162}, 12.0f, 237.0f};
 
 TSharedPtr<FSlateDynamicImageBrush> MakeGlassBrush(const FPillowPanelSurface& Surface, const FGlassPalette& Palette)
 {
@@ -114,14 +124,16 @@ TSharedPtr<FSlateDynamicImageBrush> MakeGlassBrush(const FPillowPanelSurface& Su
 class SPillowWindowGlass final : public SLeafWidget
 {
 public:
-    SLATE_BEGIN_ARGS(SPillowWindowGlass) : _Navigation(false) {}
+    SLATE_BEGIN_ARGS(SPillowWindowGlass) : _Navigation(false), _Mini(false) {}
         SLATE_ARGUMENT(bool, Navigation)
+        SLATE_ARGUMENT(bool, Mini)
     SLATE_END_ARGS()
 
     void Construct(const FArguments& Args)
     {
         bNavigation = Args._Navigation;
-        Glass = MakeGlassBrush(GetSurface(), bNavigation ? DockPalette : WindowPalette);
+        bMini = Args._Mini;
+        Glass = MakeGlassBrush(GetSurface(), bMini ? BedsidePalette : (bNavigation ? DockPalette : WindowPalette));
     }
 
     FVector2D ComputeDesiredSize(float) const override { return GetSurface().Size; }
@@ -148,10 +160,12 @@ public:
 private:
     const FPillowPanelSurface& GetSurface() const
     {
+        if (bMini) { return PillowPanelLayout::MiniWindow; }
         return bNavigation ? PillowPanelLayout::Navigation : PillowPanelLayout::Window;
     }
 
     bool bNavigation = false;
+    bool bMini = false;
     TSharedPtr<FSlateDynamicImageBrush> Glass;
 };
 
@@ -159,7 +173,7 @@ enum class EMenuGlyph : uint8
 {
     None, Star, Moon, FullMoon, Cloud, Constellation, Meteor, Landscape, Wave, Heart, Timer, Close, Grip,
     Drops, Noise, Ocean, Brook, Cricket, Wind, Flame, Check, Equalizer, Bookmark, Play,
-    Gear, Back, Info, Download, Shield, External, Center, Count,
+    Gear, Back, Info, Download, Shield, External, Center, Expand, Count,
 };
 
 EMenuGlyph GetGlyph(EPillowControl Control)
@@ -167,6 +181,8 @@ EMenuGlyph GetGlyph(EPillowControl Control)
     switch (Control)
     {
     case EPillowControl::Settings: return EMenuGlyph::Gear;
+    case EPillowControl::ExpandPanel: return EMenuGlyph::Expand;
+    case EPillowControl::Drowsy: return EMenuGlyph::Star;
     case EPillowControl::SettingsGeneral: return EMenuGlyph::Equalizer;
     case EPillowControl::SettingsAbout: return EMenuGlyph::Info;
     case EPillowControl::SettingsUpdates: return EMenuGlyph::Download;
@@ -358,6 +374,11 @@ void BakeGlyph(TArray<uint8>& Pixels, EMenuGlyph Glyph)
     case EMenuGlyph::Close:
         Line({{7, 7}, {17, 17}});
         Line({{17, 7}, {7, 17}});
+        break;
+    case EMenuGlyph::Expand:
+        Line({{13, 4}, {20, 4}, {20, 11}});
+        Line({{11, 20}, {4, 20}, {4, 13}});
+        Line({{4, 20}, {20, 4}});
         break;
     case EMenuGlyph::Grip:
         for (float Y : {6.0f, 12.0f, 18.0f})
@@ -595,6 +616,7 @@ public:
 
         const APillowStarsPawn* Pawn = Session.Get();
         const double Filled = TrackWidth * (Pawn ? Pawn->GetSliderValue(Control) : 0.0f);
+        const bool bSoft = Pawn && Pawn->IsMiniPanel();
         const FVector2D TrackPosition(TrackX, TrackY);
         const auto DrawAt = [&](const FSlateBrush& Brush, int32 DrawLayer, FVector2D Position, FVector2D Size)
         {
@@ -604,10 +626,10 @@ public:
         DrawAt(Track, Layer, TrackPosition, FVector2D(TrackWidth, TrackHeight));
         if (Filled > 0.0)
         {
-            DrawAt(SliderFill, Layer + 1, TrackPosition, FVector2D(Filled, TrackHeight));
+            DrawAt(bSoft ? SoftFill : SliderFill, Layer + 1, TrackPosition, FVector2D(Filled, TrackHeight));
         }
         const bool bTargeted = Pawn && (Pawn->IsControlPressed(Control) || Pawn->IsControlHovered(Control));
-        DrawAt(bTargeted ? ActiveThumb : SliderThumb, Layer + 2,
+        DrawAt(bTargeted ? ActiveThumb : (bSoft ? SoftThumb : SliderThumb), Layer + 2,
             TrackPosition + FVector2D(Filled - ThumbSize * 0.5, (TrackHeight - ThumbSize) * 0.5),
             FVector2D(ThumbSize, ThumbSize));
         return Layer + 2;
@@ -629,6 +651,7 @@ bool IsTab(EPillowControl Control)
 
 bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
 {
+    if (Pawn.IsMiniPanel()) { return false; }
     return Control == EPillowControl::ResumeBedtime || Control == EPillowControl::SaveMix || Control == EPillowControl::ExtendTimer
         || Control == EPillowControl::OpenRelease
         || (Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
@@ -655,6 +678,13 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::FollowView: return Session.IsValid() && Session->IsControlSelected(Control)
         ? LOCTEXT("Following", "跟随视角 · 开") : LOCTEXT("Pinned", "跟随视角 · 关");
     case EPillowControl::ResetPanel: return LOCTEXT("ResetPanel", "回中并恢复大小");
+    case EPillowControl::HideTime: return Session.IsValid() && Session->IsTimeHidden()
+        ? LOCTEXT("HiddenOn", "不看时间 · 开") : LOCTEXT("HiddenOff", "不看时间 · 关");
+    case EPillowControl::ExpandPanel: return LOCTEXT("ExpandPanel", "展开");
+    case EPillowControl::Drowsy:
+        if (Session.IsValid() && Session->IsDrowsy()) { return LOCTEXT("Awake", "退出安静"); }
+        return Session.IsValid() && Session->IsControlSelected(EPillowControl::TimerOff)
+            ? LOCTEXT("DrowsyTen", "我困了 · 10分钟") : LOCTEXT("Drowsy", "我困了");
     case EPillowControl::OpenRelease: return LOCTEXT("ReleasePage", "打开发布页");
     case EPillowControl::Terms: return LOCTEXT("Terms", "使用约定");
     case EPillowControl::Privacy: return LOCTEXT("Privacy", "隐私说明");
@@ -719,7 +749,9 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
     case EPillowControl::UndoCorner: return LOCTEXT("UndoCorner", "撤回上一点");
     case EPillowControl::Timer5: return LOCTEXT("FiveMinutes", "5 分钟");
-    case EPillowControl::ExtendTimer: return LOCTEXT("ExtendTimer", "再听 5 分钟");
+    case EPillowControl::ExtendTimer:
+        return Session.IsValid() && Session->IsControlSelected(EPillowControl::TimerOff)
+            ? LOCTEXT("ListenFive", "听 5 分钟") : LOCTEXT("ExtendTimer", "再听 5 分钟");
     case EPillowControl::TimerOff: return LOCTEXT("NoTimer", "不定时");
     case EPillowControl::Timer10: return LOCTEXT("TenMinutes", "10 分钟");
     case EPillowControl::Timer20: return LOCTEXT("TwentyMinutes", "20 分钟");
@@ -746,7 +778,7 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     }
 }
 
-TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
+TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool bMini) const
 {
     if (const FPillowNightProgram* Program = FPillowNightProgram::Find(Control))
     {
@@ -758,6 +790,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     }
     const bool bTab = IsTab(Control);
     const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move || Control == EPillowControl::Settings
+        || Control == EPillowControl::ExpandPanel
         || Control == EPillowControl::OpenMixer || Control == EPillowControl::PickSounds || Control == EPillowControl::QuickMix;
     const auto GetBrush = [WeakSession = Session, Control, bTab]() -> const FSlateBrush*
     {
@@ -773,6 +806,10 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         if (Pawn && Pawn->IsControlPressed(Control))
         {
             return &Down;
+        }
+        if (Pawn && Control == EPillowControl::Drowsy)
+        {
+            return Pawn->IsControlHovered(Control) ? &QuietHover : &QuietAction;
         }
         if (Pawn && Pawn->IsControlSelected(Control))
         {
@@ -790,6 +827,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         {
             return &Hover;
         }
+        if (Pawn && Pawn->IsMiniPanel() && Control != EPillowControl::Move) { return &SoftAction; }
         return bTab || Control == EPillowControl::Move
             ? static_cast<const FSlateBrush*>(&Empty) : &ControlSurface;
     };
@@ -797,6 +835,8 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     {
         if (const APillowStarsPawn* Pawn = WeakSession.Get())
         {
+            if (Control == EPillowControl::Drowsy) { return Amber; }
+            if (Pawn->IsMiniPanel()) { return SoftInk; }
             if (UsesPrimaryStyle(*Pawn, Control))
             {
                 return OnPrimary;
@@ -818,7 +858,9 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     const bool bAvatar = PillowPanelLayout::IsAvatar(Control);
     const bool bEmphasize = bTab || Control == EPillowControl::Companion || Control == EPillowControl::ExtendTimer
         || Control == EPillowControl::SaveMix || Control == EPillowControl::ResumeBedtime || Control == EPillowControl::OpenRelease;
-    const int32 TextSize = bAvatar || bTab || bUtility || Control == EPillowControl::Timer ? 22 : 25;
+    const bool bCompactLabel = bAvatar || bTab || bUtility || Control == EPillowControl::Timer
+        || Control == EPillowControl::Drowsy || Control == EPillowControl::ExtendTimer;
+    const int32 TextSize = bCompactLabel ? 22 : 25;
     const bool bSkyEvent = Control == EPillowControl::Constellations || Control == EPillowControl::Meteors;
     const auto IconInk = [Control, GetInk, IsSelected]() -> FSlateColor
     {
@@ -855,16 +897,25 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     }
     else if (Glyph != EMenuGlyph::None)
     {
-        Content->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 10, 0)
+        Content->AddSlot().AutoWidth().VAlign(VAlign_Center)
         [
-            SNew(SPillowMenuGlyph).Glyph(Glyph).Tint_Lambda(IconInk).Size(bSkyEvent ? 32.0f : 26.0f)
+            SNew(SBox).Padding(FMargin(0, 0, bMini && Control == EPillowControl::Close ? 0 : 10, 0))
+            .Visibility_Lambda([WeakSession = Session, Control]
+            {
+                return Control == EPillowControl::Drowsy && WeakSession.IsValid() && !WeakSession->IsDrowsy()
+                    && WeakSession->IsControlSelected(EPillowControl::TimerOff) ? EVisibility::Collapsed : EVisibility::HitTestInvisible;
+            })
+            [ SNew(SPillowMenuGlyph).Glyph(Glyph).Tint_Lambda(IconInk).Size(bSkyEvent || (bMini && Control == EPillowControl::Close) ? 32.0f : 26.0f) ]
         ];
     }
-    Content->AddSlot().AutoWidth().VAlign(VAlign_Center)
-    [
-        SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); })
-        .Font(Font(TextSize, bEmphasize)).ColorAndOpacity_Lambda(GetInk)
-    ];
+    if (!bMini || Control != EPillowControl::Close)
+    {
+        Content->AddSlot().AutoWidth().VAlign(VAlign_Center)
+        [
+            SNew(STextBlock).Text_Lambda([this, Control] { return GetControlLabel(Control); })
+            .Font(Font(TextSize, bEmphasize)).ColorAndOpacity_Lambda(GetInk)
+        ];
+    }
     if (!bTab && Control != EPillowControl::Timer && Control != EPillowControl::Companion)
     {
         Content->AddSlot().AutoWidth().VAlign(VAlign_Center)
@@ -936,6 +987,10 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeProgramTile(const FPillowNightProgram
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0, 12, 13, 0)
         [
             SNew(SBorder).BorderImage(&DurationPill).Padding(FMargin(12, 3))
+            .Visibility_Lambda([WeakSession = Session]
+            {
+                return WeakSession.IsValid() && WeakSession->IsTimeHidden() ? EVisibility::Collapsed : EVisibility::HitTestInvisible;
+            })
             [
                 SNew(STextBlock).Font(Font(17, true)).ColorAndOpacity(Ink)
                 .Text_Lambda([WeakSession = Session, bPlaying, Duration]
@@ -1021,7 +1076,7 @@ void SPillowStarsPanel::AddTonight(const TSharedRef<SCanvas>& Canvas)
                     return FText::GetEmpty();
                 }
                 return WeakSession->IsControlSelected(EPillowControl::TimerOff) ? LOCTEXT("EndByHand", "点「晚安」结束")
-                    : LOCTEXT("Soften", "结束前 45 秒开始淡出");
+                    : LOCTEXT("Soften", "先收暗光效，再淡出声音");
             })
         ]
     ];
@@ -1044,7 +1099,7 @@ void SPillowStarsPanel::AddTonight(const TSharedRef<SCanvas>& Canvas)
             SNew(SBox).HeightOverride(5)
             .Visibility_Lambda([WeakSession = Session]
             {
-                return WeakSession.IsValid() && WeakSession->IsControlSelected(EPillowControl::TimerOff)
+                return WeakSession.IsValid() && (WeakSession->IsTimeHidden() || WeakSession->IsControlSelected(EPillowControl::TimerOff))
                     ? EVisibility::Collapsed : EVisibility::HitTestInvisible;
             })
             [
@@ -1168,11 +1223,11 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Audio); })
         .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetAudioStatus() : FText::GetEmpty(); })
     ];
-    Canvas->AddSlot().Position(FVector2D(46, 305)).Size(FVector2D(694, 42))
+    Canvas->AddSlot().Position(FVector2D(46, 305)).Size(FVector2D(406, 42))
     [
         SNew(STextBlock).Font(Font(21)).ColorAndOpacity(SecondaryInk)
         .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Timer); })
-        .Text(LOCTEXT("TimerEffect", "选择时长会重新计时，到时声景淡出，透视不变"))
+        .Text(LOCTEXT("TimerEffect", "先收暗光效，再淡出声音"))
     ];
 
     const auto AddSectionLine = [&](double X, EPillowPanelPage Page)
@@ -1315,10 +1370,36 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         })
     ];
 
+    TSharedRef<SCanvas> Mini = SNew(SCanvas);
+    Mini->AddSlot().Position(MiniWindow.Position).Size(MiniWindow.Size)
+    [ SNew(SPillowWindowGlass).Mini(true) ];
+    Mini->AddSlot().Position(FVector2D(192, 151)).Size(FVector2D(36, 40))
+    [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Moon).Tint(FSlateColor(Amber)).Size(31.0f) ];
+    Mini->AddSlot().Position(FVector2D(240, 149)).Size(FVector2D(210, 44))
+    [
+        SNew(STextBlock).Font(Font(25, true)).ColorAndOpacity(SoftInk)
+        .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetMiniTitle() : FText::GetEmpty(); })
+    ];
+    Mini->AddSlot().Position(FVector2D(192, 216)).Size(FVector2D(696, 1.5))
+    [ SNew(SBorder).BorderImage(&Divider).Padding(0) ];
+    Mini->AddSlot().Position(FVector2D(198, 240)).Size(FVector2D(108, 42))
+    [ SNew(STextBlock).Text(LOCTEXT("MiniVolume", "总音量")).Font(Font(22)).ColorAndOpacity(SoftInk) ];
+    for (const auto& Rect : MiniControls)
+    {
+        Mini->AddSlot().Position(FVector2D(Rect.X, Rect.Y)).Size(FVector2D(Rect.Width, Rect.Height))
+        [ PillowPanelLayout::IsSlider(Rect.Control) ? MakeSlider(Rect) : MakeControl(Rect.Control, true) ];
+    }
+    const auto ShowMini = [WeakSession = Session] { return WeakSession.IsValid() && WeakSession->IsMiniPanel(); };
     ChildSlot
     [
         SNew(SBox).WidthOverride(Size.X).HeightOverride(Size.Y)
-        [ Canvas ]
+        [
+            SNew(SOverlay)
+            + SOverlay::Slot()
+            [ SNew(SBox).Visibility_Lambda([ShowMini] { return ShowMini() ? EVisibility::Collapsed : EVisibility::Visible; }) [ Canvas ] ]
+            + SOverlay::Slot()
+            [ SNew(SBox).Visibility_Lambda([ShowMini] { return ShowMini() ? EVisibility::Visible : EVisibility::Collapsed; }) [ Mini ] ]
+        ]
     ];
 }
 

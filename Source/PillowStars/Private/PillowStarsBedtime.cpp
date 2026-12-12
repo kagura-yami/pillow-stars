@@ -76,11 +76,12 @@ void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program)
     Bedtime.bPreviousConstellations = bConstellations;
     Bedtime.PreviousMinutes = TimerMinutes;
     Bedtime.PreviousDeadline = TimerDeadline;
+    Bedtime.PreviousWindDown = WindDown;
 
     Bedtime.Program = &Program;
     Bedtime.SkyToRestore = Program.Scene != EPillowScene::Night ? Program.Scene
         : (Scene != EPillowScene::Night ? Scene : EPillowScene::Stars);
-    Bedtime.bGuiding = Program.bBreath;
+    Bedtime.bGuiding = Program.bBreath && !IsDrowsy();
     Bedtime.Start = FPlatformTime::Seconds();
     bConstellations = false;
     bRecordingFailed = false;
@@ -107,11 +108,13 @@ void APillowStarsPawn::ExitBedtime()
     SelectScene(Saved.PreviousScene);
     LastNature = Saved.PreviousNature;
     ApplyMix(Saved.PreviousMix);
-    SetNightGain(1.0f);
     // A timer set before the program keeps its original wall-clock deadline.
-    const bool bRestore = Saved.PreviousDeadline > FPlatformTime::Seconds();
+    const double Now = FPlatformTime::Seconds();
+    const bool bRestore = Saved.PreviousDeadline > Now;
     TimerMinutes = bRestore ? Saved.PreviousMinutes : 0;
     TimerDeadline = bRestore ? Saved.PreviousDeadline : 0.0;
+    WindDown = bRestore ? Saved.PreviousWindDown : FPillowWindDown{};
+    UpdateNightGains(Now);
     Panel->RequestRenderUpdate();
 }
 
@@ -143,16 +146,46 @@ void APillowStarsPawn::SetNightGain(float Value)
     }
     NightGain = Value;
     ApplyTrackVolume();
-    Sky->SetSessionFade(Value, true);
+}
+
+void APillowStarsPawn::SetNightLightGain(float Value)
+{
+    if (NightLightGain == Value) { return; }
+    NightLightGain = Value;
+    Sky->SetSessionFade(Value, !IsDrowsy());
     Atmosphere->SetSessionFade(Value * SkyBrightness);
+}
+
+void APillowStarsPawn::ToggleDrowsy()
+{
+    if (!IsDrowsy())
+    {
+        if (TimerMinutes == 0) { SetSleepTimer(10); }
+        BreathGuide->ShowCue(0.0, false);
+        CompanionDialogue->Dismiss();
+    }
+    Bedtime.SetDrowsy(!IsDrowsy(), FPlatformTime::Seconds());
+    if (IsDrowsy() && Panel->IsVisible()) { TogglePanel(); }
+    else { Panel->RequestRenderUpdate(); }
+}
+
+void APillowStarsPawn::UpdateNightGains(double Now)
+{
+    // The audio and visual envelopes also apply to free mixes and stand-alone timers.
+    const double Left = TimerDeadline > 0.0 ? TimerDeadline - Now : FPillowWindDown::LightStartSeconds;
+    const double Sample = FPillowWindDown::Sample(Left);
+    SetNightGain(WindDown.AudioCeiling * FPillowWindDown::GainAt(Sample));
+    SetNightLightGain(WindDown.LightCeiling * FPillowWindDown::LightAt(Sample) * Bedtime.QuietLight(Now));
 }
 
 void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
 {
-    if (!Bedtime.Program)
+    if (bEnding) { return; }
+    if (TimerDeadline > 0.0 || Bedtime.LightTransitionStart > 0.0)
     {
-        return;
+        UpdateNightGains(Now);
     }
+    if (!Bedtime.Program) { return; }
     const double Elapsed = Now - Bedtime.Start;
     if (Bedtime.bGuiding && Elapsed >= PillowStarsBreath::DurationSeconds)
     {
@@ -169,18 +202,6 @@ void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
     if (bShow || BreathGuide->IsVisible())
     {
         BreathGuide->ShowCue(Elapsed, bShow);
-    }
-    if (Bedtime.RecoveryStart > 0.0)
-    {
-        const float ElapsedRecovery = static_cast<float>(Now - Bedtime.RecoveryStart);
-        SetNightGain(FMath::Lerp(Bedtime.RecoveryGain, 1.0f, FMath::SmoothStep(0.0f, 2.0f, ElapsedRecovery)));
-        if (ElapsedRecovery >= 2.0f) { Bedtime.RecoveryStart = 0.0; }
-    }
-    if (TimerDeadline > 0.0 && TimerDeadline - Now < FPillowBedtimeSession::WindDownSeconds)
-    {
-        // Cap commands to the mixer and sky at 10 Hz for the slow 45-second taper.
-        const double Remaining = FMath::FloorToDouble(FMath::Max(0.0, TimerDeadline - Now) * 10.0) * 0.1;
-        SetNightGain(FPillowBedtimeSession::GainAt(Remaining));
     }
 }
 
@@ -200,11 +221,20 @@ FText APillowStarsPawn::GetNightStage() const
     {
         return LOCTEXT("Guiding", "跟随光圈呼吸");
     }
-    if (TimerMinutes > 0 && GetTimerSeconds(FPlatformTime::Seconds()) <= FPillowBedtimeSession::WindDownSeconds)
+    if (TimerMinutes > 0 && GetTimerSeconds(FPlatformTime::Seconds()) <= FPillowWindDown::WindDownSeconds)
     {
         return LOCTEXT("Quiet", "声景渐弱，准备晚安");
     }
-    return LOCTEXT("Listening", "静听声景");
+    return IsDrowsy() ? LOCTEXT("DrowsyStage", "安心休息") : LOCTEXT("Listening", "静听声景");
+}
+
+FText APillowStarsPawn::GetMiniTitle() const
+{
+    if (MiniFeedbackDeadline > 0.0) { return LOCTEXT("Extended", "已加 5 分钟"); }
+    if (bRecordingFailed) { return LOCTEXT("RetrySound", "声音加载失败"); }
+    if (Bedtime.Program) { return Bedtime.Program->Name; }
+    if (bNoise || bRain || SelectedRecording != EPillowControl::None) { return LOCTEXT("MyMix", "我的混音"); }
+    return LOCTEXT("MyNight", "枕边星窗");
 }
 
 FText APillowStarsPawn::GetNightDetail() const

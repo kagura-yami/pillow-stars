@@ -94,6 +94,9 @@ enum class EPillowControl : uint8
     Terms,
     Privacy,
     Credits,
+    Drowsy,
+    ExpandPanel,
+    HideTime,
 };
 
 struct FPillowControlBounds
@@ -134,6 +137,7 @@ namespace PillowPanelLayout
 inline const FVector2D Size(1080, 558);
 inline const FPillowPanelSurface Window{FVector2D(16, 12), FVector2D(1048, 458), 39.0};
 inline const FPillowPanelSurface Navigation{FVector2D(172, 487), FVector2D(736, 62), 31.0};
+inline const FPillowPanelSurface MiniWindow{FVector2D(162, 124), FVector2D(756, 310), 40.0};
 inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 46, 382, 310, 72};
 inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 381, 382, 286, 72};
 inline constexpr FPillowControlBounds SkySlider{EPillowControl::SkyLevel, 650, 287, 384, 72};
@@ -146,7 +150,30 @@ inline constexpr FPillowControlBounds MixerSliders[] = {
 inline constexpr double TrackInset = 14.0;
 inline constexpr double SliderTrackY = 46.0;
 
+// Share one set of rectangles between rendering, the controller ray and hand input.
+inline constexpr FPillowControlBounds MiniVolume{EPillowControl::VolumeSlider, 304, 210, 598, 88};
+inline constexpr FPillowControlBounds Expand{EPillowControl::ExpandPanel, 668, 142, 140, 58};
+inline constexpr FPillowControlBounds MiniControls[] = {
+    {EPillowControl::Move,          450, 142, 160, 58},
+    Expand,
+    {EPillowControl::Close,         826, 142,  62, 58},
+    MiniVolume,
+    {EPillowControl::ExtendTimer,   192, 324, 226, 80},
+    {EPillowControl::Drowsy,        434, 324, 272, 80},
+    {EPillowControl::Goodnight,     722, 324, 166, 80},
+};
+
+inline const FPillowControlBounds* FindMiniControl(EPillowControl Control)
+{
+    for (const auto& Rect : MiniControls)
+    {
+        if (Control == Rect.Control) { return &Rect; }
+    }
+    return nullptr;
+}
+
 inline constexpr FPillowControlBounds Controls[] = {
+    Expand,
     {EPillowControl::PageTonight,    180,  493, 174, 50},
     {EPillowControl::PageScene,      362,  493, 174, 50},
     {EPillowControl::PageAudio,      544,  493, 174, 50},
@@ -164,6 +191,7 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::SettingsPrivacy, 46, 300, 245, 54},
     {EPillowControl::FollowView,     342, 208, 326, 72},
     {EPillowControl::ResetPanel,     683, 208, 351, 72},
+    {EPillowControl::HideTime,       342, 292, 326, 62},
     {EPillowControl::OpenRelease,    342, 280, 316, 69},
     {EPillowControl::Terms,          342, 108, 218, 54},
     {EPillowControl::Privacy,        577, 108, 220, 54},
@@ -225,6 +253,7 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::Timer20,        714, 161, 153, 106},
     {EPillowControl::Timer30,        881, 161, 153, 106},
     {EPillowControl::ExtendTimer,    753, 288, 281,  66},
+    {EPillowControl::Drowsy,        465, 288, 272,  66},
 
     BrightnessSlider,
     VolumeSlider,
@@ -241,6 +270,7 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::SettingsUpdates:
     case EPillowControl::SettingsPrivacy:
     case EPillowControl::FollowView:
+    case EPillowControl::HideTime:
     case EPillowControl::ResetPanel:
     case EPillowControl::OpenRelease:
     case EPillowControl::Terms:
@@ -300,6 +330,7 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::UndoCorner:
         return EPillowPanelPage::Companion;
     case EPillowControl::Timer5:
+    case EPillowControl::Drowsy:
     case EPillowControl::ExtendTimer:
     case EPillowControl::TimerOff:
     case EPillowControl::Timer10:
@@ -343,12 +374,13 @@ inline constexpr EPillowControl CompanionActions[] = {
     EPillowControl::SceneScan, EPillowControl::BedsideLower, EPillowControl::BedsideHigher, EPillowControl::UndoCorner
 };
 
-inline float SliderFraction(EPillowControl Control, double X)
+inline float SliderFraction(EPillowControl Control, double X, bool bMini = false)
 {
     const auto Fraction = [X](const FPillowControlBounds& Bounds)
     {
         return static_cast<float>(FMath::Clamp((X - Bounds.X - TrackInset) / (Bounds.Width - 2.0 * TrackInset), 0.0, 1.0));
     };
+    if (bMini && Control == EPillowControl::VolumeSlider) { return Fraction(MiniVolume); }
     if (Control == EPillowControl::SkyLevel) { return Fraction(SkySlider); }
     for (const auto& Bounds : MixerSliders)
     {

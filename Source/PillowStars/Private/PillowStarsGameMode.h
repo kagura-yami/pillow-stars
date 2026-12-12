@@ -69,6 +69,10 @@ public:
 
     const FPillowNightProgram* GetNightProgram() const { return Bedtime.Program; }
     bool IsBreathing() const { return Bedtime.bGuiding; }
+    bool IsDrowsy() const { return Bedtime.bDrowsy; }
+    bool IsMiniPanel() const { return bMiniPanel; }
+    bool IsTimeHidden() const { return bHideTime; }
+    FText GetMiniTitle() const;
     bool IsSkyOff() const { return Scene == EPillowScene::Night; }
     FText GetNightStage() const;
     FText GetNightDetail() const;
@@ -159,6 +163,9 @@ private:
     void CancelPanelPointer();
     void SetPanelDragging(bool bActive);
     void SetPanelPage(EPillowPanelPage Page);
+    void AdvanceMiniPanel(double Now);
+    void AdjustMiniVolume(double StickY, double Now);
+    void ToggleDrowsy();
     void ReadPanelPreferences();
     void ActivateSettings(EPillowControl Control);
     void RestorePanelSizeAndPosition();
@@ -173,6 +180,8 @@ private:
     void ExitBedtime();
     void AdvanceBedtime(double Now, bool bViewValid);
     void SetNightGain(float Value);
+    void SetNightLightGain(float Value);
+    void UpdateNightGains(double Now);
     void ApplyTrackVolume();
     void InitializeAudio();
     void FadeOutAudio(float Seconds);
@@ -347,8 +356,15 @@ private:
     EPillowControl SettingsDocument = EPillowControl::Terms;
     FText SettingsFeedback;
     bool bFollowPanel = true;
+    bool bHideTime = false;
+    bool bMiniPanel = false;
+    bool bMiniVolumeArmed = false;
+    double MiniPanelDeadline = 0.0;
+    double MiniFeedbackDeadline = 0.0;
     FPillowBedtimeSession Bedtime;
+    FPillowWindDown WindDown;
     float NightGain = 1.0f;
+    float NightLightGain = 1.0f;
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
     TSet<EPillowControl> AvailableAvatars;
     FText AvatarSelectionError;
@@ -421,5 +437,6 @@ private:
     float Brightness = 1.0f;
     double TimerDeadline = 0.0;
     double FadeDeadline = 0.0;
+    double GoodnightHintDeadline = 0.0;
     double PanelShortcutDeadline = 0.0;
 };
