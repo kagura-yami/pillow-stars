@@ -31,6 +31,7 @@ private:
     };
 
     void UpdateRainTransforms(float DeltaSeconds);
+    void ApplyVisibleLight();
 
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Rain;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Moon;
@@ -41,4 +42,5 @@ private:
     TArray<FRainDrop> Drops;
     TArray<FTransform> RainTransforms;
     float DetailScale = 1.0f;
+    float SessionFade = 1.0f;
 };

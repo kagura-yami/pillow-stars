@@ -159,7 +159,7 @@ private:
 enum class EMenuGlyph : uint8
 {
     None, Star, Moon, FullMoon, Cloud, Constellation, Meteor, Landscape, Wave, Heart, Timer, Close, Grip,
-    Drops, Noise, Ocean, Brook, Cricket, Wind, Flame, Check, Count,
+    Drops, Noise, Ocean, Brook, Cricket, Wind, Flame, Check, Equalizer, Bookmark, Play, Count,
 };
 
 EMenuGlyph GetGlyph(EPillowControl Control)
@@ -169,7 +169,16 @@ EMenuGlyph GetGlyph(EPillowControl Control)
     case EPillowControl::PageTonight: return EMenuGlyph::Moon;
     case EPillowControl::PageScene: return EMenuGlyph::Landscape;
     case EPillowControl::Stars: return EMenuGlyph::Star;
+    case EPillowControl::OpenMixer: return EMenuGlyph::Equalizer;
+    case EPillowControl::PickSounds:
     case EPillowControl::PageAudio: return EMenuGlyph::Wave;
+    case EPillowControl::SaveMix: return EMenuGlyph::Bookmark;
+    case EPillowControl::QuickMix:
+    case EPillowControl::PlayMix: return EMenuGlyph::Play;
+    case EPillowControl::RainLevel: return EMenuGlyph::Drops;
+    case EPillowControl::NoiseLevel: return EMenuGlyph::Noise;
+    case EPillowControl::NatureLevel: return EMenuGlyph::Wave;
+    case EPillowControl::CompanionLevel: return EMenuGlyph::Heart;
     case EPillowControl::Companion:
     case EPillowControl::PageCompanion: return EMenuGlyph::Heart;
     case EPillowControl::NightScene:
@@ -389,6 +398,20 @@ void BakeGlyph(TArray<uint8>& Pixels, EMenuGlyph Glyph)
             {{14, 8}, {20.7f, 12}, {18.8f, 17}},
             {{18, 19.5f}, {16.4f, 21}, {12, 21}}});
         break;
+    case EMenuGlyph::Equalizer:
+        Line({{3, 7}, {6, 7}});
+        Circle({9, 7}, 2.6f);
+        Line({{12, 7}, {21, 7}});
+        Line({{3, 17}, {12, 17}});
+        Circle({15, 17}, 2.6f);
+        Line({{18, 17}, {21, 17}});
+        break;
+    case EMenuGlyph::Bookmark:
+        Line({{5, 21}, {5, 4}, {6, 3}, {18, 3}, {19, 4}, {19, 21}, {12, 16}, {5, 21}});
+        break;
+    case EMenuGlyph::Play:
+        Line({{6, 4}, {20, 12}, {6, 20}, {6, 4}});
+        break;
     case EMenuGlyph::Check:
         Line({{5.5f, 12.6f}, {10.6f, 17.1f}, {19.1f, 7.5f}});
         break;
@@ -547,7 +570,7 @@ bool IsTab(EPillowControl Control)
 
 bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
 {
-    return Control == EPillowControl::ResumeBedtime
+    return Control == EPillowControl::ResumeBedtime || Control == EPillowControl::SaveMix
         || (Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
 }
 }
@@ -573,6 +596,12 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::ExitBedtime: return LOCTEXT("ExitProgram", "退出本段");
     case EPillowControl::PageScene: return LOCTEXT("PageScene", "场景");
     case EPillowControl::PageAudio: return LOCTEXT("PageAudio", "声音");
+    case EPillowControl::OpenMixer: return LOCTEXT("Mixer", "调音台");
+    case EPillowControl::PickSounds: return LOCTEXT("PickSources", "选声音");
+    case EPillowControl::SaveMix: return Session.IsValid() && Session->HasSavedMix()
+        ? LOCTEXT("ReplaceMix", "更新收藏") : LOCTEXT("SaveMix", "收藏混音");
+    case EPillowControl::QuickMix:
+    case EPillowControl::PlayMix: return LOCTEXT("PlayMix", "播放收藏");
     case EPillowControl::PageCompanion: return LOCTEXT("PageCompanion", "陪伴");
     case EPillowControl::AvatarVictoria: return LOCTEXT("AvatarVictoria", "维多利亚");
     case EPillowControl::AvatarEku: return LOCTEXT("AvatarEku", "Eku");
@@ -641,7 +670,8 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         return MakeProgramTile(*Program, false);
     }
     const bool bTab = IsTab(Control);
-    const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move;
+    const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move
+        || Control == EPillowControl::OpenMixer || Control == EPillowControl::PickSounds || Control == EPillowControl::QuickMix;
     const bool bEnvironment = Control == EPillowControl::NightScene || Control == EPillowControl::Stars
         || Control == EPillowControl::RainScene || Control == EPillowControl::MoonScene;
     const auto GetBrush = [WeakSession = Session, Control, bTab, bEnvironment, Selection = EnvironmentSelection]() -> const FSlateBrush*
@@ -1000,35 +1030,79 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     AddSectionLine(580, EPillowPanelPage::Scene);
     AddSectionLine(323, EPillowPanelPage::Audio);
 
+    Canvas->AddSlot().Position(FVector2D(60, 305)).Size(FVector2D(530, 42))
+    [
+        SNew(STextBlock).Font(Font(20)).ColorAndOpacity(SecondaryInk)
+        .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Mixer); })
+        .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetMixerStatus() : FText::GetEmpty(); })
+    ];
+    Canvas->AddSlot().Position(FVector2D(46, 281)).Size(FVector2D(988, 1.5))
+    [
+        SNew(SBorder).BorderImage(&Divider).Padding(0)
+        .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Mixer); })
+    ];
+
     const auto AddSliderLabel = [&](const FPillowControlBounds& Bounds, FText Label)
     {
-        Canvas->AddSlot().Position(FVector2D(Bounds.X + TrackInset, Bounds.Y + 1))
-            .Size(FVector2D(Bounds.Width - 2 * TrackInset, 36))
+        const EPillowControl Control = Bounds.Control;
+        const bool bMixer = IsMixerSlider(Control);
+        TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+        if (bMixer)
+        {
+            Row->SetVisibility(TAttribute<EVisibility>::CreateLambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Mixer); }));
+            const FLinearColor Tint = Control == EPillowControl::RainLevel ? FLinearColor(FColor::FromHex(TEXT("75C9FF")))
+                : Control == EPillowControl::NoiseLevel ? FLinearColor(FColor::FromHex(TEXT("C5B6FF")))
+                : Control == EPillowControl::CompanionLevel ? IndicationInk : Accent;
+            Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 10, 0)
+            [ SNew(SPillowMenuGlyph).Glyph(GetGlyph(Control)).Tint(FSlateColor(Tint)).Size(27.0f) ];
+        }
+        Row->AddSlot().FillWidth(1).VAlign(VAlign_Center)
         [
-            SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-            [
-                SNew(STextBlock).Text(MoveTemp(Label)).Font(Font(21)).ColorAndOpacity(SecondaryInk)
-            ]
-            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-            [
-                SNew(STextBlock).Font(Font(22, true)).ColorAndOpacity(Ink)
-                .Text_Lambda([WeakSession = Session, Control = Bounds.Control]
+            SNew(STextBlock).Font(Font(21, bMixer)).ColorAndOpacity(bMixer ? Ink : SecondaryInk)
+            .Text_Lambda([this, Control, Label]
+            {
+                if (Control == EPillowControl::NatureLevel && Session.IsValid())
+                {
+                    return GetControlLabel(Session->GetNatureChoice());
+                }
+                if (Control == EPillowControl::CompanionLevel && Session.IsValid() && !Session->IsCompanionOn())
+                {
+                    return LOCTEXT("UnplacedCompanion", "陪伴音效 · 未召唤");
+                }
+                return Label;
+            })
+        ];
+        Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
+        [
+            SNew(STextBlock).Font(Font(22, true)).ColorAndOpacity(Ink)
+                .Text_Lambda([WeakSession = Session, Control]
                 {
                     const APillowStarsPawn* Pawn = WeakSession.Get();
                     if (!Pawn)
                     {
                         return FText::GetEmpty();
                     }
+                    const float Value = Pawn->GetSliderValue(Control);
+                    if (Value == 0.0f && PillowPanelLayout::IsMixerSlider(Control))
+                    {
+                        return Control == EPillowControl::CompanionLevel ? LOCTEXT("Silenced", "静音") : LOCTEXT("Off", "关闭");
+                    }
                     static const FNumberFormattingOptions WholePercent =
                         FNumberFormattingOptions().SetMaximumFractionalDigits(0);
-                    return FText::AsPercent(Pawn->GetSliderValue(Control), &WholePercent);
+                    return FText::AsPercent(Value, &WholePercent);
                 })
-            ]
         ];
+        Canvas->AddSlot().Position(FVector2D(Bounds.X + TrackInset, Bounds.Y + 1))
+            .Size(FVector2D(Bounds.Width - 2 * TrackInset, 36))[ Row ];
     };
     AddSliderLabel(BrightnessSlider, LOCTEXT("RoomTransparency", "房间透视"));
-    AddSliderLabel(VolumeSlider, LOCTEXT("VolumeControl", "音量"));
+    AddSliderLabel(VolumeSlider, LOCTEXT("VolumeControl", "总音量"));
+    for (const auto& Slider : MixerSliders)
+    {
+        const EPillowControl Control = Slider.Control;
+        AddSliderLabel(Slider, Control == EPillowControl::CompanionLevel ? LOCTEXT("CompanionMix", "陪伴音效")
+            : GetControlLabel(Control == EPillowControl::RainLevel ? EPillowControl::Rain : EPillowControl::Noise));
+    }
 
     for (const FPillowControlBounds& Bounds : Controls)
     {

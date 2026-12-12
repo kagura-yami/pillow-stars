@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -18,6 +19,8 @@ namespace
 const FName Tint(TEXT("Tint"));
 const FName CompanionTint(TEXT("CompanionTint"));
 const FName CompanionFade(TEXT("CompanionFade"));
+const FName CompanionBase(TEXT("CompanionBase"));
+const FName CompanionCutoff(TEXT("CompanionAlphaCutoff"));
 const FName BedCenter(TEXT("CompanionBedCenter"));
 const FName BedOutward(TEXT("CompanionBedOutward"));
 const FName BedHalfExtents(TEXT("CompanionBedHalfExtents"));
@@ -1246,6 +1249,15 @@ void UPillowStarsCompanion::RebuildAuthoredMaterials()
                 Instance = UMaterialInstanceDynamic::Create(Material, this);
                 Instance->SetScalarParameterValue(CompanionFade, 1.0f);
                 AuthoredMaterials.Add(Instance);
+            }
+            // Eye and clothing cutouts share their alpha mask with the color map.
+            // Request those mips on a rig change, without blocking on the entire wardrobe.
+            if (Pose == MotionRig.Get() && Instance->K2_GetScalarParameterValue(CompanionCutoff) > 0.0f)
+            {
+                if (UTexture2D* Texture = Cast<UTexture2D>(Instance->K2_GetTextureParameterValue(CompanionBase)))
+                {
+                    Texture->SetForceMipLevelsToBeResident(1.0f);
+                }
             }
             Pose->SetMaterial(Index, Instance);
         }

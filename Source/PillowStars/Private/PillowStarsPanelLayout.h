@@ -8,6 +8,7 @@ enum class EPillowPanelPage : uint8
     Tonight,
     Scene,
     Audio,
+    Mixer,
     Companion,
     Timer,
 };
@@ -24,6 +25,15 @@ enum class EPillowControl : uint8
     Companion,
     Timer,
     VolumeSlider,
+    OpenMixer,
+    PickSounds,
+    RainLevel,
+    NoiseLevel,
+    NatureLevel,
+    CompanionLevel,
+    SaveMix,
+    PlayMix,
+    QuickMix,
     Goodnight,
     Close,
     NightScene,
@@ -104,6 +114,12 @@ inline const FPillowPanelSurface Window{FVector2D(16, 12), FVector2D(1048, 458),
 inline const FPillowPanelSurface Navigation{FVector2D(172, 487), FVector2D(736, 62), 31.0};
 inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 46, 382, 310, 72};
 inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 381, 382, 286, 72};
+inline constexpr FPillowControlBounds MixerSliders[] = {
+    {EPillowControl::RainLevel,        46, 111, 469, 76},
+    {EPillowControl::NoiseLevel,      565, 111, 469, 76},
+    {EPillowControl::NatureLevel,      46, 201, 469, 76},
+    {EPillowControl::CompanionLevel,  565, 201, 469, 76},
+};
 inline constexpr double TrackInset = 14.0;
 inline constexpr double SliderTrackY = 46.0;
 
@@ -114,6 +130,13 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::PageCompanion,  726,  493, 174, 50},
     {EPillowControl::Move,           452,   28, 176, 54},
     {EPillowControl::Close,          912,   28, 122, 54},
+
+    {EPillowControl::OpenMixer,     695,  28, 198, 54},
+    {EPillowControl::PickSounds,    695,  28, 198, 54},
+    {EPillowControl::QuickMix,      695,  28, 198, 54},
+    MixerSliders[0], MixerSliders[1], MixerSliders[2], MixerSliders[3],
+    {EPillowControl::PlayMix,       605, 292, 207, 62},
+    {EPillowControl::SaveMix,       827, 292, 207, 62},
 
     {EPillowControl::StarBreath,      46, 145, 316, 204},
     {EPillowControl::ForestRain,     382, 145, 316, 204},
@@ -183,6 +206,14 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::Constellations:
     case EPillowControl::Meteors:
         return EPillowPanelPage::Scene;
+    case EPillowControl::PickSounds:
+    case EPillowControl::RainLevel:
+    case EPillowControl::NoiseLevel:
+    case EPillowControl::NatureLevel:
+    case EPillowControl::CompanionLevel:
+    case EPillowControl::SaveMix:
+    case EPillowControl::PlayMix:
+        return EPillowPanelPage::Mixer;
     case EPillowControl::Rain:
     case EPillowControl::Noise:
     case EPillowControl::Ocean:
@@ -215,9 +246,14 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     }
 }
 
+inline bool IsMixerSlider(EPillowControl Control)
+{
+    return Control >= EPillowControl::RainLevel && Control <= EPillowControl::CompanionLevel;
+}
+
 inline bool IsSlider(EPillowControl Control)
 {
-    return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider;
+    return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider || IsMixerSlider(Control);
 }
 
 inline bool IsBedsideHeightControl(EPillowControl Control)
@@ -242,7 +278,17 @@ inline constexpr EPillowControl CompanionActions[] = {
 
 inline float SliderFraction(EPillowControl Control, double X)
 {
-    const FPillowControlBounds& Bounds = Control == EPillowControl::BrightnessSlider ? BrightnessSlider : VolumeSlider;
-    return static_cast<float>(FMath::Clamp((X - Bounds.X - TrackInset) / (Bounds.Width - 2.0 * TrackInset), 0.0, 1.0));
+    const auto Fraction = [X](const FPillowControlBounds& Bounds)
+    {
+        return static_cast<float>(FMath::Clamp((X - Bounds.X - TrackInset) / (Bounds.Width - 2.0 * TrackInset), 0.0, 1.0));
+    };
+    for (const auto& Bounds : MixerSliders)
+    {
+        if (Bounds.Control == Control)
+        {
+            return Fraction(Bounds);
+        }
+    }
+    return Fraction(Control == EPillowControl::BrightnessSlider ? BrightnessSlider : VolumeSlider);
 }
 }

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "PillowStarsPanelLayout.h"
+#include "PillowStarsMix.h"
 
 enum class EPillowScene : uint8
 {
@@ -33,9 +33,8 @@ struct FPillowBedtimeSession
     bool bGuiding = false;
     EPillowScene SkyToRestore = EPillowScene::Stars;
     EPillowScene PreviousScene = EPillowScene::Stars;
-    EPillowControl PreviousRecording = EPillowControl::None;
-    bool bPreviousRain = false;
-    bool bPreviousNoise = false;
+    FPillowSavedMix PreviousMix;
+    EPillowControl PreviousNature = EPillowControl::Brook;
     bool bPreviousConstellations = false;
     int32 PreviousMinutes = 0;
     double PreviousDeadline = 0.0;

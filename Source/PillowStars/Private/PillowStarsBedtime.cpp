@@ -32,23 +32,6 @@ const FPillowNightProgram* FPillowNightProgram::Find(EPillowControl Control)
     return nullptr;
 }
 
-void APillowStarsPawn::ApplyNightMix(EPillowScene NewScene, bool bWithRain, bool bWithNoise, EPillowControl Recording)
-{
-    SelectScene(NewScene);
-    if (bWithRain != bRain)
-    {
-        ToggleRain();
-    }
-    if (bWithNoise != bNoise)
-    {
-        ToggleNoise();
-    }
-    if (SelectedRecording != Recording)
-    {
-        ToggleRecording(Recording);
-    }
-}
-
 void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program)
 {
     if (Bedtime.Program)
@@ -59,10 +42,9 @@ void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program)
     CompanionDialogue->Dismiss();
     SetPanelPage(EPillowPanelPage::Tonight);
     Bedtime.PreviousScene = Scene;
-    Bedtime.bPreviousRain = bRain;
-    Bedtime.bPreviousNoise = bNoise;
+    Bedtime.PreviousMix = CaptureMix();
+    Bedtime.PreviousNature = LastNature;
     Bedtime.bPreviousConstellations = bConstellations;
-    Bedtime.PreviousRecording = SelectedRecording;
     Bedtime.PreviousMinutes = TimerMinutes;
     Bedtime.PreviousDeadline = TimerDeadline;
 
@@ -72,7 +54,8 @@ void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program)
     Bedtime.Start = FPlatformTime::Seconds();
     bConstellations = false;
     bRecordingFailed = false;
-    ApplyNightMix(Program.Scene, Program.bRain, false, Program.Recording);
+    SelectScene(Program.Scene);
+    ApplyMix({Levels, Program.bRain, false, Program.Recording});
     SetSleepTimer(Program.Minutes);
     if (Panel->IsVisible())
     {
@@ -89,10 +72,12 @@ void APillowStarsPawn::ExitBedtime()
     const auto Saved = Bedtime;
     Bedtime = {};
     BreathGuide->ShowCue(0.0, false);
-    SetNightGain(1.0f);
     bConstellations = Saved.bPreviousConstellations;
     bRecordingFailed = false;
-    ApplyNightMix(Saved.PreviousScene, Saved.bPreviousRain, Saved.bPreviousNoise, Saved.PreviousRecording);
+    SelectScene(Saved.PreviousScene);
+    LastNature = Saved.PreviousNature;
+    ApplyMix(Saved.PreviousMix);
+    SetNightGain(1.0f);
     // A timer set before the program keeps its original wall-clock deadline.
     const bool bRestore = Saved.PreviousDeadline > FPlatformTime::Seconds();
     TimerMinutes = bRestore ? Saved.PreviousMinutes : 0;
@@ -148,7 +133,12 @@ void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
     {
         BreathGuide->ShowCue(Elapsed, bShow);
     }
-    SetNightGain(TimerDeadline > 0.0 ? FPillowBedtimeSession::GainAt(TimerDeadline - Now) : 1.0f);
+    if (TimerDeadline > 0.0 && TimerDeadline - Now < FPillowBedtimeSession::WindDownSeconds)
+    {
+        // Cap commands to the mixer and sky at 10 Hz for the slow 45-second taper.
+        const double Remaining = FMath::FloorToDouble(FMath::Max(0.0, TimerDeadline - Now) * 10.0) * 0.1;
+        SetNightGain(FPillowBedtimeSession::GainAt(Remaining));
+    }
 }
 
 float APillowStarsPawn::GetNightProgress() const

@@ -93,7 +93,10 @@ public:
     FText GetTimerLabel() const;
     FText GetVolumeLabel() const;
     FText GetBrightnessLabel() const;
-    float GetSliderValue(EPillowControl Control) const { return Control == EPillowControl::BrightnessSlider ? Brightness : Volume; }
+    float GetSliderValue(EPillowControl Control) const;
+    EPillowControl GetNatureChoice() const { return LastNature; }
+    bool HasSavedMix() const { return SavedMix.IsSet(); }
+    FText GetMixerStatus() const;
     bool IsEnding() const { return bEnding; }
     bool IsControlSelected(EPillowControl Control) const;
     bool IsControlHovered(EPillowControl Control) const { return HoveredControl == Control; }
@@ -160,7 +163,16 @@ private:
     void AdvanceBedtime(double Now, bool bViewValid);
     void SetNightGain(float Value);
     void ApplyTrackVolume();
-    void ApplyNightMix(EPillowScene NewScene, bool bWithRain, bool bWithNoise, EPillowControl Recording);
+    void InitializeAudio();
+    void FadeOutAudio(float Seconds);
+    float TrackVolume(const UAudioComponent* Track) const;
+    void SetMixerLevel(EPillowControl Control, float Value);
+    FPillowSavedMix CaptureMix() const;
+    void ApplyMix(const FPillowSavedMix& Mix);
+    void SaveCurrentMix();
+    void PlaySavedMix();
+    bool MatchesSavedMix() const;
+    float CompanionVolume() const { return PlaybackVolume() * Levels.Companion; }
     void ToggleNightSky();
     float PlaybackVolume() const { return Volume * NightGain; }
     void ActivateControl(EPillowControl Control);
@@ -324,6 +336,11 @@ private:
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
     TSet<EPillowControl> AvailableAvatars;
     FText AvatarSelectionError;
+    FPillowMixLevels Levels{0.70f, 0.40f, 1.0f, 0.80f};
+    EPillowControl LastNature = EPillowControl::Brook;
+    TOptional<FPillowSavedMix> SavedMix;
+    FString MixFile;
+    bool bMixSaveFailed = false;
     // Selection changes immediately. Keep the previous loop until the replacement is ready.
     EPillowControl SelectedRecording = EPillowControl::None;
     int32 PlayingRecordingIndex = INDEX_NONE;

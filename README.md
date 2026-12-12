@@ -14,7 +14,7 @@
 
 - **中途调整**　短按手柄 B 或 Y 呼出面板。打开面板时呼吸提示暂时隐藏，计时继续。点「跳过引导」会保留溪水和剩余时间。也可以去「场景」和「声音」自由搭配。
 - **床边陪伴**　在「陪伴」页点「召唤」。没有可用的房间数据时，可以手动选床沿。呼吸引导和收尾期间，角色会减少主动招呼，仍能回应触碰。
-- **换一段**　点「退出本段」即可回到选择页。应用恢复之前的天象、声音和仍未到期的定时。期间手动调整的音量和房间透视会保留。
+- **换一段**　点「退出本段」即可回到选择页。应用恢复之前的天象、声音组合、各路音量和仍未到期的定时。期间手动调整的总音量和房间透视会保留。
 - **准备摘镜**　有定时的声景会在最后 45 秒逐渐减弱声音和天象。到时进入约 5 秒的晚安淡出，显示「晚安，可以摘下头显」。随时点「晚安」可直接进入这一步。房间透视保持当前设置。
 
 星空取自北半球冬夜星表，保留星等和相对位置，可辨认猎户座、金牛座、双子座、仙后座、北斗七星、昴星团和银河星带。应用不读取所在地，显示预设星空。
@@ -22,6 +22,21 @@
 参赛首版范围与验收见 [《星栖·同频岛》参赛首版执行方案](方案/详细实施方案/05-参赛首版执行方案.md)。
 
 裸手操作需要先在头显上开启手部追踪。拇指和食指捏合约半秒可以呼出控制条。对准按钮后短捏并松开来确认，对准面板持续捏合约四分之一秒即可抓取并移动。点「收起」可隐藏控制条。
+
+## 调出自己喜欢的声音
+
+例如，想在窗边听一场小雨，又不想听到太响的风声，可以先选「松林听雨」。短按 B 或 Y 打开「今晚」，点右上角的「调音台」，把细雨调到 65%、林风调到 30%。想让角色安静地坐一会儿，把「陪伴音效」调到最左端即可，角色仍能回应触碰。
+
+| 滑块 | 初始比例 | 拉到最左端 |
+| --- | --- | --- |
+| 细雨 | 70% | 关闭细雨，保留雨丝画面 |
+| 白噪音 | 40% | 关闭白噪音 |
+| 自然声 | 100% | 关闭当前录音。向右拖动会重新打开最近选择的声音，首次默认为溪水 |
+| 陪伴音效 | 80% | 静音门声、脚步、翻页、触碰、呼噜和睡眠呼吸声，不影响角色动作 |
+
+每路滑块是相对于总音量的比例。想换录音就点「选声音」。在自由搭配时也能从「声音」页进入调音台。应用仍然静音启动，未启用的环境声显示「关闭」。
+
+点「收藏混音」可以在本机留下一组搭配。下次打开「今晚」点「播放收藏」，或在调音台恢复收藏。它只改变声音，保留总音量、定时和天象，也不会召唤角色。重新调整后点「更新收藏」才会替换。时间、房间、头手位置、角色和用户音频都不会写入收藏文件。
 
 ## 操作
 
@@ -58,7 +73,7 @@
 
 星空中偶尔会有一颗流星划过。点「流星雨」可以观赏一轮从双子座流星雨辐射区划出的流星。打开「星座连线」还能辨认御夫座、英仙座和冬季大三角。雨夜有近远两层雨丝，月夜可以在月牙深处看见淡淡的地照。星座连线默认关闭。
 
-「房间透视」控制现实画面的合成强度，范围为 0% 到 100%，默认 100% 使用原生透视。0% 隐去透视画面。陪伴角色随滑块一起调暗，在低亮度保留轮廓。各场景有独立的星月光效。「音量」控制应用内所有声音。海浪、溪水、夜虫、林风和篝火在选中后从本地加载，切换时柔和淡入淡出。它们也可以叠加窗边细雨、白噪音和陪伴呼噜声。门闩、木地板脚步、抚摸和翻页声从动作发生的位置传来。录音署名随 APK 分发，详见 `Content/AudioCredits/ATTRIBUTION.txt`。
+「房间透视」控制现实画面的合成强度，范围为 0% 到 100%，默认 100% 使用原生透视。0% 隐去透视画面。陪伴角色随滑块一起调暗，在低亮度保留轮廓。各场景有独立的星月光效。「总音量」控制应用内所有声音。海浪、溪水、夜虫、林风和篝火在选中后从本地加载，切换时柔和淡入淡出。它们也可以叠加窗边细雨、白噪音和陪伴呼噜声。门闩、木地板脚步、抚摸和翻页声从动作发生的位置传来。录音署名随 APK 分发，详见 `Content/AudioCredits/ATTRIBUTION.txt`。
 
 ## 开发
 
@@ -76,7 +91,8 @@
 | 召唤与定位 | [会话](Source/PillowStars/Private/PillowStarsGameMode.cpp) · [房间数据](Source/PillowStars/Private/PillowStarsSceneScan.cpp) | 同一时间只有一个待处理的召唤。取消、选位或离开页面后，不再根据旧请求移动角色。用户主动打开的系统扫描有独立生命周期。 |
 | 进门和就坐 | [门候选](Source/PillowStars/Private/PillowStarsDoorway.h) · [进门](Source/PillowStars/Private/PillowStarsArrival.cpp) · [扫描床沿](Source/PillowStars/Private/PillowStarsScannedBedPlacement.h) | 优先找能走到床边的门，其次只进屋。床沿按当前位置、腿部空间及扫描家具边界选点。 |
 | 对话与自主动作 | [角色气泡](Source/PillowStars/Private/PillowStarsCompanionDialogue.cpp) · [手部施力](Source/PillowStars/Private/PillowStarsBodyPhysics.cpp) | 指令显示与射线使用同一组槽位。指针移开后，气泡到时收起。手部离开且回弹稳定后暂停关节积分。 |
-| 自然声切换 | [音轨加载](Source/PillowStars/Private/PillowStarsGameMode.cpp) | 选中的录音和正在播放的录音分别记录。新录音就绪才切换，失败时恢复原选择。 |
+| 混音收藏 | [文件格式和校验](Source/PillowStars/Private/PillowStarsMix.cpp) · [读写测试](Source/PillowStars/Private/Tests/PillowStarsMixTest.cpp) | 仅用户主动收藏时写入 Saved/PillowStars/Favorite.mix，使用稳定的录音编号、整数百分比和 CRC。损坏或未知版本会忽略。 |
+| 自然声切换 | [音轨加载与混音](Source/PillowStars/Private/PillowStarsAudio.cpp) | 选中的录音和正在播放的录音分别记录。新录音就绪才切换，失败时恢复原选择。 |
 
 桌面回归使用测试房间和合成射线。头显验收需单独检查空间权限、扫描数据与真实家具对齐、追踪恢复、透视亮度及音效衔接。机上帧时间以设备测量为准。
 
@@ -146,6 +162,6 @@ gh release view "v$Version" --json url,isDraft,assets
 
 导入录音前运行 `python Scripts/PrepareAmbience.py`，需要 FFmpeg 和 NumPy。APK 中的录音可离线播放。
 
-在 Windows 下运行 `.\Scripts\TestDesktop.ps1 -EngineRoot $EngineRoot` 会构建编辑器并离屏执行全套 PillowStars 回归，不打开模拟器或头显。加 `-RequireLocalAvatars` 会额外验证四个个人模型及维多利亚的切换与挥手。使用已编译的最新模块时可加 `-SkipBuild`。测试报告写入 `Saved/DesktopReports`，界面和场景截图在 `Saved/DesktopChecks`。测试关闭了声音输出，只验证音轨加载和切换状态。
+在 Windows 下运行 `.\Scripts\TestDesktop.ps1 -EngineRoot $EngineRoot` 会构建编辑器并离屏执行全套 PillowStars 回归，不打开模拟器或头显。加 `-RequireLocalAvatars` 会额外验证四个个人模型及维多利亚的切换与挥手。使用已编译的最新模块时可加 `-SkipBuild`。测试报告写入 `Saved/DesktopReports`，界面和场景截图在 `Saved/DesktopChecks`。测试关闭了声音输出，检查音轨加载、混音倍率、收藏读写和切换状态，听感需单独验证。
 
 星表由 `python Scripts/BuildStarCatalog.py path/to/hygdata_v41.csv` 从 Astronexus HYG v4.1 生成，数据署名和授权随星表一并打包。流星辐射点参考国际流星组织。 [HYG 星表](https://github.com/astronexus/HYG-Database/blob/main/hyg/README.md) · [IMO 2026 流星雨日历](https://www.imo.net/files/meteor-shower/cal2026.pdf)

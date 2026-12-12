@@ -25,6 +25,7 @@ public:
     void StartShower();
 
 private:
+    void ApplyVisibleLight();
     void SpawnMeteor(const FVector& ViewForward, bool bShower);
     void UpdateMeteor();
     void HideMeteor();
@@ -44,6 +45,8 @@ private:
     float LightScale = 1.0f;
     float ExposureScale = 1.0f;
     float SessionFade = 1.0f;
+    float AppliedExposure = -1.0f;
+    float AppliedFade = -1.0f;
     float NextMeteor = 18.0f;
     float MeteorAge = 0.0f;
     float MeteorDuration = 0.0f;

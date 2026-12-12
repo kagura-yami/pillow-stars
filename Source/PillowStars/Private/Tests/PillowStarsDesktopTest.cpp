@@ -286,6 +286,10 @@ struct FPillowStarsPanelTestAccess
             case EPillowPanelPage::Tonight: ClickVisible(EPillowControl::PageTonight); break;
             case EPillowPanelPage::Scene: ClickVisible(EPillowControl::PageScene); break;
             case EPillowPanelPage::Audio: ClickVisible(EPillowControl::PageAudio); break;
+            case EPillowPanelPage::Mixer:
+                ClickVisible(EPillowControl::PageAudio);
+                ClickVisible(EPillowControl::OpenMixer);
+                break;
             case EPillowPanelPage::Companion: ClickVisible(EPillowControl::PageCompanion); break;
             case EPillowPanelPage::Timer: ClickVisible(EPillowControl::Timer); break;
             }
@@ -376,11 +380,96 @@ struct FPillowStarsPanelTestAccess
     {
         const int32 Campfire = Pawn.PlayingRecordingIndex;
         Pawn.ToggleRecording(EPillowControl::Ocean);
+        Pawn.SetMixerLevel(EPillowControl::NatureLevel, 0.35f);
         Test.TestTrue(TEXT("A pending replacement retains the playing loop"),
             Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == Campfire && OnlyCampfireLoaded(Pawn));
         Pawn.ToggleRecording(EPillowControl::Campfire);
         Test.TestTrue(TEXT("Returning to the playing track cancels the replacement without dropping the loop"),
-            !Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == Campfire && OnlyCampfireLoaded(Pawn));
+            !Pawn.PendingRecordingLoad && Pawn.PlayingRecordingIndex == Campfire && OnlyCampfireLoaded(Pawn)
+            && FMath::IsNearlyEqual(Pawn.Recordings.Last()->VolumeMultiplier, 0.35f * Pawn.Volume));
+        Pawn.SetMixerLevel(EPillowControl::NatureLevel, 1.0f);
+    }
+
+    static void CheckMixer(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using namespace PillowPanelLayout;
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const auto Before = Pawn.CaptureMix();
+        const auto Room = Pawn.Brightness;
+        const auto Scene = Pawn.Scene;
+        const auto Deadline = Pawn.TimerDeadline;
+        const float Master = Pawn.Volume;
+        const FString Temp = FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("TestMix-"), TEXT(".mix"));
+        TGuardValue<FString> TestFile(Pawn.MixFile, Temp);
+        TGuardValue<TOptional<FPillowSavedMix>> TestFavorite(Pawn.SavedMix, TOptional<FPillowSavedMix>());
+        if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Click(Pawn, Eye, EPillowControl::PageAudio);
+        Click(Pawn, Eye, EPillowControl::OpenMixer);
+        Test.TestTrue(TEXT("Mixer is inside Sound and intercepts only its visible controls"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Mixer && Pawn.IsControlSelected(EPillowControl::PageAudio)
+            && !Pawn.IsControlVisible(EPillowControl::Campfire) && !Pawn.IsControlVisible(EPillowControl::QuickMix)
+            && !Pawn.IsControlVisible(EPillowControl::PlayMix));
+        const auto Drag = [&](const FPillowControlBounds& Rect, double Fraction)
+        {
+            const double X = Rect.X + TrackInset + Fraction * (Rect.Width - 2.0 * TrackInset);
+            const FVector Target = OnPanel(Pawn, FVector2D(X, Rect.Y + SliderTrackY + 3.5));
+            Point(Pawn, Eye, Center(Pawn, Rect.Control), true);
+            Point(Pawn, Eye, Target);
+            Point(Pawn, Eye, Target, false, true);
+            Test.TestTrue(TEXT("Layer ray matches its own painted track"), FMath::IsNearlyEqual(
+                Pawn.GetSliderValue(Rect.Control), static_cast<float>(Fraction), 0.001f));
+        };
+        Drag(MixerSliders[0], 0.58);
+        Drag(MixerSliders[1], 0.17);
+        Drag(MixerSliders[2], 0.84);
+        Drag(MixerSliders[3], 0.32);
+        Test.TestTrue(TEXT("All four layers have independent output and preserve master volume"),
+            FMath::IsNearlyEqual(Pawn.Rain->VolumeMultiplier, Master * 0.58f)
+            && FMath::IsNearlyEqual(Pawn.Noise->VolumeMultiplier, Master * 0.17f)
+            && FMath::IsNearlyEqual(Pawn.Recordings.Last()->VolumeMultiplier, Master * 0.84f)
+            && FMath::IsNearlyEqual(Pawn.Purr->VolumeMultiplier, Master * 0.32f)
+            && Pawn.Volume == Master && Pawn.Brightness == Room && Pawn.Scene == Scene);
+        Test.TestTrue(TEXT("An eye-origin ray draws a small cursor without the near beam cap"),
+            Pawn.PointerDot->IsVisible() && !Pawn.PointerBeam->IsVisible());
+        Capture(TEXT("Mixer.png"));
+        const FVector CloseHand = Eye + FVector(8, 9, -5);
+        Point(Pawn, CloseHand, Center(Pawn, EPillowControl::CompanionLevel));
+        const FTransform Beam = Pawn.PointerBeam->GetComponentTransform();
+        Test.TestTrue(TEXT("A nearby hand still points at the slider with a clipped beam"),
+            CursorVisible(Pawn) && Pawn.IsControlHovered(EPillowControl::CompanionLevel)
+            && FVector::Distance(Beam.TransformPosition(FVector(-50, 0, 0)), Eye) > 26.9);
+        Capture(TEXT("MixerPointer.png"));
+        Click(Pawn, Eye, EPillowControl::SaveMix);
+        Pawn.SavedMix = FPillowSavedMix::Load(Temp);
+        Test.TestTrue(TEXT("Saved levels round-trip without playing a second time"),
+            Pawn.MatchesSavedMix() && !Pawn.IsControlVisible(EPillowControl::SaveMix));
+        Drag(MixerSliders[0], 0.0);
+        Drag(MixerSliders[1], 0.0);
+        Drag(MixerSliders[3], 0.0);
+        Test.TestTrue(TEXT("Zero turns off both beds and mutes spatial audio without muting nature"),
+            !Pawn.bRain && !Pawn.bNoise && Pawn.CompanionVolume() == 0.0f && Pawn.IsControlVisible(EPillowControl::PlayMix)
+            && Pawn.IsControlSelected(EPillowControl::Campfire));
+        Capture(TEXT("MixerRecall.png"));
+        Click(Pawn, Eye, EPillowControl::PageTonight);
+        Test.TestTrue(TEXT("A favorite adds a start action to Tonight"), Pawn.IsControlVisible(EPillowControl::QuickMix));
+        Capture(TEXT("TonightFavorite.png"));
+        Click(Pawn, Eye, EPillowControl::QuickMix);
+        Test.TestTrue(TEXT("A favorite restores only the sound layers"), Pawn.MatchesSavedMix() && Pawn.bRain && Pawn.bNoise
+            && Pawn.GetPanelPage() == EPillowPanelPage::Mixer && Pawn.TimerDeadline == Deadline && Pawn.Volume == Master
+            && Pawn.Scene == Scene && Pawn.Brightness == Room);
+        Pawn.SetNightGain(0.4f);
+        Test.TestTrue(TEXT("Taper multiplies rather than replacing custom gains"),
+            FMath::IsNearlyEqual(Pawn.Recordings.Last()->VolumeMultiplier, Master * 0.84f * 0.4f));
+        Pawn.ToggleRain();
+        const float Tail = Pawn.Rain->VolumeMultiplier;
+        Pawn.SetNightGain(1.0f);
+        Test.TestEqual(TEXT("Restoring gain cannot amplify an outgoing rain loop"), Pawn.Rain->VolumeMultiplier, Tail);
+        Pawn.ApplyMix(Before);
+        Click(Pawn, Eye, EPillowControl::PickSounds);
+        Test.TestTrue(TEXT("Mixer returns to source choices"), Pawn.GetPanelPage() == EPillowPanelPage::Audio
+            && !Pawn.IsControlVisible(EPillowControl::RainLevel) && Pawn.IsControlVisible(EPillowControl::Noise));
+        Pawn.TogglePanel();
+        IFileManager::Get().Delete(*Temp);
     }
 
     static void CheckDefaultAvatar(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> Capture)
@@ -850,13 +939,17 @@ struct FPillowStarsPanelTestAccess
             && !Pawn.IsControlVisible(EPillowControl::BedtimeSky));
         Capture(TEXT("TonightGuiding.png"), true);
         const double GuideDeadline = Pawn.TimerDeadline;
+        const auto PreviousLevels = Pawn.Bedtime.PreviousMix.Levels;
+        Pawn.SetMixerLevel(EPillowControl::NatureLevel, 0.23f);
+        Pawn.SetMixerLevel(EPillowControl::CompanionLevel, 0.0f);
         Click(Pawn, Eye, EPillowControl::SkipBreath);
         Test.TestTrue(TEXT("Skipping keeps the mix and original deadline"),
             !Pawn.IsBreathing() && !Pawn.Panel->IsVisible() && Pawn.TimerDeadline == GuideDeadline);
         Pawn.TogglePanel();
         Click(Pawn, Eye, EPillowControl::ExitBedtime);
         Test.TestTrue(TEXT("Exit restores the old deadline without prolonging the previous timer"),
-            !Pawn.GetNightProgram() && Pawn.TimerDeadline == OriginalDeadline && Pawn.TimerMinutes == 30);
+            !Pawn.GetNightProgram() && Pawn.TimerDeadline == OriginalDeadline && Pawn.TimerMinutes == 30
+            && PreviousLevels.Nature == Pawn.Levels.Nature && PreviousLevels.Companion == Pawn.Levels.Companion);
         Pawn.SetSleepTimer(0);
         Click(Pawn, Eye, EPillowControl::ForestRain);
         Test.TestTrue(TEXT("Forest rain pairs rain and wind for fifteen minutes"),
@@ -987,12 +1080,12 @@ bool CapturePreview(APlayerController& Player, const TCHAR* Name, bool bExpectSt
     return bSaved && (Comparison || (bExpectStars ? StarsInUpperView > 12 : LitPixels > 500));
 }
 
-bool CapturePanelPreview(APlayerController& Player, const APillowStarsPawn& Pawn, const TCHAR* Name)
+bool CapturePanelPreview(APlayerController& Player, const APillowStarsPawn& Pawn, const TCHAR* Name, TArray<FColor>* OutPixels = nullptr)
 {
     UWidgetComponent* Widget = FPillowStarsPanelTestAccess::GetPanel(Pawn);
     Widget->TickComponent(0.0f, LEVELTICK_All, &Widget->PrimaryComponentTick);
     const FVector Eye = Player.PlayerCameraManager->GetCameraLocation();
-    return CapturePreview(Player, Name, false, nullptr, (Widget->GetComponentLocation() - Eye).Rotation(), 58.0f,
+    return CapturePreview(Player, Name, false, OutPixels, (Widget->GetComponentLocation() - Eye).Rotation(), 58.0f,
         nullptr, true);
 }
 
@@ -1482,7 +1575,7 @@ bool FCheckDesktopSession::Update()
         Pawn->TogglePanel();
         return true;
     }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, Deadline = 0.0]() mutable
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn, Deadline = 0.0]() mutable
     {
         using PanelTest = FPillowStarsPanelTestAccess;
         const double Now = FPlatformTime::Seconds();
@@ -1496,6 +1589,34 @@ bool FCheckDesktopSession::Update()
         }
         Check->TestTrue(TEXT("Rapid ambience changes load only the final selected recording"), PanelTest::OnlyCampfireLoaded(*Pawn));
         PanelTest::CheckAudioHandoff(*Check, *Pawn);
+        return true;
+    }));
+    // Give asynchronous rig texture requests time to reach the scene after all five switches.
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Player, Pawn]()
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        PanelTest::CheckMixer(*Check, *Pawn, [&](const TCHAR* Name)
+        {
+            TArray<FColor> Pixels;
+            const bool bCheckEye = FCString::Strcmp(Name, TEXT("Mixer.png")) == 0;
+            const bool bRendered = CapturePanelPreview(*Player, *Pawn, Name, bCheckEye ? &Pixels : nullptr);
+            Check->TestTrue(TEXT("Mixer preview renders"), bRendered);
+            if (bRendered && bCheckEye)
+            {
+                // The default avatar sits just right of the mixer in the fixed 1440 x 900 test view.
+                int32 Black = 0;
+                for (int32 Y = 284; Y < 332; ++Y)
+                {
+                    for (int32 X = 1135; X < 1225; ++X)
+                    {
+                        const FColor& Pixel = Pixels[Y * PreviewWidth + X];
+                        Black += FMath::Max3(Pixel.R, Pixel.G, Pixel.B) < 18;
+                    }
+                }
+                Check->TestTrue(TEXT("No solid black eye mask after returning to Victoria"), Black < 1000);
+            }
+        });
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));

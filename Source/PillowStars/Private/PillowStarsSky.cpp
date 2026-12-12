@@ -191,6 +191,8 @@ void UPillowStarsSky::SetSkyVisibility(bool bSkyVisible, bool bShowConstellation
     {
         ConstellationLines->SetVisibility(bSkyVisible && bShowConstellations);
     }
+    // A sky or guide revealed mid-fade must use the current gain on its first frame.
+    ApplyVisibleLight();
 }
 
 void UPillowStarsSky::StartShower()
@@ -201,20 +203,40 @@ void UPillowStarsSky::StartShower()
 
 void UPillowStarsSky::SetSessionFade(float Fade, bool bAllowManualShower)
 {
-    const float Exposure = 0.915f * ExposureScale;
     SessionFade = Fade;
-    LightScale = Exposure * Fade;
-    for (int32 Group = 0; Group < StarMaterials.Num(); ++Group)
-    {
-        StarMaterials[Group]->SetScalarParameterValue(Starlight, StarLuminance[Group] * Exposure);
-        StarMaterials[Group]->SetScalarParameterValue(StarFade, Fade);
-    }
     if (Fade < 1.0f && !bAllowManualShower)
     {
         MeteorsQueued = 0;
         NextMeteor = SkyTime + 18.0f;
     }
-    if (ConstellationLines)
+    ApplyVisibleLight();
+}
+
+void UPillowStarsSky::ApplyVisibleLight()
+{
+    if (!GetVisibleFlag())
+    {
+        return;
+    }
+    const float Exposure = 0.915f * ExposureScale;
+    LightScale = Exposure * SessionFade;
+    if (AppliedExposure != Exposure)
+    {
+        for (int32 Group = 0; Group < StarMaterials.Num(); ++Group)
+        {
+            StarMaterials[Group]->SetScalarParameterValue(Starlight, StarLuminance[Group] * Exposure);
+        }
+        AppliedExposure = Exposure;
+    }
+    if (AppliedFade != SessionFade)
+    {
+        for (UMaterialInstanceDynamic* Material : StarMaterials)
+        {
+            Material->SetScalarParameterValue(StarFade, SessionFade);
+        }
+        AppliedFade = SessionFade;
+    }
+    if (ConstellationLines && ConstellationLines->GetVisibleFlag())
     {
         if (UMaterialInstanceDynamic* Guide = Cast<UMaterialInstanceDynamic>(ConstellationLines->GetMaterial(0)))
         {
@@ -323,7 +345,8 @@ void UPillowStarsSky::UpdateMeteor()
         MeteorTailTransforms[Segment] = Trace;
         To = From;
     }
-    MeteorTail->BatchUpdateInstancesTransforms(0, MeteorTailTransforms, false, true, true);
+    // UE 5.6 tracks the instance changes directly. Keep the batch's scene proxy.
+    MeteorTail->BatchUpdateInstancesTransforms(0, MeteorTailTransforms, false, false, true);
     MeteorTailMaterial->SetScalarParameterValue(StarFade, Glow * 0.62f);
     MeteorTail->SetVisibility(true);
 }

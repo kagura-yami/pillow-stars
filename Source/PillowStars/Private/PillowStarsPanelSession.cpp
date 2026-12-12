@@ -43,6 +43,11 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         break;
     case EPillowControl::BedtimeSky: ToggleNightSky(); break;
     case EPillowControl::PageScene: SetPanelPage(EPillowPanelPage::Scene); break;
+    case EPillowControl::OpenMixer: SetPanelPage(EPillowPanelPage::Mixer); break;
+    case EPillowControl::PickSounds: SetPanelPage(EPillowPanelPage::Audio); break;
+    case EPillowControl::SaveMix: SaveCurrentMix(); break;
+    case EPillowControl::PlayMix:
+    case EPillowControl::QuickMix: PlaySavedMix(); break;
     case EPillowControl::PageAudio: SetPanelPage(EPillowPanelPage::Audio); break;
     case EPillowControl::PageCompanion: SetPanelPage(EPillowPanelPage::Companion); break;
     case EPillowControl::AvatarVictoria:
@@ -103,7 +108,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     {
     case EPillowControl::PageTonight: return GetPanelPage() == EPillowPanelPage::Tonight;
     case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
-    case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio;
+    case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio || GetPanelPage() == EPillowPanelPage::Mixer;
     case EPillowControl::PageCompanion: return GetPanelPage() == EPillowPanelPage::Companion;
     case EPillowControl::AvatarVictoria:
     case EPillowControl::AvatarEku:
@@ -135,6 +140,14 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 
 bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
 {
+    if (Control == EPillowControl::QuickMix)
+    {
+        return GetPanelPage() == EPillowPanelPage::Tonight && !Bedtime.Program && HasSavedMix();
+    }
+    if (Control == EPillowControl::OpenMixer)
+    {
+        return GetPanelPage() == EPillowPanelPage::Audio || (GetPanelPage() == EPillowPanelPage::Tonight && Bedtime.Program);
+    }
     const TOptional<EPillowPanelPage> Page = PillowPanelLayout::GetControlPage(Control);
     if (!Page)
     {
@@ -144,6 +157,8 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     {
         return false;
     }
+    if (Control == EPillowControl::PlayMix) { return HasSavedMix() && !MatchesSavedMix(); }
+    if (Control == EPillowControl::SaveMix) { return !PendingRecordingLoad && CaptureMix().HasAudibleLayer() && !MatchesSavedMix(); }
     if (*Page == EPillowPanelPage::Tonight)
     {
         if (!Bedtime.Program)

@@ -16,16 +16,13 @@
 #include "PillowStarsSky.h"
 #include "PillowStarsTrackedHand.h"
 #include "Algo/Find.h"
-#include "Algo/IndexOf.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/InputComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
-#include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
-#include "Engine/StreamableManager.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedPlayerInput.h"
 #include "GameFramework/PlayerController.h"
@@ -78,20 +75,6 @@ FTransform UprightPanelView(const FVector& Location, const FQuat& Orientation)
     return FTransform(FRotator(FMath::ClampAngle(ViewRotation.Pitch, -80.0f, 80.0f), ViewRotation.Yaw, 0.0f), Location);
 }
 
-struct FRecording
-{
-    EPillowControl Control;
-    const TCHAR* Asset;
-};
-
-constexpr FRecording AmbienceRecordings[] = {
-    {EPillowControl::Ocean, TEXT("S_Ocean")},
-    {EPillowControl::Brook, TEXT("S_Brook")},
-    {EPillowControl::Crickets, TEXT("S_Crickets")},
-    {EPillowControl::ForestWind, TEXT("S_ForestWind")},
-    {EPillowControl::Campfire, TEXT("S_Campfire")},
-};
-
 struct FLocalAvatar
 {
     EPillowControl Control;
@@ -135,16 +118,6 @@ bool SupportsPassthroughBlend(IOpenXRHMD& Hmd)
 FLinearColor Tint(const TCHAR* Hex)
 {
     return FLinearColor(FColor::FromHex(Hex));
-}
-
-FString SoundAssetPath(const TCHAR* Name)
-{
-    return FString::Printf(TEXT("/Game/PillowStars/Audio/%s.%s"), Name, Name);
-}
-
-void SetSound(UAudioComponent* Audio, const TCHAR* Name)
-{
-    Audio->SetSound(LoadObject<USoundWave>(nullptr, *SoundAssetPath(Name)));
 }
 
 void SetSpatialSound(UAudioComponent* Audio, float Radius)
@@ -278,18 +251,7 @@ void APillowStarsPawn::BeginPlay()
         MakeTint(Tint(TEXT("777984"))));
     PointerBeam->SetVisibility(false);
     Panel->SetSlateWidget(SNew(SPillowStarsPanel).Session(this));
-    SetSound(Noise, TEXT("S_WhiteNoise"));
-    SetSound(Rain, TEXT("S_Rain"));
-    SetSound(Purr, TEXT("S_Purr"));
-    for (int32 Index = 0; Index < UE_ARRAY_COUNT(AmbienceRecordings); ++Index)
-    {
-        UAudioComponent* Recording = NewObject<UAudioComponent>(this);
-        Recording->bAutoActivate = false;
-        Recording->SetupAttachment(GetRootComponent());
-        Recording->OnAudioFinishedNative.AddUObject(this, &APillowStarsPawn::ReleaseStoppedRecording, Index);
-        Recording->RegisterComponent();
-        Recordings.Add(Recording);
-    }
+    InitializeAudio();
 
 #if !PLATFORM_ANDROID
     View->bLockToHmd = false;
@@ -878,7 +840,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
             bCapturedAimRay = false;
         }
         PointerDot->SetVisibility(CompanionHit.IsValid());
-        PointerBeam->SetVisibility(bShowBeam && CompanionHit.IsValid());
+        if (!CompanionHit.IsValid()) { PointerBeam->SetVisibility(false); }
         if (CompanionHit.IsValid())
         {
             DrawPointer(Origin, Direction, CompanionHit.Point, 0.015, true, bShowBeam);
@@ -1072,9 +1034,9 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
 
     const bool bShowDot = bShowBeam || Hit.bOnPanel || bDragging || bSliding || bSeatTargeted;
     PointerDot->SetVisibility(bShowDot);
-    PointerBeam->SetVisibility(bShowBeam);
     if (!bShowDot)
     {
+        PointerBeam->SetVisibility(false);
         return;
     }
 
@@ -1088,20 +1050,39 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
 void APillowStarsPawn::DrawPointer(const FVector& Origin, const FVector& Direction, const FVector& End,
     double DotScale, bool bTargeted, bool bShowBeam)
 {
-    const FVector TowardView = (View->GetComponentLocation() - End).GetSafeNormal();
-    PointerDot->SetWorldTransform(FTransform(FQuat::Identity, End + TowardView * 0.9, FVector(DotScale)));
+    const FVector Eye = View->GetComponentLocation();
+    const FVector TowardView = (Eye - End).GetSafeNormal();
+    const double Distance = FVector::Distance(Eye, End);
+    DotScale *= FMath::Min(1.0, Distance / ControlDistance);
+    PointerDot->SetWorldTransform(FTransform(FQuat::Identity, End + TowardView * FMath::Min(0.9, Distance * 0.02), FVector(DotScale)));
     if (bPointerHighlighted != bTargeted)
     {
         bPointerHighlighted = bTargeted;
         PointerMaterial->SetVectorParameterValue(TintParameter, bTargeted ? PointerTargetTint : PointerIdleTint);
     }
 
-    if (bShowBeam)
+    // When sight and pointing rays coincide only the cursor is useful. The end face
+    // of a beam near the lenses would otherwise cover the label and the slider.
+    FVector Start = Origin + Direction * 6.0;
+    const FVector Beam = End - Start;
+    const double Length = Beam.Size();
+    const FVector Axis = Beam.GetSafeNormal();
+    const double Along = FVector::DotProduct(Eye - Start, Axis);
+    const double OffsetSq = (Eye - Start - Along * Axis).SizeSquared();
+    constexpr double Clearance = 27.0;
+    if (OffsetSq < Clearance * Clearance)
     {
-        const FVector Start = Origin + Direction * 6.0;
-        const double Length = FVector::Distance(Start, End);
-        PointerBeam->SetWorldTransform(FTransform(Direction.Rotation(), (Start + End) * 0.5,
-            FVector(Length / 100.0, 0.0026, 0.0026)));
+        Start += Axis * FMath::Max(0.0, Along + FMath::Sqrt(Clearance * Clearance - OffsetSq));
+    }
+    const double VisibleLength = FVector::DotProduct(End - Start, Axis);
+    const bool bVisible = bShowBeam && OffsetSq > 2.0 * 2.0 && Length > 1.0 && VisibleLength > 1.0
+        && FVector::DotProduct(Axis, Direction) > 0.0;
+    PointerBeam->SetVisibility(bVisible);
+    if (bVisible)
+    {
+        const double Width = FMath::Min(0.0020, FVector::Distance(Eye, Start) * 0.000047);
+        PointerBeam->SetWorldTransform(FTransform(Axis.Rotation(), (Start + End) * 0.5,
+            FVector(VisibleLength / 100.0, Width, Width)));
     }
 }
 
@@ -1379,7 +1360,12 @@ void APillowStarsPawn::ApplyEnvironmentBrightness()
 
 void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
 {
-    const float Rounded = FMath::RoundToFloat(Value * 100.0f) / 100.0f;
+    const float Rounded = FMath::RoundToFloat(FMath::Clamp(Value, 0.0f, 1.0f) * 100.0f) / 100.0f;
+    if (PillowPanelLayout::IsMixerSlider(Control))
+    {
+        SetMixerLevel(Control, Rounded);
+        return;
+    }
     if (Control == EPillowControl::BrightnessSlider && Brightness != Rounded)
     {
         Brightness = Rounded;
@@ -1414,26 +1400,6 @@ void APillowStarsPawn::UseRainMode()
 void APillowStarsPawn::UseMoonMode()
 {
     SelectScene(EPillowScene::Moon);
-}
-
-void APillowStarsPawn::StartTrack(UAudioComponent* Track, bool bEnabled)
-{
-    if (bEnabled && Track->Sound)
-    {
-        Track->SetVolumeMultiplier(PlaybackVolume());
-        if (Track->IsPlaying())
-        {
-            Track->AdjustVolume(0.45f, 1.0f, EAudioFaderCurve::SCurve);
-        }
-        else
-        {
-            Track->FadeIn(1.4f, 1.0f, 0.0f, EAudioFaderCurve::SCurve);
-        }
-    }
-    else if (Track->IsPlaying())
-    {
-        Track->FadeOut(0.85f, 0.0f, EAudioFaderCurve::SCurve);
-    }
 }
 
 void APillowStarsPawn::LeaveGoodnight()
@@ -1485,22 +1451,6 @@ void APillowStarsPawn::PlayMeteorShower()
 {
     SelectScene(EPillowScene::Stars);
     Sky->StartShower();
-}
-
-void APillowStarsPawn::ToggleNoise()
-{
-    LeaveGoodnight();
-    bNoise = !bNoise;
-    StartTrack(Noise, bNoise);
-    Panel->RequestRenderUpdate();
-}
-
-void APillowStarsPawn::ToggleRain()
-{
-    LeaveGoodnight();
-    bRain = !bRain;
-    StartTrack(Rain, bRain);
-    Panel->RequestRenderUpdate();
 }
 
 void APillowStarsPawn::ToggleCompanion()
@@ -2167,102 +2117,6 @@ void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
     Purr->SetWorldLocation(Delta.TransformPosition(Purr->GetComponentLocation()));
 }
 
-void APillowStarsPawn::ToggleRecording(EPillowControl Control)
-{
-    LeaveGoodnight();
-    bRecordingFailed = false;
-    CancelRecordingLoad();
-    SelectedRecording = SelectedRecording == Control ? EPillowControl::None : Control;
-    if (SelectedRecording == EPillowControl::None)
-    {
-        SwitchPlayingRecording(INDEX_NONE);
-    }
-    else
-    {
-        const int32 Index = Algo::IndexOfBy(AmbienceRecordings, SelectedRecording, &FRecording::Control);
-        if (!Recordings.IsValidIndex(Index))
-        {
-            SelectedRecording = Recordings.IsValidIndex(PlayingRecordingIndex)
-                ? AmbienceRecordings[PlayingRecordingIndex].Control : EPillowControl::None;
-            bRecordingFailed = true;
-        }
-        else if (Recordings[Index]->Sound)
-        {
-            SwitchPlayingRecording(Index);
-        }
-        else
-        {
-            const FSoftObjectPath Path(SoundAssetPath(AmbienceRecordings[Index].Asset));
-            PendingRecordingLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
-                FStreamableDelegate::CreateUObject(this, &APillowStarsPawn::FinishLoadingRecording, Index, Path));
-            if (!PendingRecordingLoad)
-            {
-                FinishLoadingRecording(Index, Path);
-            }
-        }
-    }
-    Panel->RequestRenderUpdate();
-}
-
-void APillowStarsPawn::SwitchPlayingRecording(int32 Index)
-{
-    const int32 Previous = PlayingRecordingIndex;
-    if (Previous == Index)
-    {
-        return;
-    }
-    PlayingRecordingIndex = Index;
-    if (Recordings.IsValidIndex(Index))
-    {
-        StartTrack(Recordings[Index], true);
-    }
-    if (Recordings.IsValidIndex(Previous))
-    {
-        StartTrack(Recordings[Previous], false);
-        ReleaseStoppedRecording(Recordings[Previous], Previous);
-    }
-}
-
-void APillowStarsPawn::CancelRecordingLoad()
-{
-    if (PendingRecordingLoad)
-    {
-        PendingRecordingLoad->CancelHandle();
-        PendingRecordingLoad.Reset();
-    }
-}
-
-void APillowStarsPawn::FinishLoadingRecording(int32 Index, FSoftObjectPath Path)
-{
-    if (bEnding || AmbienceRecordings[Index].Control != SelectedRecording)
-    {
-        return;
-    }
-
-    if (USoundWave* Sound = Cast<USoundWave>(Path.ResolveObject()))
-    {
-        Recordings[Index]->SetSound(Sound);
-        SwitchPlayingRecording(Index);
-    }
-    else
-    {
-        SelectedRecording = Recordings.IsValidIndex(PlayingRecordingIndex)
-            ? AmbienceRecordings[PlayingRecordingIndex].Control : EPillowControl::None;
-        bRecordingFailed = true;
-        UE_LOG(LogPillowPanel, Warning, TEXT("Could not load ambience %s."), *Path.ToString());
-    }
-    PendingRecordingLoad.Reset();
-    Panel->RequestRenderUpdate();
-}
-
-void APillowStarsPawn::ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index)
-{
-    if (Index != PlayingRecordingIndex && Recording->Sound && !Recording->IsPlaying())
-    {
-        Recording->SetSound(nullptr);
-    }
-}
-
 void APillowStarsPawn::CycleTimer()
 {
     SetSleepTimer(TimerMinutes < 15 ? 15 : (TimerMinutes < 30 ? 30 : 0));
@@ -2372,63 +2226,10 @@ void APillowStarsPawn::EndSession()
     {
         TogglePanel();
     }
-    bNoise = false;
-    bRain = false;
-    bRecordingFailed = false;
-    SelectedRecording = EPillowControl::None;
-    PlayingRecordingIndex = INDEX_NONE;
-    CancelRecordingLoad();
     TimerMinutes = 0;
     TimerDeadline = 0.0;
     FadeDeadline = FPlatformTime::Seconds() + GoodnightFadeSeconds;
-    for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get()})
-    {
-        if (Track->IsPlaying())
-        {
-            Track->FadeOut(GoodnightFadeSeconds, 0.0f, EAudioFaderCurve::SCurve);
-        }
-    }
-    for (int32 Index = 0; Index < Recordings.Num(); ++Index)
-    {
-        UAudioComponent* Recording = Recordings[Index];
-        if (Recording->IsPlaying())
-        {
-            Recording->FadeOut(GoodnightFadeSeconds, 0.0f, EAudioFaderCurve::SCurve);
-        }
-        ReleaseStoppedRecording(Recording, Index);
-    }
-}
-
-void APillowStarsPawn::SetVolume(float Value)
-{
-    Volume = FMath::Clamp(Value, 0.0f, 1.0f);
-    ApplyTrackVolume();
-    Panel->RequestRenderUpdate();
-}
-
-void APillowStarsPawn::ApplyTrackVolume()
-{
-    for (UAudioComponent* Track : {Noise.Get(), Rain.Get(), Purr.Get(), DoorAudio.Get(), FootstepAudio.Get()})
-    {
-        if (Track)
-        {
-            Track->SetVolumeMultiplier(PlaybackVolume());
-        }
-    }
-    for (UAudioComponent* Recording : Recordings)
-    {
-        Recording->SetVolumeMultiplier(PlaybackVolume());
-    }
-}
-
-void APillowStarsPawn::IncreaseVolume()
-{
-    SetVolume(Volume + 0.05f);
-}
-
-void APillowStarsPawn::DecreaseVolume()
-{
-    SetVolume(Volume - 0.05f);
+    FadeOutAudio(GoodnightFadeSeconds);
 }
 
 void APillowStarsPawn::SelectPressed()

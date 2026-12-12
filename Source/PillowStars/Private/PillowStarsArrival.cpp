@@ -90,11 +90,11 @@ void APillowStarsPawn::BuildArrivalAudio(double Unit)
 
 void APillowStarsPawn::PlayArrivalSound(UAudioComponent* Audio, USoundWave* Sound, const FVector& Location)
 {
-    if (Audio && Sound && Volume > UE_KINDA_SMALL_NUMBER)
+    if (Audio && Sound && CompanionVolume() > UE_KINDA_SMALL_NUMBER)
     {
         Audio->Stop();
         Audio->SetWorldLocation(Location);
-        Audio->SetVolumeMultiplier(PlaybackVolume());
+        Audio->SetVolumeMultiplier(CompanionVolume());
         Audio->SetSound(Sound);
         Audio->Play();
     }
@@ -522,7 +522,7 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
         DeferCompanionRest();
     }
     const bool bQuiet = Bedtime.bGuiding || NightGain < 1.0f;
-    Companion->SetActivityContext(CurrentMattress, bUserInteracting, PlaybackVolume(), bConversing, View->GetForwardVector(), bQuiet);
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing, View->GetForwardVector(), bQuiet);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);

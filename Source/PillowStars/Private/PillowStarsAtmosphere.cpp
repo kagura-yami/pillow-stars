@@ -159,6 +159,7 @@ void UPillowStarsAtmosphere::Build(float InDetailScale)
     if (Earthshine && Moon->GetStaticMesh())
     {
         MoonDiscMaterial = UMaterialInstanceDynamic::Create(Earthshine, this);
+        MoonDiscMaterial->SetScalarParameterValue(Starlight, 0.055f * DetailScale);
         MoonDisc = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("AtmosphereMoonEarthshine"));
         MoonDisc->SetupAttachment(Moon);
         MoonDisc->SetStaticMesh(Plane);
@@ -171,19 +172,24 @@ void UPillowStarsAtmosphere::Build(float InDetailScale)
         MoonDisc->SetVisibility(false);
         MoonDisc->RegisterComponent();
     }
-    SetSessionFade(1.0f);
     UE_LOG(LogTemp, Display, TEXT("Pillow Stars: rain and crescent scenes loaded."));
 }
 
 void UPillowStarsAtmosphere::Show(bool bShowRain, bool bShowMoon)
 {
-    if (Rain)
+    const bool bChangeRain = Rain && Rain->GetVisibleFlag() != bShowRain;
+    const bool bChangeMoon = Moon && Moon->GetVisibleFlag() != bShowMoon;
+    if (bChangeRain)
     {
         Rain->SetVisibility(bShowRain);
     }
-    if (Moon)
+    if (bChangeMoon)
     {
         Moon->SetVisibility(bShowMoon, true);
+    }
+    if (bChangeRain || bChangeMoon)
+    {
+        ApplyVisibleLight();
     }
 }
 
@@ -198,32 +204,47 @@ void UPillowStarsAtmosphere::PositionMoon(const FVector& Eye, const FRotator& Vi
 
 void UPillowStarsAtmosphere::SetSessionFade(float Fade)
 {
-    if (RainMaterial)
+    if (SessionFade != Fade)
     {
-        RainMaterial->SetScalarParameterValue(Starlight, 0.080f * DetailScale * Fade);
-        Rain->SetHiddenInGame(Fade <= KINDA_SMALL_NUMBER);
+        SessionFade = Fade;
+        ApplyVisibleLight();
     }
-    if (MoonMaterial)
+}
+
+void UPillowStarsAtmosphere::ApplyVisibleLight()
+{
+    // GetVisibleFlag retains the user's scene choice even when the fade reaches zero.
+    const bool bDark = SessionFade <= KINDA_SMALL_NUMBER;
+    if (Rain && Rain->GetVisibleFlag())
     {
-        MoonMaterial->SetVectorParameterValue(Tint, FLinearColor(0.28f, 0.30f, 0.31f) * (0.69f * DetailScale * Fade));
-        Moon->SetHiddenInGame(Fade <= KINDA_SMALL_NUMBER, true);
+        RainMaterial->SetScalarParameterValue(Starlight, 0.080f * DetailScale * SessionFade);
+        Rain->SetHiddenInGame(bDark);
     }
-    if (MoonDiscMaterial)
+    if (Moon && Moon->GetVisibleFlag())
     {
-        MoonDiscMaterial->SetScalarParameterValue(Starlight, 0.055f * DetailScale);
-        MoonDiscMaterial->SetScalarParameterValue(StarFade, 0.27f * Fade);
+        MoonMaterial->SetVectorParameterValue(Tint, FLinearColor(0.28f, 0.30f, 0.31f) * (0.69f * DetailScale * SessionFade));
+        if (MoonDiscMaterial)
+        {
+            MoonDiscMaterial->SetScalarParameterValue(StarFade, 0.27f * SessionFade);
+        }
+        // Propagating even an unchanged value marks the child disc's render state dirty.
+        if (Moon->bHiddenInGame != bDark)
+        {
+            Moon->SetHiddenInGame(bDark, true);
+        }
     }
 }
 
 void UPillowStarsAtmosphere::Advance(float DeltaSeconds)
 {
-    if (!Rain || !Rain->IsVisible() || Rain->bHiddenInGame || DeltaSeconds <= 0.0f)
+    if (!Rain || !Rain->IsVisible() || DeltaSeconds <= 0.0f)
     {
         return;
     }
 
     UpdateRainTransforms(DeltaSeconds);
-    Rain->BatchUpdateInstancesTransforms(0, RainTransforms, false, true, true);
+    // UE 5.6 tracks TransformChanged per instance. A full state rebuild recreates the proxy every frame.
+    Rain->BatchUpdateInstancesTransforms(0, RainTransforms, false, false, true);
 }
 
 void UPillowStarsAtmosphere::UpdateRainTransforms(float DeltaSeconds)
