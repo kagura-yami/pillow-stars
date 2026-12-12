@@ -8,8 +8,9 @@
 
 void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 {
-    if (PanelPage != Page || bChoosingTimer)
+    if (PanelPage != Page || bChoosingTimer || IsInSettings())
     {
+        SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
         PanelPage = Page;
         AvatarSelectionError = FText::GetEmpty();
@@ -24,6 +25,11 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
+    if (Control == EPillowControl::Settings || PillowPanelLayout::GetControlPage(Control) == EPillowPanelPage::Settings)
+    {
+        ActivateSettings(Control);
+        return;
+    }
     if (const auto* Program = FPillowNightProgram::Find(Control))
     {
         BeginBedtime(*Program);
@@ -86,7 +92,8 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         break;
     case EPillowControl::Timer:
         CancelPendingSummon();
-        bChoosingTimer = !bChoosingTimer;
+        bChoosingTimer = IsInSettings() || !bChoosingTimer;
+        SettingsSection = EPillowControl::None;
         Panel->RequestRenderUpdate();
         break;
     case EPillowControl::ExtendTimer: ExtendSleepTimer(); break;
@@ -115,6 +122,14 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     }
     switch (Control)
     {
+    case EPillowControl::SettingsGeneral:
+    case EPillowControl::SettingsAbout:
+    case EPillowControl::SettingsUpdates:
+    case EPillowControl::SettingsPrivacy: return SettingsSection == Control;
+    case EPillowControl::Terms:
+    case EPillowControl::Privacy:
+    case EPillowControl::Credits: return SettingsSection == EPillowControl::SettingsPrivacy && Control == SettingsDocument;
+    case EPillowControl::FollowView: return bFollowPanel;
     case EPillowControl::PageTonight: return GetPanelPage() == EPillowPanelPage::Tonight;
     case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
     case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio || GetPanelPage() == EPillowPanelPage::Mixer;
@@ -131,7 +146,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Rain: return IsRainOn();
     case EPillowControl::Noise: return IsNoiseOn();
     case EPillowControl::Companion: return IsCompanionOn();
-    case EPillowControl::Timer: return TimerMinutes > 0 || bChoosingTimer;
+    case EPillowControl::Timer: return TimerMinutes > 0 || GetPanelPage() == EPillowPanelPage::Timer;
     case EPillowControl::TimerOff: return TimerMinutes == 0;
     case EPillowControl::Timer10: return TimerMinutes == 10;
     case EPillowControl::Timer15: return TimerMinutes == 15;
@@ -164,6 +179,19 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     if (*Page != GetPanelPage())
     {
         return false;
+    }
+    if (*Page == EPillowPanelPage::Settings)
+    {
+        switch (Control)
+        {
+        case EPillowControl::FollowView:
+        case EPillowControl::ResetPanel: return SettingsSection == EPillowControl::SettingsGeneral;
+        case EPillowControl::OpenRelease: return SettingsSection == EPillowControl::SettingsUpdates;
+        case EPillowControl::Terms:
+        case EPillowControl::Privacy:
+        case EPillowControl::Credits: return SettingsSection == EPillowControl::SettingsPrivacy;
+        default: return true;
+        }
     }
     if (Control == EPillowControl::ExtendTimer) { return TimerMinutes > 0; }
     if (Control == EPillowControl::PlayMix) { return HasSavedMix() && !MatchesSavedMix(); }

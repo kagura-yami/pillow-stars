@@ -85,7 +85,13 @@ public:
     bool HasAvatarChoices() const { return AvailableAvatars.Num() > 1; }
     bool IsControlVisible(EPillowControl Control) const;
     bool IsWaitingForRoom() const { return PendingSummon != ESummonRequest::None; }
-    EPillowPanelPage GetPanelPage() const { return bChoosingTimer ? EPillowPanelPage::Timer : PanelPage; }
+    bool IsInSettings() const { return SettingsSection != EPillowControl::None; }
+    EPillowPanelPage GetPanelPage() const
+    {
+        if (IsInSettings()) { return EPillowPanelPage::Settings; }
+        return bChoosingTimer ? EPillowPanelPage::Timer : PanelPage;
+    }
+    const FText& GetSettingsFeedback() const { return SettingsFeedback; }
     FPillowControlBounds GetPanelBounds(const FPillowControlBounds& Bounds) const;
     FText GetAudioStatus() const;
     FText GetCompanionPlacementHint() const;
@@ -153,6 +159,9 @@ private:
     void CancelPanelPointer();
     void SetPanelDragging(bool bActive);
     void SetPanelPage(EPillowPanelPage Page);
+    void ReadPanelPreferences();
+    void ActivateSettings(EPillowControl Control);
+    void RestorePanelSizeAndPosition();
     void SelectCompanionAvatar(EPillowControl Control);
     void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
@@ -334,6 +343,10 @@ private:
     bool bTriedTrackedHandAssets = false;
     EPillowScene Scene = EPillowScene::Stars;
     EPillowPanelPage PanelPage = EPillowPanelPage::Tonight;
+    EPillowControl SettingsSection = EPillowControl::None;
+    EPillowControl SettingsDocument = EPillowControl::Terms;
+    FText SettingsFeedback;
+    bool bFollowPanel = true;
     FPillowBedtimeSession Bedtime;
     float NightGain = 1.0f;
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;

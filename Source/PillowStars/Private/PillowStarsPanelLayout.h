@@ -11,6 +11,7 @@ enum class EPillowPanelPage : uint8
     Mixer,
     Companion,
     Timer,
+    Settings,
 };
 
 enum class EPillowControl : uint8
@@ -82,6 +83,17 @@ enum class EPillowControl : uint8
     SkyLevel,
     Timer5,
     ExtendTimer,
+    Settings,
+    SettingsGeneral,
+    SettingsAbout,
+    SettingsUpdates,
+    SettingsPrivacy,
+    FollowView,
+    ResetPanel,
+    OpenRelease,
+    Terms,
+    Privacy,
+    Credits,
 };
 
 struct FPillowControlBounds
@@ -139,12 +151,24 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::PageScene,      362,  493, 174, 50},
     {EPillowControl::PageAudio,      544,  493, 174, 50},
     {EPillowControl::PageCompanion,  726,  493, 174, 50},
-    {EPillowControl::Move,           452,   28, 176, 54},
+    {EPillowControl::Move,           333,   28, 184, 54},
+    {EPillowControl::Settings,       765,   28, 132, 54},
     {EPillowControl::Close,          912,   28, 122, 54},
 
-    {EPillowControl::OpenMixer,     695,  28, 198, 54},
-    {EPillowControl::PickSounds,    695,  28, 198, 54},
-    {EPillowControl::QuickMix,      695,  28, 198, 54},
+    {EPillowControl::OpenMixer,     556,  28, 194, 54},
+    {EPillowControl::PickSounds,    556,  28, 194, 54},
+    {EPillowControl::QuickMix,      556,  28, 194, 54},
+    {EPillowControl::SettingsGeneral, 46, 108, 245, 54},
+    {EPillowControl::SettingsAbout,   46, 172, 245, 54},
+    {EPillowControl::SettingsUpdates, 46, 236, 245, 54},
+    {EPillowControl::SettingsPrivacy, 46, 300, 245, 54},
+    {EPillowControl::FollowView,     342, 208, 326, 72},
+    {EPillowControl::ResetPanel,     683, 208, 351, 72},
+    {EPillowControl::OpenRelease,    342, 280, 316, 69},
+    {EPillowControl::Terms,          342, 108, 218, 54},
+    {EPillowControl::Privacy,        577, 108, 220, 54},
+    {EPillowControl::Credits,        814, 108, 220, 54},
+
     MixerSliders[0], MixerSliders[1], MixerSliders[2], MixerSliders[3],
     {EPillowControl::PlayMix,       605, 292, 207, 62},
     {EPillowControl::SaveMix,       827, 292, 207, 62},
@@ -212,6 +236,17 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
 {
     switch (Control)
     {
+    case EPillowControl::SettingsGeneral:
+    case EPillowControl::SettingsAbout:
+    case EPillowControl::SettingsUpdates:
+    case EPillowControl::SettingsPrivacy:
+    case EPillowControl::FollowView:
+    case EPillowControl::ResetPanel:
+    case EPillowControl::OpenRelease:
+    case EPillowControl::Terms:
+    case EPillowControl::Privacy:
+    case EPillowControl::Credits:
+        return EPillowPanelPage::Settings;
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland:
     case EPillowControl::MeadowNight:

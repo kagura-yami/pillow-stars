@@ -36,6 +36,7 @@
 #include "Sound/SoundBase.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/SWidget.h"
+#include "Layout/Children.h"
 
 struct FPillowStarsPanelTestAccess
 {
@@ -293,6 +294,7 @@ struct FPillowStarsPanelTestAccess
                 break;
             case EPillowPanelPage::Companion: ClickVisible(EPillowControl::PageCompanion); break;
             case EPillowPanelPage::Timer: ClickVisible(EPillowControl::Timer); break;
+            case EPillowPanelPage::Settings: ClickVisible(EPillowControl::Settings); break;
             }
         }
         ClickVisible(Control);
@@ -1148,6 +1150,156 @@ struct FPillowStarsPanelTestAccess
         Click(Pawn, Eye, EPillowControl::ExitBedtime);
         Test.TestTrue(TEXT("Leaving Quiet Night clears the extension and noise"),
             !Pawn.GetNightProgram() && !Pawn.bNoise && !Pawn.TimerMinutes && Pawn.IsSkyOff());
+    }
+
+    static bool CheckDocumentBounds(FAutomationTestBase& Test, SWidget& Widget)
+    {
+        if (!Widget.GetVisibility().IsVisible()) { return false; }
+        if (Widget.GetTag() == TEXT("SettingsDocument"))
+        {
+            const FVector2D Needed = Widget.GetDesiredSize();
+            const FVector2D Allotted = Widget.GetPaintSpaceGeometry().GetLocalSize();
+            Test.TestTrue(FString::Printf(TEXT("The whole settings document fits (%.1fx%.1f in %.1fx%.1f)"),
+                Needed.X, Needed.Y, Allotted.X, Allotted.Y),
+                Needed.X > 0 && Needed.Y > 0 && Needed.X <= Allotted.X && Needed.Y <= Allotted.Y);
+            return true;
+        }
+        FChildren* Children = Widget.GetChildren();
+        for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+        {
+            if (CheckDocumentBounds(Test, Children->GetChildAt(Index).Get())) { return true; }
+        }
+        return false;
+    }
+
+    static void CheckSettings(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using Button = EPillowControl;
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        // Only press the control actually under the ray. Do not navigate implicitly or ever activate the external link.
+        const auto Press = [&](Button Control)
+        {
+            const FVector Target = Center(Pawn, Control);
+            Point(Pawn, Eye, Target);
+            if (Test.TestTrue(FString::Printf(TEXT("Settings flow reaches button %d"), static_cast<int32>(Control)),
+                Control != Button::OpenRelease && Pawn.IsControlVisible(Control) && Pawn.IsControlHovered(Control)))
+            {
+                Point(Pawn, Eye, Target, true);
+                Point(Pawn, Eye, Target, false, true);
+            }
+        };
+        const auto Snapshot = [&](const TCHAR* Name)
+        {
+            Pawn.CancelPanelPointer();
+            Capture(Name);
+            if (Pawn.IsControlSelected(Button::SettingsPrivacy))
+            {
+                const auto& Root = Pawn.Panel->GetSlateWidget();
+                Test.TestTrue(TEXT("The active document was laid out"), Root && CheckDocumentBounds(Test, *Root));
+            }
+        };
+        const auto CheckSection = [&](Button Section, const TCHAR* Name)
+        {
+            Test.TestTrue(FString::Printf(TEXT("Only the active controls are accessible in %s"), Name),
+                Pawn.GetPanelPage() == EPillowPanelPage::Settings && Pawn.IsControlSelected(Section)
+                && !Pawn.IsControlVisible(Button::Noise) && !Pawn.IsControlVisible(Button::OpenMixer)
+                && !Pawn.IsControlVisible(Button::Timer10) && !Pawn.IsControlVisible(Button::QuickMix)
+                && Pawn.IsControlVisible(Button::FollowView) == (Section == Button::SettingsGeneral)
+                && Pawn.IsControlVisible(Button::ResetPanel) == (Section == Button::SettingsGeneral)
+                && Pawn.IsControlVisible(Button::OpenRelease) == (Section == Button::SettingsUpdates)
+                && Pawn.IsControlVisible(Button::Terms) == (Section == Button::SettingsPrivacy)
+                && Pawn.IsControlVisible(Button::Privacy) == (Section == Button::SettingsPrivacy)
+                && Pawn.IsControlVisible(Button::Credits) == (Section == Button::SettingsPrivacy));
+            for (const auto& Bounds : PillowPanelLayout::Controls)
+            {
+                Point(Pawn, Eye, Center(Pawn, Bounds.Control));
+                Test.TestEqual(FString::Printf(TEXT("Ray routing for button %d in %s"), static_cast<int32>(Bounds.Control), Name),
+                    Pawn.IsControlHovered(Bounds.Control), Pawn.IsControlVisible(Bounds.Control));
+            }
+            Snapshot(Name);
+        };
+
+        if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Press(Button::PageAudio);
+        Press(Button::Noise);
+        Press(Button::Timer);
+        Press(Button::Timer10);
+        const double Deadline = Pawn.TimerDeadline;
+        const float Room = Pawn.Brightness;
+        const float Master = Pawn.Volume;
+        const float Lights = Pawn.GetSliderValue(Button::SkyLevel);
+        const auto Scene = Pawn.Scene;
+        Test.TestTrue(TEXT("Settings coexists with the audio shortcut and active timer"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Audio && Pawn.bNoise && Pawn.TimerMinutes == 10
+            && Pawn.IsControlVisible(Button::OpenMixer) && Pawn.IsControlVisible(Button::Settings));
+        Snapshot(TEXT("SettingsEntry.png"));
+        Press(Button::Settings);
+        CheckSection(Button::SettingsGeneral, TEXT("SettingsGeneral.png"));
+        Test.TestTrue(TEXT("The panel follows the viewer by default"), Pawn.IsControlSelected(Button::FollowView));
+        Press(Button::FollowView);
+        const FTransform Pinned = Pawn.Controls->GetComponentTransform();
+        const FTransform Camera = Pawn.View->GetComponentTransform();
+        const FVector OtherEye = Eye + FVector(22.0, 12.0, 2.0);
+        const FQuat Turn = FRotator(-17.0, 82.0, 0.0).Quaternion();
+        Pawn.FollowPanelView(OtherEye, Turn, 0.1f);
+        Test.TestTrue(TEXT("Pinned controls stay in room space when the viewer moves"),
+            !Pawn.IsControlSelected(Button::FollowView) && Pinned.Equals(Pawn.Controls->GetComponentTransform()));
+        Press(Button::FollowView);
+        const FTransform Centered = Pawn.Controls->GetComponentTransform();
+        const FVector OriginalScale = Pawn.Panel->GetRelativeScale3D();
+        Pawn.FollowPanelView(OtherEye, Turn, 0.1f);
+        Test.TestTrue(TEXT("The follow switch restores movement"), Pawn.IsControlSelected(Button::FollowView)
+            && !Centered.Equals(Pawn.Controls->GetComponentTransform(), 0.1));
+        Pawn.Panel->SetRelativeScale3D(OriginalScale * 1.2);
+        Press(Button::ResetPanel);
+        Test.TestTrue(TEXT("Reset restores position and size without moving the player"),
+            Centered.Equals(Pawn.Controls->GetComponentTransform(), 0.01) && OriginalScale.Equals(Pawn.Panel->GetRelativeScale3D())
+            && Camera.Equals(Pawn.View->GetComponentTransform()) && !Pawn.GetSettingsFeedback().IsEmpty());
+
+        Press(Button::SettingsAbout);
+        CheckSection(Button::SettingsAbout, TEXT("SettingsAbout.png"));
+        Press(Button::SettingsUpdates);
+        CheckSection(Button::SettingsUpdates, TEXT("SettingsUpdates.png"));
+        Press(Button::SettingsPrivacy);
+        Test.TestTrue(TEXT("The agreements section starts with usage terms"), Pawn.IsControlSelected(Button::Terms));
+        CheckSection(Button::SettingsPrivacy, TEXT("SettingsTerms.png"));
+        Press(Button::Privacy);
+        Test.TestTrue(TEXT("Privacy replaces the usage terms"), Pawn.IsControlSelected(Button::Privacy)
+            && !Pawn.IsControlSelected(Button::Terms));
+        Snapshot(TEXT("SettingsPrivacy.png"));
+        Press(Button::Credits);
+        Test.TestTrue(TEXT("Credits replace privacy"), Pawn.IsControlSelected(Button::Credits)
+            && !Pawn.IsControlSelected(Button::Privacy));
+        Snapshot(TEXT("SettingsCredits.png"));
+        Press(Button::Terms);
+        Test.TestTrue(TEXT("The terms can be opened again"), Pawn.IsControlSelected(Button::Terms));
+        Press(Button::Settings);
+        Test.TestTrue(TEXT("Back returns to the audio page"), Pawn.GetPanelPage() == EPillowPanelPage::Audio
+            && Pawn.IsControlVisible(Button::OpenMixer) && !Pawn.IsControlVisible(Button::SettingsAbout));
+        Press(Button::Timer);
+        Press(Button::Settings);
+        Test.TestTrue(TEXT("The timer picker can open settings"), Pawn.GetPanelPage() == EPillowPanelPage::Settings
+            && Pawn.IsControlSelected(Button::SettingsGeneral) && !Pawn.IsControlVisible(Button::ExtendTimer));
+        Press(Button::Settings);
+        Test.TestTrue(TEXT("Back preserves the open timer picker"), Pawn.GetPanelPage() == EPillowPanelPage::Timer
+            && Pawn.IsControlVisible(Button::ExtendTimer) && Pawn.IsControlSelected(Button::Timer10));
+        Press(Button::Settings);
+        Press(Button::PageScene);
+        Test.TestTrue(TEXT("Dock navigation leaves both settings and timer"), Pawn.GetPanelPage() == EPillowPanelPage::Scene);
+        Press(Button::Settings);
+        Press(Button::Close);
+        Test.TestFalse(TEXT("Close hides the whole panel"), Pawn.Panel->IsVisible());
+        if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Test.TestTrue(TEXT("Reopening resumes the original page with all session values intact"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Scene && Pawn.Scene == Scene && Pawn.Brightness == Room
+            && Pawn.GetSliderValue(Button::SkyLevel) == Lights && Pawn.Volume == Master && Pawn.bNoise
+            && Pawn.TimerDeadline == Deadline && Pawn.TimerMinutes == 10 && Pawn.IsControlSelected(Button::FollowView));
+        Press(Button::Timer);
+        Press(Button::TimerOff);
+        Press(Button::PageAudio);
+        Press(Button::Noise);
+        Press(Button::PageTonight);
+        Pawn.CancelPanelPointer();
     }
 
     static void ExpireTimer(APillowStarsPawn& Pawn)
@@ -2079,6 +2231,11 @@ bool FCheckDesktopSession::Update()
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
     {
         FPillowStarsPanelTestAccess::CheckQuietNight(*Check, *Pawn, CapturePanel);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
+    {
+        FPillowStarsPanelTestAccess::CheckSettings(*Check, *Pawn, CapturePanel);
         return true;
     }));
     return true;

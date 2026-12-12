@@ -250,6 +250,7 @@ void APillowStarsPawn::BeginPlay()
     PointerBeam = AddPart(GetRootComponent(), Cube, FVector::ZeroVector, FVector::OneVector, FRotator::ZeroRotator,
         MakeTint(Tint(TEXT("777984"))));
     PointerBeam->SetVisibility(false);
+    ReadPanelPreferences();
     Panel->SetSlateWidget(SNew(SPillowStarsPanel).Session(this));
     InitializeAudio();
 
@@ -861,7 +862,8 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const bool bMeasureBed = IsMeasuringBed();
     const double WorldToMeters = GetWorldSettings()->WorldToMeters;
     FPillowStarsBedOccluder MeasuredSurface;
-    bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !bChoosingTimer && !Hit.bOnPanel && !bPanelPressActive
+    bool bSeatTargeted = IsPlacingCompanion() && bBedsideViewValid && !bChoosingTimer && !IsInSettings()
+        && !Hit.bOnPanel && !bPanelPressActive
         && PillowStarsBedsidePlacement::TryResolveSeat(Origin, Direction, BedsidePlaneZ.GetValue(),
             Eye, CandidateEdge, bMeasureBed ? 0.20 * WorldToMeters : 75.0);
     if (bSeatTargeted && bMeasureBed)
@@ -1295,6 +1297,10 @@ void APillowStarsPawn::PositionControls()
 
 void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds)
 {
+    if (!bFollowPanel)
+    {
+        return;
+    }
     const FTransform Target = UprightPanelView(Viewer, Orientation);
     if (bDragging)
     {
@@ -1769,8 +1775,7 @@ void APillowStarsPawn::ConfirmBedMeasurement(const FVector& Point, const FPillow
     bBedSurfaceMeasured = true;
     PreferredFootDirection = Feet;
     Panel->RequestRenderUpdate();
-    UE_LOG(LogPillowPanel, Display, TEXT("Measured mattress surface %.2f x %.2f m from three room points."),
-        Surface.HalfExtents.X * 2.0 / WorldToMeters, Surface.HalfExtents.Y * 2.0 / WorldToMeters);
+    UE_LOG(LogPillowPanel, Display, TEXT("Measured mattress surface from three room points."));
 }
 
 void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
@@ -2184,10 +2189,16 @@ void APillowStarsPawn::Recenter()
     PositionControls();
 }
 
+void APillowStarsPawn::RestorePanelSizeAndPosition()
+{
+    Panel->SetRelativeScale3D(FVector(DefaultPanelScale));
+    Recenter();
+}
+
 void APillowStarsPawn::TogglePanel()
 {
     const bool bShow = !Panel->IsVisible();
-    if (bShow && !bPanelMoved)
+    if (bShow && (!bPanelMoved || !bFollowPanel))
     {
         PositionControls();
     }
@@ -2198,6 +2209,7 @@ void APillowStarsPawn::TogglePanel()
     }
     else
     {
+        SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
         CancelPendingSummon();
         CancelBedsidePlacement();
@@ -2251,6 +2263,7 @@ void APillowStarsPawn::EndSession()
     Bedtime = {};
     BreathGuide->ShowCue(0.0, false);
     PanelPage = EPillowPanelPage::Tonight;
+    SettingsSection = EPillowControl::None;
     bChoosingTimer = false;
     CancelPendingSummon();
     if (DoorArrival.bWalking)

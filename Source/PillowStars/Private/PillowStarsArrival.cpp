@@ -245,9 +245,8 @@ bool APillowStarsPawn::TryStartDoorArrival()
     {
         TogglePanel();
     }
-    UE_LOG(LogPillowArrival, Display, TEXT("Doorway arrival begins at %s (%s, path %.0f cm)."),
-        *Door.Threshold.ToString(), bSimulatorRoom ? TEXT("calibrated room") : (bDeviceXR ? TEXT("semantic door") : TEXT("desktop")),
-        DoorArrival.Path.Length / Unit);
+    UE_LOG(LogPillowArrival, Display, TEXT("Doorway arrival begins (%s)."),
+        bSimulatorRoom ? TEXT("calibrated room") : (bDeviceXR ? TEXT("semantic door") : TEXT("desktop")));
     return true;
 }
 
@@ -322,8 +321,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         {
             Companion->FinishEntranceStanding();
         }
-        UE_LOG(LogPillowArrival, Display, TEXT("Doorway walk ended at %s (%s)."), *Arrival.FloorPose.GetLocation().ToString(),
-            bSit ? TEXT("bedside") : TEXT("standing"));
+        UE_LOG(LogPillowArrival, Display, TEXT("Doorway walk ended (%s)."), bSit ? TEXT("bedside") : TEXT("standing"));
     };
 
     if (Arrival.Phase == EPhase::SettleDoor)

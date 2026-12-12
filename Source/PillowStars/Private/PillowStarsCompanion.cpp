@@ -1401,7 +1401,7 @@ bool UPillowStarsCompanion::BeginDoorEntrance(const FTransform& FloorPose, const
     bEntering = true;
     SetAutonomous(true);
     SetDoorEntranceFrame(FloorPose, 0.0, 0.0, 0.0, 0.0);
-    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion began doorway entrance at %s."), *FloorPose.GetLocation().ToString());
+    UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion began doorway entrance."));
     return true;
 }
 
@@ -1771,8 +1771,7 @@ void UPillowStarsCompanion::SetBedOccluder(const FPillowStarsBedOccluder& Bed)
     BedOccluder.Outward = Bed.Outward.GetSafeNormal2D();
     if (BedOccluder.IsValid())
     {
-        UE_LOG(LogPillowStarsCompanion, Display, TEXT("Calibrated mattress mask: center %s, outward %s, half extents %s."),
-            *BedOccluder.Center.ToString(), *BedOccluder.Outward.ToString(), *BedOccluder.HalfExtents.ToString());
+        UE_LOG(LogPillowStarsCompanion, Display, TEXT("Calibrated mattress mask."));
     }
     UpdateBedOcclusion(true);
 }

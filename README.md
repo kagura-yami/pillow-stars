@@ -42,6 +42,19 @@
 
 点「收藏混音」可以在本机留下一组搭配。下次打开「今晚」点「播放收藏」，或在调音台恢复收藏。它只改变声音，保留总音量、定时和天象，也不会召唤角色。重新调整后点「更新收藏」才会替换。时间、房间、头手位置、角色和用户音频都不会写入收藏文件。
 
+## 在哪里找设置、更新和协议
+
+短按手柄 B 或 Y 呼出面板，点右上角「收起」左侧的齿轮「设置」。进入后，同一位置变为「返回」。即使从定时选项进入，返回时也会保留原来的页面和倒计时。
+
+| 设置分区 | 能做什么 |
+| --- | --- |
+| 通用设置 | 默认跟随视角。关闭后面板固定在房间中，收起并重新呼出即可找回。点「回中并恢复大小」可以重置面板位置和缩放。应用在本机保存跟随偏好。 |
+| 关于软件 | 查看应用名、当前版本、平台和开发者。平台名对应安装包的构建目标。 |
+| 版本更新 | 点「打开发布页」在浏览器访问 [GitHub 最新版](https://github.com/kagura-yami/pillow-stars/releases/latest)，对照当前版本和包名手动下载。私有仓库需要有访问权限的账号。头显无法打开链接时，可在电脑上访问面板中的地址。应用不会后台检查更新或自动安装。 |
+| 协议与隐私 | 在「使用约定」「隐私说明」「素材致谢」之间切换。三页内容均可离线查看。当前提供的是操作和数据使用说明，尚未配置正式用户协议。 |
+
+应用使用头显和手部追踪进行交互，经授权读取房间标记用于识别床、门和遮挡。可改用手柄和手动选位。应用不录音，也不上传房间画面。开发版本会输出诊断日志。0.1.65 移除了入场和床位标定日志中的门口及角色坐标、路径长度、床垫朝向和尺寸。完整署名与许可见[角色和步态](Content/CompanionCredits/ATTRIBUTION.txt)、[星表](Content/Sky/ATTRIBUTION.txt)、[环境音](Content/AudioCredits/ATTRIBUTION.txt)和[字体](Content/Fonts/OFL-Noto.txt)。
+
 ## 操作
 
 | 功能 | PICO 4 Pro | Windows 预览 |
@@ -65,7 +78,7 @@
 | 与陪伴互动 | 在头显里开启手部追踪。用手掌或指尖在头顶轻扫，或伸出食指轻戳头部、胸前 |  |
 | 结束 | 面板「晚安」，或按住 B／Y 约一秒 | Esc |
 
-面板随视角平滑转向，保留拖动后的相对位置和大小。按住按钮、滑块或拖动面板时，面板暂停跟随。下方可切换「今晚」「场景」「声音」「陪伴」。点「定时」可选择 5、10、15、20、30 分钟或「不定时」。选择时长会从当前时刻重新计时，点「返回」保留原设置。Windows 的 6 键仍在 15 分钟、30 分钟和不定时之间循环。
+面板默认随视角平滑转向，保留拖动后的相对位置和大小。按住按钮、滑块或拖动面板时，面板暂停跟随。下方可切换「今晚」「场景」「声音」「陪伴」。点「定时」可选择 5、10、15、20、30 分钟或「不定时」。选择时长会从当前时刻重新计时，点「返回」保留原设置。Windows 的 6 键仍在 15 分钟、30 分钟和不定时之间循环。
 
 只有一个角色时，陪伴页显示角色名称。安装多个模型后可直接切换。点「召唤」后，如果正在读取房间，可以点「取消召唤」或切到其他页。手动选位也会取消等待中的召唤。没有可用床位时，从床外指向床沿，调好高度，看到「点击确认位置」后再短按扳机或捏合。离开陪伴页会放弃未完成的选位和测量，保留已确认的床位。
 
@@ -96,6 +109,7 @@
 | 今晚与定时 | [声景定义与会话](Source/PillowStars/Private/PillowStarsBedtime.cpp) · [阶段和增益](Source/PillowStars/Private/PillowStarsBedtime.h) | 进度取自单调时钟。退出本段恢复原截止时刻，渐弱期间保持音量滑块值。 |
 | 萤火与余烬 | [场景组件](Source/PillowStars/Private/PillowStarsAtmosphere.cpp) · [材质](Scripts/CreateFirelight.py) · [运动测试](Source/PillowStars/Private/Tests/PillowStarsFireflyTest.cpp) | 复用一组 126 个实例，独立更新位置和发光强度。两种场景单独计时，隐藏时暂停，转头不重排光点。 |
 | 呼吸引导 | [空间光圈](Source/PillowStars/Private/PillowStarsBreathGuide.cpp) · [节奏测试](Source/PillowStars/Private/Tests/PillowStarsBreathGuideTest.cpp) | 光圈放置在视线前，转头时留在原位。失去追踪后隐藏，恢复时重新放置。跳过不重置定时。 |
+| 设置与版本 | [设置行为](Source/PillowStars/Private/PillowStarsSettings.cpp) · [内容视图](Source/PillowStars/Private/PillowStarsSettingsPanel.cpp) · [构建信息](Source/PillowStars/Private/PillowStarsVersion.cpp) | 使用临时页面保留原选项，版本号来自项目配置。自动化不修改本机跟随偏好，不打开外部浏览器。 |
 | 面板绘制与射线 | [布局](Source/PillowStars/Private/PillowStarsPanelLayout.h) · [状态和操作](Source/PillowStars/Private/PillowStarsPanelSession.cpp) · [Slate 视图](Source/PillowStars/Private/PillowStarsPanel.cpp) | 绘制和射线共用 `GetPanelBounds` 与 `IsControlVisible`。单个角色只读，隐藏按钮不占用点击区域。 |
 | 召唤与定位 | [会话](Source/PillowStars/Private/PillowStarsGameMode.cpp) · [房间数据](Source/PillowStars/Private/PillowStarsSceneScan.cpp) | 同一时间只有一个待处理的召唤。取消、选位或离开页面后，不再根据旧请求移动角色。用户主动打开的系统扫描有独立生命周期。 |
 | 进门和就坐 | [门候选](Source/PillowStars/Private/PillowStarsDoorway.h) · [进门](Source/PillowStars/Private/PillowStarsArrival.cpp) · [扫描床沿](Source/PillowStars/Private/PillowStarsScannedBedPlacement.h) | 优先找能走到床边的门，其次只进屋。床沿按当前位置、腿部空间及扫描家具边界选点。 |

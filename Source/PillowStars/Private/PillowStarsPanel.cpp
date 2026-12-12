@@ -158,13 +158,21 @@ private:
 enum class EMenuGlyph : uint8
 {
     None, Star, Moon, FullMoon, Cloud, Constellation, Meteor, Landscape, Wave, Heart, Timer, Close, Grip,
-    Drops, Noise, Ocean, Brook, Cricket, Wind, Flame, Check, Equalizer, Bookmark, Play, Count,
+    Drops, Noise, Ocean, Brook, Cricket, Wind, Flame, Check, Equalizer, Bookmark, Play,
+    Gear, Back, Info, Download, Shield, External, Center, Count,
 };
 
 EMenuGlyph GetGlyph(EPillowControl Control)
 {
     switch (Control)
     {
+    case EPillowControl::Settings: return EMenuGlyph::Gear;
+    case EPillowControl::SettingsGeneral: return EMenuGlyph::Equalizer;
+    case EPillowControl::SettingsAbout: return EMenuGlyph::Info;
+    case EPillowControl::SettingsUpdates: return EMenuGlyph::Download;
+    case EPillowControl::SettingsPrivacy: return EMenuGlyph::Shield;
+    case EPillowControl::ResetPanel: return EMenuGlyph::Center;
+    case EPillowControl::OpenRelease: return EMenuGlyph::External;
     case EPillowControl::TonightWoodland: return EMenuGlyph::Landscape;
     case EPillowControl::TonightClassic:
     case EPillowControl::PageTonight: return EMenuGlyph::Moon;
@@ -414,6 +422,52 @@ void BakeGlyph(TArray<uint8>& Pixels, EMenuGlyph Glyph)
     case EMenuGlyph::Play:
         Line({{6, 4}, {20, 12}, {6, 20}, {6, 4}});
         break;
+    case EMenuGlyph::Gear:
+        {
+            Circle({12, 12}, 3.0f);
+            const auto GearPoint = [](float Step, float Radius)
+            {
+                const float A = UE_TWO_PI * Step / 8.0f;
+                return FVector2f(12 + FMath::Cos(A) * Radius, 12 + FMath::Sin(A) * Radius);
+            };
+            for (int32 Tooth = 0; Tooth < 8; ++Tooth)
+            {
+                Line({GearPoint(Tooth - 0.50f, 7.1f), GearPoint(Tooth - 0.27f, 7.4f),
+                    GearPoint(Tooth - 0.18f, 9.8f), GearPoint(Tooth + 0.18f, 9.8f),
+                    GearPoint(Tooth + 0.27f, 7.4f), GearPoint(Tooth + 0.50f, 7.1f)});
+            }
+        }
+        break;
+    case EMenuGlyph::Back:
+        Line({{11, 5}, {4, 12}, {11, 19}});
+        Line({{4, 12}, {21, 12}});
+        break;
+    case EMenuGlyph::Info:
+        Circle({12, 12}, 9.2f);
+        Dot({12, 7.5f}, 1.25f);
+        Line({{11, 11}, {12, 11}, {12, 16.5f}});
+        break;
+    case EMenuGlyph::Download:
+        Line({{12, 3}, {12, 15}});
+        Line({{6, 9}, {12, 15}, {18, 9}});
+        Line({{3, 16}, {3, 19}, {4, 20}, {20, 20}, {21, 19}, {21, 16}});
+        break;
+    case EMenuGlyph::Shield:
+        Line({{12, 2}, {20, 5}, {20, 11}, {19, 15}, {17, 18}, {12, 22}, {7, 18}, {5, 15}, {4, 11}, {4, 5}, {12, 2}});
+        Line({{8.5f, 11.5f}, {11, 14}, {15.5f, 9.5f}});
+        break;
+    case EMenuGlyph::External:
+        Line({{10, 5}, {5, 5}, {4, 6}, {4, 19}, {5, 20}, {18, 20}, {19, 19}, {19, 14}});
+        Line({{13, 3}, {21, 3}, {21, 11}});
+        Line({{21, 3}, {10, 14}});
+        break;
+    case EMenuGlyph::Center:
+        Line({{8, 4}, {4, 4}, {4, 8}});
+        Line({{16, 4}, {20, 4}, {20, 8}});
+        Line({{4, 16}, {4, 20}, {8, 20}});
+        Line({{16, 20}, {20, 20}, {20, 16}});
+        Circle({12, 12}, 3.3f);
+        break;
     case EMenuGlyph::Check:
         Line({{5.5f, 12.6f}, {10.6f, 17.1f}, {19.1f, 7.5f}});
         break;
@@ -568,12 +622,15 @@ bool IsTab(EPillowControl Control)
 {
     return Control == EPillowControl::PageTonight || Control == EPillowControl::PageScene || Control == EPillowControl::PageAudio
         || Control == EPillowControl::PageCompanion || Control == EPillowControl::TonightClassic
-        || Control == EPillowControl::TonightWoodland;
+        || Control == EPillowControl::TonightWoodland
+        || (Control >= EPillowControl::SettingsGeneral && Control <= EPillowControl::SettingsPrivacy)
+        || Control == EPillowControl::Terms || Control == EPillowControl::Privacy || Control == EPillowControl::Credits;
 }
 
 bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
 {
     return Control == EPillowControl::ResumeBedtime || Control == EPillowControl::SaveMix || Control == EPillowControl::ExtendTimer
+        || Control == EPillowControl::OpenRelease
         || (Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
 }
 }
@@ -589,6 +646,19 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
 {
     switch (Control)
     {
+    case EPillowControl::Settings: return Session.IsValid() && Session->IsInSettings()
+        ? LOCTEXT("Back", "返回") : LOCTEXT("Settings", "设置");
+    case EPillowControl::SettingsGeneral: return LOCTEXT("General", "通用设置");
+    case EPillowControl::SettingsAbout: return LOCTEXT("About", "关于软件");
+    case EPillowControl::SettingsUpdates: return LOCTEXT("Updates", "版本更新");
+    case EPillowControl::SettingsPrivacy: return LOCTEXT("Policies", "协议与隐私");
+    case EPillowControl::FollowView: return Session.IsValid() && Session->IsControlSelected(Control)
+        ? LOCTEXT("Following", "跟随视角 · 开") : LOCTEXT("Pinned", "跟随视角 · 关");
+    case EPillowControl::ResetPanel: return LOCTEXT("ResetPanel", "回中并恢复大小");
+    case EPillowControl::OpenRelease: return LOCTEXT("ReleasePage", "打开发布页");
+    case EPillowControl::Terms: return LOCTEXT("Terms", "使用约定");
+    case EPillowControl::Privacy: return LOCTEXT("Privacy", "隐私说明");
+    case EPillowControl::Credits: return LOCTEXT("Credits", "素材致谢");
     case EPillowControl::Move: return LOCTEXT("Move", "按住移动");
     case EPillowControl::TonightClassic: return LOCTEXT("Classic", "星月雨声");
     case EPillowControl::TonightWoodland: return LOCTEXT("Woodland", "山林静夜");
@@ -687,7 +757,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
         return MakeSceneTile(*SceneEntry);
     }
     const bool bTab = IsTab(Control);
-    const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move
+    const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move || Control == EPillowControl::Settings
         || Control == EPillowControl::OpenMixer || Control == EPillowControl::PickSounds || Control == EPillowControl::QuickMix;
     const auto GetBrush = [WeakSession = Session, Control, bTab]() -> const FSlateBrush*
     {
@@ -747,7 +817,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     const EMenuGlyph Glyph = GetGlyph(Control);
     const bool bAvatar = PillowPanelLayout::IsAvatar(Control);
     const bool bEmphasize = bTab || Control == EPillowControl::Companion || Control == EPillowControl::ExtendTimer
-        || Control == EPillowControl::SaveMix || Control == EPillowControl::ResumeBedtime;
+        || Control == EPillowControl::SaveMix || Control == EPillowControl::ResumeBedtime || Control == EPillowControl::OpenRelease;
     const int32 TextSize = bAvatar || bTab || bUtility || Control == EPillowControl::Timer ? 22 : 25;
     const bool bSkyEvent = Control == EPillowControl::Constellations || Control == EPillowControl::Meteors;
     const auto IconInk = [Control, GetInk, IsSelected]() -> FSlateColor
@@ -769,7 +839,21 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control) const
     };
 
     TSharedRef<SHorizontalBox> Content = SNew(SHorizontalBox);
-    if (Glyph != EMenuGlyph::None)
+    if (Control == EPillowControl::Settings)
+    {
+        const auto IsBack = [WeakSession = Session] { return WeakSession.IsValid() && WeakSession->IsInSettings(); };
+        Content->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 9, 0)
+        [
+            SNew(SOverlay)
+            + SOverlay::Slot()
+            [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Gear).Tint_Lambda(IconInk).Size(27.0f)
+                .Visibility_Lambda([IsBack] { return IsBack() ? EVisibility::Collapsed : EVisibility::HitTestInvisible; }) ]
+            + SOverlay::Slot()
+            [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Back).Tint_Lambda(IconInk).Size(27.0f)
+                .Visibility_Lambda([IsBack] { return IsBack() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; }) ]
+        ];
+    }
+    else if (Glyph != EMenuGlyph::None)
     {
         Content->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 10, 0)
         [
@@ -1015,6 +1099,7 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         return Pawn && Pawn->GetPanelPage() == Page ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
     };
     AddTonight(Canvas);
+    AddSettings(Canvas);
     const auto AddSectionLabel = [&](double X, EPillowPanelPage Page, const FText& Text)
     {
         Canvas->AddSlot().Position(FVector2D(X, Page == EPillowPanelPage::Scene ? 100 : 105)).Size(FVector2D(214, 36))
@@ -1098,6 +1183,7 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
             .Visibility_Lambda([PageVisibility, Page] { return PageVisibility(Page); })
         ];
     };
+    AddSectionLine(315, EPillowPanelPage::Settings);
     AddSectionLine(627, EPillowPanelPage::Scene);
     AddSectionLine(323, EPillowPanelPage::Audio);
 
