@@ -10,9 +10,21 @@
 namespace
 {
 const FName Starlight(TEXT("Starlight"));
+const FName StarFade(TEXT("StarFade"));
 const FName Tint(TEXT("Tint"));
 constexpr double RainHeight = 550.0;
-constexpr double RainFloor = -125.0;
+constexpr double RainTop = 425.0;
+constexpr float MoonRadius = 78.0f;
+constexpr double MoonDistanceScale = 96.0;
+constexpr double MoonDistance = 5100.0 * MoonDistanceScale;
+const FVector RainSlant(0.08, -0.14, -1.0);
+
+FTransform MoonTransform(const FVector& Center, const FVector& Direction, double Size = 1.0)
+{
+    const FVector Horizontal = FVector::CrossProduct(FVector::UpVector, Direction).GetSafeNormal();
+    return FTransform(FRotationMatrix::MakeFromXZ(Horizontal, -Direction).ToQuat(),
+        Center + Direction * MoonDistance, FVector(MoonDistanceScale * Size));
+}
 
 UStaticMesh* CreateCrescent(UObject* Outer, UMaterialInterface* Material)
 {
@@ -38,7 +50,6 @@ UStaticMesh* CreateCrescent(UObject* Outer, UMaterialInterface* Material)
         return Instance;
     };
 
-    constexpr float Radius = 78.0f;
     constexpr float Shift = 0.36f;
     constexpr int32 Segments = 40;
     const float OuterAngle = FMath::Acos(-Shift * 0.5f);
@@ -48,11 +59,11 @@ UStaticMesh* CreateCrescent(UObject* Outer, UMaterialInterface* Material)
     for (int32 Index = 0; Index <= Segments; ++Index)
     {
         const float Phase = 1.0f - 2.0f * Index / Segments;
-        const FVertexInstanceID Rim = AddVertex(Radius * FMath::Cos(Phase * OuterAngle), Radius * FMath::Sin(Phase * OuterAngle));
+        const FVertexInstanceID Rim = AddVertex(MoonRadius * FMath::Cos(Phase * OuterAngle), MoonRadius * FMath::Sin(Phase * OuterAngle));
         const bool bTip = Index == 0 || Index == Segments;
         const FVertexInstanceID Cutout = bTip
             ? Rim
-            : AddVertex(Radius * (FMath::Cos(Phase * InnerAngle) - Shift), Radius * FMath::Sin(Phase * InnerAngle));
+            : AddVertex(MoonRadius * (FMath::Cos(Phase * InnerAngle) - Shift), MoonRadius * FMath::Sin(Phase * InnerAngle));
         if (Index > 0)
         {
             const FVertexInstanceID Triangle[] = {PreviousOuter, Rim, PreviousInner};
@@ -94,7 +105,7 @@ void UPillowStarsAtmosphere::Build(float InDetailScale)
     }
 
     RainMaterial = UMaterialInstanceDynamic::Create(Drop, this);
-    Rain = NewObject<UInstancedStaticMeshComponent>(GetOwner());
+    Rain = NewObject<UInstancedStaticMeshComponent>(GetOwner(), TEXT("AtmosphereRain"));
     Rain->SetupAttachment(this);
     Rain->SetStaticMesh(Plane);
     Rain->SetMaterial(0, RainMaterial);
@@ -103,46 +114,76 @@ void UPillowStarsAtmosphere::Build(float InDetailScale)
     Rain->SetVisibility(false);
 
     FRandomStream Random(7819);
-    constexpr int32 DropCount = 96;
-    Drops.Reserve(DropCount);
-    RainTransforms.SetNum(DropCount);
-    for (int32 Index = 0; Index < DropCount; ++Index)
+    struct FRainLayer
     {
-        const float Angle = Random.FRandRange(0.0f, 2.0f * PI);
-        const float Distance = Random.FRandRange(570.0f, 960.0f);
-        Drops.Add({FVector(Distance * FMath::Cos(Angle), Distance * FMath::Sin(Angle), Random.FRandRange(0, RainHeight)),
-            Random.FRandRange(78, 175), Random.FRandRange(0.09f, 0.21f)});
-        RainTransforms[Index] = FTransform::Identity;
+        int32 Count;
+        float Near;
+        float Far;
+        float MinSpeed;
+        float MaxSpeed;
+        float Width;
+    };
+    constexpr FRainLayer Layers[] = {
+        {36, 550.0f, 820.0f, 128.0f, 184.0f, 0.0061f},
+        {48, 940.0f, 1320.0f, 89.0f, 144.0f, 0.0048f},
+    };
+    for (const FRainLayer& Layer : Layers)
+    {
+        for (int32 Index = 0; Index < Layer.Count; ++Index)
+        {
+            const float Angle = Random.FRandRange(0.0f, 2.0f * PI);
+            const float Distance = Random.FRandRange(Layer.Near, Layer.Far);
+            const FVector Start(Distance * FMath::Cos(Angle), Distance * FMath::Sin(Angle), RainTop);
+            // Projecting -Position onto the plane perpendicular to the fall line cancels the motion along it.
+            Drops.Add({Start, FRotationMatrix::MakeFromXZ(RainSlant, -Start).ToQuat(), Random.FRandRange(0, RainHeight),
+                Random.FRandRange(Layer.MinSpeed, Layer.MaxSpeed), Random.FRandRange(0.09f, 0.21f), Layer.Width * DetailScale});
+        }
     }
+    RainTransforms.SetNum(Drops.Num());
+    UpdateRainTransforms(0.0f);
     Rain->AddInstances(RainTransforms, false, false, false);
     Rain->RegisterComponent();
 
     MoonMaterial = UMaterialInstanceDynamic::Create(Moonlight, this);
-    Moon = NewObject<UStaticMeshComponent>(GetOwner());
+    Moon = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("AtmosphereMoon"));
     Moon->SetupAttachment(this);
     Moon->SetStaticMesh(CreateCrescent(this, Moonlight));
     Moon->SetMaterial(0, MoonMaterial);
     Moon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Moon->SetCastShadow(false);
-    const FVector Direction = FRotator(26, -14, 0).Vector();
-    Moon->SetRelativeTransform(FTransform(FRotationMatrix::MakeFromXZ(FVector::RightVector, -Direction).Rotator(),
-        Direction * 5100.0, FVector::OneVector));
+    Moon->SetRelativeTransform(MoonTransform(FVector::ZeroVector, FRotator(26, -14, 0).Vector()));
     Moon->SetVisibility(false);
     Moon->RegisterComponent();
+
+    UMaterialInterface* Earthshine = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_CelestialStars.M_CelestialStars"));
+    if (Earthshine && Moon->GetStaticMesh())
+    {
+        MoonDiscMaterial = UMaterialInstanceDynamic::Create(Earthshine, this);
+        MoonDisc = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("AtmosphereMoonEarthshine"));
+        MoonDisc->SetupAttachment(Moon);
+        MoonDisc->SetStaticMesh(Plane);
+        MoonDisc->SetMaterial(0, MoonDiscMaterial);
+        MoonDisc->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        MoonDisc->SetCastShadow(false);
+        // The existing antialiased disc covers a UV radius of 0.123 on the 100 cm plane.
+        MoonDisc->SetRelativeLocation(FVector(0, 0, -2.0));
+        MoonDisc->SetRelativeScale3D(FVector(MoonRadius / 12.3));
+        MoonDisc->SetVisibility(false);
+        MoonDisc->RegisterComponent();
+    }
     SetSessionFade(1.0f);
     UE_LOG(LogTemp, Display, TEXT("Pillow Stars: rain and crescent scenes loaded."));
 }
 
 void UPillowStarsAtmosphere::Show(bool bShowRain, bool bShowMoon)
 {
-    if (Rain && Moon)
+    if (Rain)
     {
         Rain->SetVisibility(bShowRain);
-        Moon->SetVisibility(bShowMoon);
-        if (bShowRain)
-        {
-            Advance(0.0f);
-        }
+    }
+    if (Moon)
+    {
+        Moon->SetVisibility(bShowMoon, true);
     }
 }
 
@@ -151,39 +192,52 @@ void UPillowStarsAtmosphere::PositionMoon(const FVector& Eye, const FRotator& Vi
     if (Moon)
     {
         const FRotator Look(FMath::Clamp(ViewRotation.Pitch + 16.0, -76.0, 76.0), ViewRotation.Yaw - 11.0, 0.0);
-        const FVector Direction = Look.Vector();
-        const FVector Horizontal = FVector::CrossProduct(FVector::UpVector, Direction).GetSafeNormal();
-        Moon->SetWorldTransform(FTransform(FRotationMatrix::MakeFromXZ(Horizontal, -Direction).Rotator(),
-            Eye + Direction * 5100.0, FVector(1.22)));
+        Moon->SetWorldTransform(MoonTransform(Eye, Look.Vector(), 1.22));
     }
 }
 
 void UPillowStarsAtmosphere::SetSessionFade(float Fade)
 {
-    if (RainMaterial && MoonMaterial)
+    if (RainMaterial)
     {
-        RainMaterial->SetScalarParameterValue(Starlight, 0.083f * DetailScale * Fade);
-        MoonMaterial->SetVectorParameterValue(Tint, FLinearColor(0.24f, 0.28f, 0.31f) * (0.69f * DetailScale * Fade));
+        RainMaterial->SetScalarParameterValue(Starlight, 0.080f * DetailScale * Fade);
+        Rain->SetHiddenInGame(Fade <= KINDA_SMALL_NUMBER);
+    }
+    if (MoonMaterial)
+    {
+        MoonMaterial->SetVectorParameterValue(Tint, FLinearColor(0.28f, 0.30f, 0.31f) * (0.69f * DetailScale * Fade));
+        Moon->SetHiddenInGame(Fade <= KINDA_SMALL_NUMBER, true);
+    }
+    if (MoonDiscMaterial)
+    {
+        MoonDiscMaterial->SetScalarParameterValue(Starlight, 0.055f * DetailScale);
+        MoonDiscMaterial->SetScalarParameterValue(StarFade, 0.27f * Fade);
     }
 }
 
 void UPillowStarsAtmosphere::Advance(float DeltaSeconds)
 {
-    if (!Rain || !Rain->IsVisible())
+    if (!Rain || !Rain->IsVisible() || Rain->bHiddenInGame || DeltaSeconds <= 0.0f)
     {
         return;
     }
 
-    RainTime += DeltaSeconds;
-    const FVector Slant(0.08, -0.14, -1.0);
+    UpdateRainTransforms(DeltaSeconds);
+    Rain->BatchUpdateInstancesTransforms(0, RainTransforms, false, true, true);
+}
+
+void UPillowStarsAtmosphere::UpdateRainTransforms(float DeltaSeconds)
+{
     for (int32 Index = 0; Index < Drops.Num(); ++Index)
     {
-        const FRainDrop& Drop = Drops[Index];
-        const double Phase = FMath::Fmod(Drop.Position.Z + RainTime * Drop.Speed, RainHeight);
-        const FVector Position(Drop.Position.X + Slant.X * Phase, Drop.Position.Y + Slant.Y * Phase, RainFloor + RainHeight - Phase);
-        const double Edge = FMath::Clamp(FMath::Min(Phase, RainHeight - Phase) / 45.0, 0.02, 1.0);
-        RainTransforms[Index] = FTransform(FRotationMatrix::MakeFromXZ(Slant, -Position).Rotator(), Position,
-            FVector(Drop.Length * Edge, 0.005 * DetailScale * Edge, 1.0));
+        FRainDrop& Drop = Drops[Index];
+        Drop.Phase += DeltaSeconds * Drop.Speed;
+        if (Drop.Phase >= RainHeight)
+        {
+            Drop.Phase = FMath::Fmod(Drop.Phase, RainHeight);
+        }
+        const double Edge = FMath::Clamp(FMath::Min(Drop.Phase, RainHeight - Drop.Phase) / 45.0, 0.02, 1.0);
+        RainTransforms[Index] = FTransform(Drop.Rotation, Drop.Start + RainSlant * Drop.Phase,
+            FVector(Drop.Length * Edge, Drop.Width * Edge, 1.0));
     }
-    Rain->BatchUpdateInstancesTransforms(0, RainTransforms, false, true, true);
 }

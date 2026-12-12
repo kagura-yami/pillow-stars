@@ -303,6 +303,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         };
         const auto VerifyViewContact = [&](const FVector& Head, const FVector& Approach, bool bLying)
         {
+            ApplyView(Head + Approach * 600.0);
+            TestTrue(TEXT("A distant observer can still see the anchored companion"), AwakeVisible());
             const FVector FarEye = Head + Approach * 75.0;
             ApplyView(FarEye);
             const FVector Anchor = Companion->GetComponentLocation();

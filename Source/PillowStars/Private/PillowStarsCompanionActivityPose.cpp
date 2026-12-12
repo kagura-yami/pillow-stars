@@ -31,8 +31,8 @@ void UPillowStarsCompanionRig::AimActivityHand(TArray<FTransform>& Pose, int32 S
     {
         return;
     }
-    const int32 Index = GetBoneIndex(Side == 0 ? FName(TEXT("J_Bip_L_Index1")) : FName(TEXT("J_Bip_R_Index1")));
-    const int32 Little = GetBoneIndex(Side == 0 ? FName(TEXT("J_Bip_L_Little1")) : FName(TEXT("J_Bip_R_Little1")));
+    const int32 Index = IndexFingerBones[Side];
+    const int32 Little = LittleFingerBones[Side];
     if (!Pose.IsValidIndex(Index) || !Pose.IsValidIndex(Little))
     {
         AimJoint(Pose, Arm.End, Arm.Extension, FingerDirection);
@@ -86,9 +86,12 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
         }
     }
 
-    const double RestYaw = Activity.Daydream * FMath::Sin(Activity.Clock * 0.54) * 7.0
-        + Activity.Sleeping * FMath::Sin(Activity.Clock * 1.13) * 0.8;
-    RotateJoint(Pose, HeadIndex, FRotator(0.0, RestYaw, 0.0).Quaternion());
+    if (Activity.Daydream > UE_KINDA_SMALL_NUMBER || Activity.Sleeping > UE_KINDA_SMALL_NUMBER)
+    {
+        const double RestYaw = Activity.Daydream * FMath::Sin(Activity.Clock * 0.54) * 7.0
+            + Activity.Sleeping * FMath::Sin(Activity.Clock * 0.71) * 0.5;
+        RotateJoint(Pose, HeadIndex, FRotator(0.0, RestYaw, 0.0).Quaternion());
+    }
 
     if (Activity.Invite <= UE_KINDA_SMALL_NUMBER)
     {

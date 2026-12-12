@@ -12,6 +12,8 @@
 #include "PillowStarsGameMode.generated.h"
 
 class IOpenXRHMD;
+struct FSoftObjectPath;
+struct FStreamableHandle;
 class UAudioComponent;
 class UCameraComponent;
 class UInputAction;
@@ -97,6 +99,7 @@ public:
 
 protected:
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
 
@@ -137,6 +140,8 @@ private:
         bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose = nullptr,
         bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
     void UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds);
+    void DrawPointer(const FVector& Origin, const FVector& Direction, const FVector& End,
+        double DotScale, bool bTargeted, bool bShowBeam);
     void CancelPanelPointer();
     void SetPanelDragging(bool bActive);
     void SetPanelPage(EPillowPanelPage Page);
@@ -190,6 +195,9 @@ private:
     void UseMoonMode();
     void StartTrack(UAudioComponent* Track, bool bEnabled);
     void ToggleRecording(EPillowControl Control);
+    void CancelRecordingLoad();
+    void FinishLoadingRecording(int32 Index, FSoftObjectPath Path);
+    void ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index);
     void SetVolume(float Value);
     void BeginPanelShortcut();
     void ReleasePanelShortcut();
@@ -239,6 +247,7 @@ private:
     UPROPERTY() TObjectPtr<USoundWave> DoorCloseSound;
     UPROPERTY() TArray<TObjectPtr<USoundWave>> FootstepSounds;
     UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Recordings;
+    TSharedPtr<FStreamableHandle> PendingRecordingLoad;
     UPROPERTY() TObjectPtr<UMaterialInterface> TintMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PreviewShade;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TranslucentShade;
@@ -274,9 +283,10 @@ private:
     EPillowControl PressedControl = EPillowControl::None;
     bool bPanelPressActive = false;
     bool bCompanionPressActive = false;
+    bool bPointerHighlighted = false;
     FCompanionHit PressedCompanionTarget;
     bool bDragging = false;
-    int32 DragTimerSeconds = 0;
+    int32 PresentedTimerSeconds = 0;
     bool bGrabHasPose = false;
     FVector GrabStartPosition = FVector::ZeroVector;
     FVector GrabOffset = FVector::ZeroVector;

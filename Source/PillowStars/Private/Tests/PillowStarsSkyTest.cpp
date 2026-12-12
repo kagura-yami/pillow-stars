@@ -41,6 +41,7 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
     TArray<UInstancedStaticMeshComponent*> StarBatches;
     TArray<FTransform> OriginalStars;
     UInstancedStaticMeshComponent* Guides = nullptr;
+    UInstancedStaticMeshComponent* Tail = nullptr;
     double MaxDriftDegrees = 0.0;
     for (USceneComponent* Child : Children)
     {
@@ -49,9 +50,14 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
         {
             continue;
         }
-        if (!Batch->IsVisible())
+        if (Batch->GetFName() == TEXT("ConstellationGuides"))
         {
             Guides = Batch;
+            continue;
+        }
+        if (Batch->GetFName() == TEXT("MeteorTail"))
+        {
+            Tail = Batch;
             continue;
         }
 
@@ -76,11 +82,16 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
     const bool bGuideVisible = Guides && Guides->IsVisible() && Guides->GetInstanceTransform(0, GuideBefore, true);
     TestTrue(TEXT("Constellation guides are toggleable and on the distant sky shell"), bGuideVisible
         && FVector::Distance(GuideBefore.GetLocation(), SkyCenter) > UPillowStarsSky::OuterRadius * 0.9);
+    TestTrue(TEXT("The sky includes the added Auriga, Perseus and Winter Triangle segments"),
+        Guides && Guides->GetInstanceCount() >= 40);
+    TestTrue(TEXT("The batched meteor tail stays hidden until a meteor starts"), Tail && !Tail->IsVisible());
 
     Sky->StartShower();
     Sky->Advance(0.15f, FVector::ForwardVector);
     Sky->Advance(0.23f, FVector::RightVector);
     Sky->Advance(0.27f, FVector::UpVector);
+    TestTrue(TEXT("Shower draws the whole fading meteor trail through one instanced batch"),
+        Tail && Tail->IsVisible() && Tail->GetInstanceCount() == 6);
 
     bool bFixedStars = true;
     int32 StarIndex = 0;
@@ -99,6 +110,9 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
     FTransform GuideAfter;
     TestTrue(TEXT("Changing the view direction keeps guide lines fixed"), bGuideVisible
         && Guides->GetInstanceTransform(0, GuideAfter, true) && GuideBefore.Equals(GuideAfter));
+    Sky->SetSkyVisibility(false, false);
+    Sky->SetSkyVisibility(true, false);
+    TestTrue(TEXT("Switching scenes clears the previous meteor trail"), Tail && !Tail->IsVisible());
     Owner->Destroy();
     return true;
 }

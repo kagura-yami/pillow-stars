@@ -90,7 +90,7 @@ void UPillowStarsCompanion::ResetActivity()
     GestureCooldown = GestureRandom.FRandRange(14.0f, 22.0f);
     ApproachGlanceCooldown = InvitationCooldown = GlanceRemaining = 0.0f;
     GlanceTarget = FRotator::ZeroRotator;
-    bWasConversing = bUserNearby = bAnnounceSeatInvitation = false;
+    bWasConversing = bUserNearby = bAnnounceSeatInvitation = bLookingAtRoom = false;
     InvitationPoint = FVector::ZeroVector;
     if (MotionRig)
     {
@@ -255,16 +255,15 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const double WindDown = RoomBrightness <= DimBedtime ? FMath::SmoothStep(4.0f, 12.0f, QuietTime) : 0.0;
     const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing;
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
+    const bool bCanAttend = bAvailable && bAutonomous && !bPettingNow && (!bUserInteracting || bConversing);
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
     FVector Head;
-    const bool bHasHead = GetActionAnchor(Head);
-    const FVector ToViewer = bHasHead ? Viewer - Head : Viewer - GetComponentLocation();
-    const double ViewerDistance = ToViewer.Length() / Unit;
-    const double Facing = ToViewer.GetSafeNormal2D() | GetForwardVector();
-    const bool bCanAttend = bAvailable && bAutonomous && bHasHead && !bPettingNow
-        && (!bUserInteracting || bConversing) && ViewerDistance >= 28.0;
-    const bool bNearby = bCanAttend && Facing >= (bUserNearby ? 0.12 : 0.24)
-        && ViewerDistance < (bUserNearby ? 115.0 : 92.0);
+    const bool bHasHead = bCanAttend && GetActionAnchor(Head);
+    const FVector ToViewer = bHasHead ? Viewer - Head : FVector::ZeroVector;
+    const double ViewerDistance = bHasHead ? ToViewer.Length() / Unit : 0.0;
+    const double Facing = bHasHead ? ToViewer.GetSafeNormal2D() | GetForwardVector() : 0.0;
+    const bool bCanGlanceAtViewer = bHasHead && ViewerDistance >= 28.0;
+    const bool bNearby = bCanGlanceAtViewer && Facing >= (bUserNearby ? 0.12 : 0.24) && ViewerDistance < (bUserNearby ? 115.0 : 92.0);
     const bool bJustApproached = bNearby && !bUserNearby;
     const bool bJustAddressed = bConversing && !bWasConversing;
     bUserNearby = bNearby;
@@ -276,10 +275,12 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         const FRotator Target = GetComponentTransform().InverseTransformVectorNoScale(ToViewer).Rotation();
         GlanceTarget = FRotator(FMath::Clamp(Target.Pitch, -9.0, 10.0), FMath::Clamp(Target.Yaw, -22.0, 22.0), 0.0);
         GlanceRemaining = Seconds;
+        bLookingAtRoom = false;
     };
-    GlanceRemaining = bCanAttend ? FMath::Max(0.0f, GlanceRemaining - Step) : 0.0f;
+    const bool bCanHoldGlance = bLookingAtRoom ? bIdle && !bPettingNow : bCanGlanceAtViewer;
+    GlanceRemaining = bCanHoldGlance ? FMath::Max(0.0f, GlanceRemaining - Step) : 0.0f;
     ApproachGlanceCooldown = FMath::Max(0.0f, ApproachGlanceCooldown - Step);
-    const bool bAddressInView = bCanAttend && ViewerDistance < 240.0 && Facing > -0.16;
+    const bool bAddressInView = bCanGlanceAtViewer && ViewerDistance < 240.0 && Facing > -0.16;
     const bool bGreeting = ActiveGesture == EPillowCompanionGesture::Greet;
     if (bAddressInView && (bJustAddressed || (bGreeting && GestureTime == 0.0f)))
     {
@@ -301,9 +302,20 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
             {
                 GestureCooldown = GestureRandom.FRandRange(15.0f, 26.0f);
                 const float Choice = GestureRandom.GetFraction();
-                if (Choice < 0.42f && bCanAttend && ViewerDistance < 165.0 && Facing > 0.25 && GlanceRemaining <= 0.0f)
+                if (Choice < 0.42f && GlanceRemaining <= 0.0f)
                 {
-                    BeginGlance(GestureRandom.FRandRange(0.65f, 1.05f));
+                    if (bCanGlanceAtViewer && ViewerDistance < 145.0 && Facing > 0.25)
+                    {
+                        BeginGlance(GestureRandom.FRandRange(0.65f, 1.05f));
+                    }
+                    else if (bSeated && WindDown < 0.65)
+                    {
+                        // An occasional glance around the room uses the seat's local axes, independent of head tracking.
+                        const double Sign = Choice < 0.21f ? -1.0 : 1.0;
+                        GlanceTarget = FRotator(4.0, Sign * 18.0, Sign * 1.2);
+                        GlanceRemaining = 1.35f;
+                        bLookingAtRoom = true;
+                    }
                 }
                 else if (bSeated && Choice >= 0.42f && WindDown < 0.65)
                 {
@@ -389,20 +401,31 @@ void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const
         bAutonomousClosure ? 1.2f : 3.8f);
     // Awake blinks already have their own timing curve. Ease the eyelids only for sustained closure.
     const float LidClosure = bSleepFace ? ClosedEyes : FMath::Max3(ClosedEyes, Blink, TouchBlink);
-    MotionRig->SetMorphTarget(SmileMorph, SmileWeight * (1.0f - LidClosure));
-    MotionRig->SetMorphTarget(BlinkMorph, LidClosure);
+    const float Smile = SmileWeight * (1.0f - LidClosure);
+    if (AppliedSmile != Smile)
+    {
+        MotionRig->SetMorphTarget(SmileMorph, Smile);
+        AppliedSmile = Smile;
+    }
+    if (AppliedBlink != LidClosure)
+    {
+        MotionRig->SetMorphTarget(BlinkMorph, LidClosure);
+        AppliedBlink = LidClosure;
+    }
 
-    FVector Head, LeftHand, RightHand;
-    if (ActivityProps && MotionRig->GetActivityAnchors(Head, LeftHand, RightHand))
+    if (!ActivityProps)
     {
-        const bool bShowActivities = bAutonomous && bViewRenderable && SessionVisibility >= 0.93f && !bResting;
-        const bool bSleeping = bShowActivities && BedAction == EPillowCompanionBedAction::Sleep && ClosedEyes >= 0.83f;
-        const bool bReading = bShowActivities && BedAction == EPillowCompanionBedAction::Read && RoomBrightness > UE_KINDA_SMALL_NUMBER
-            && MotionRig->ActivityPose.Reading >= 0.49;
-        ActivityProps->Update(Step, Viewer, Head, LeftHand, RightHand, bSleeping, bReading, RoomBrightness, ActivityVolume);
+        return;
     }
-    else if (ActivityProps)
-    {
-        ActivityProps->Clear();
-    }
+    const bool bShowActivities = bAutonomous && bViewRenderable && SessionVisibility >= 0.93f && !bResting;
+    const bool bSleeping = bShowActivities && BedAction == EPillowCompanionBedAction::Sleep && ClosedEyes >= 0.83f;
+    const bool bReading = bShowActivities && BedAction == EPillowCompanionBedAction::Read && RoomBrightness > UE_KINDA_SMALL_NUMBER
+        && MotionRig->ActivityPose.Reading >= 0.49;
+    FVector Head = FVector::ZeroVector;
+    FVector LeftHand = FVector::ZeroVector;
+    FVector RightHand = FVector::ZeroVector;
+    const bool bValidReading = bReading && MotionRig->GetActivityAnchors(Head, LeftHand, RightHand);
+    const bool bValidSleep = bSleeping && MotionRig->GetActivityHead(Head);
+    // Keep audio cooldowns and fades advancing even when no active prop needs a bone transform.
+    ActivityProps->Update(Step, Viewer, Head, LeftHand, RightHand, bValidSleep, bValidReading, RoomBrightness, ActivityVolume);
 }

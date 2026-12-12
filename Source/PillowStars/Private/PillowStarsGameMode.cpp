@@ -21,7 +21,9 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
+#include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedPlayerInput.h"
 #include "GameFramework/PlayerController.h"
@@ -30,6 +32,7 @@
 #include "InputAction.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
 #include "MotionControllerComponent.h"
 #include "OpenXRBlueprintFunctionLibrary.h"
 #include "Sound/SoundWave.h"
@@ -132,10 +135,14 @@ FLinearColor Tint(const TCHAR* Hex)
     return FLinearColor(FColor::FromHex(Hex));
 }
 
+FString SoundAssetPath(const TCHAR* Name)
+{
+    return FString::Printf(TEXT("/Game/PillowStars/Audio/%s.%s"), Name, Name);
+}
+
 void SetSound(UAudioComponent* Audio, const TCHAR* Name)
 {
-    const FString Path = FString::Printf(TEXT("/Game/PillowStars/Audio/%s.%s"), Name, Name);
-    Audio->SetSound(LoadObject<USoundWave>(nullptr, *Path));
+    Audio->SetSound(LoadObject<USoundWave>(nullptr, *SoundAssetPath(Name)));
 }
 
 void SetSpatialSound(UAudioComponent* Audio, float Radius)
@@ -212,6 +219,7 @@ APillowStarsPawn::APillowStarsPawn()
     Panel->SetBlendMode(EWidgetBlendMode::Transparent);
     Panel->SetBackgroundColor(FLinearColor::Transparent);
     Panel->SetTranslucentSortPriority(1);
+    Panel->SetManuallyRedraw(true);
     Panel->SetVisibility(false);
     Panel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
@@ -256,7 +264,7 @@ void APillowStarsPawn::BeginPlay()
         }
     }
     CompanionDialogue->Build();
-    PointerMaterial = MakeTint(Tint(TEXT("C7C8CA")));
+    PointerMaterial = MakeTint(PointerIdleTint);
     PointerDot = AddPart(GetRootComponent(), Sphere, FVector::ZeroVector, FVector(0.9), FRotator::ZeroRotator, PointerMaterial);
     PointerDot->SetVisibility(false);
     UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -268,12 +276,12 @@ void APillowStarsPawn::BeginPlay()
     SetSound(Noise, TEXT("S_WhiteNoise"));
     SetSound(Rain, TEXT("S_Rain"));
     SetSound(Purr, TEXT("S_Purr"));
-    for (const FRecording& Ambience : AmbienceRecordings)
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(AmbienceRecordings); ++Index)
     {
         UAudioComponent* Recording = NewObject<UAudioComponent>(this);
         Recording->bAutoActivate = false;
         Recording->SetupAttachment(GetRootComponent());
-        SetSound(Recording, Ambience.Asset);
+        Recording->OnAudioFinishedNative.AddUObject(this, &APillowStarsPawn::ReleaseStoppedRecording, Index);
         Recording->RegisterComponent();
         Recordings.Add(Recording);
     }
@@ -295,6 +303,12 @@ void APillowStarsPawn::BeginPlay()
     PositionControls();
     SynchronizeMode();
     StartTrack(Rain, bRain);
+}
+
+void APillowStarsPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    CancelRecordingLoad();
+    Super::EndPlay(EndPlayReason);
 }
 
 void APillowStarsPawn::Tick(float DeltaSeconds)
@@ -322,8 +336,13 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
             TrackingOrientation = TrackingToWorld.TransformRotation(TrackingOrientation);
         }
     }
+    const bool bWasBedsideViewValid = bBedsideViewValid;
     bBedsideViewValid = bViewValid
         && (!(IsPlacingCompanion() || ConfirmedBedsideSeat || bUsingXRBedSeat) || RefreshBedsideTrackingReference(*Hmd, Now));
+    if (bBedsideViewValid != bWasBedsideViewValid && IsPlacingCompanion())
+    {
+        Panel->RequestRenderUpdate();
+    }
     if (!bXRHasFocus)
     {
         CancelPanelShortcut();
@@ -374,12 +393,12 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     {
         EndSession();
     }
-    if (bDragging)
+    if (Panel->IsVisible())
     {
         const int32 SecondsLeft = GetTimerSeconds(Now);
-        if (DragTimerSeconds != SecondsLeft)
+        if (PresentedTimerSeconds != SecondsLeft)
         {
-            DragTimerSeconds = SecondsLeft;
+            PresentedTimerSeconds = SecondsLeft;
             Panel->RequestRenderUpdate();
         }
     }
@@ -473,6 +492,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         bool bTracked = false;
         bool bFromHand = false;
         bool bFromControllerAim = false;
+        bool bOnCompanion = false;
         EPanelPress Pressed = EPanelPress::None;
     };
 
@@ -528,7 +548,10 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         bool bPinchPressed = false;
 
         FXRHandTrackingState Tracking;
-        UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
+        if (bViewValid)
+        {
+            UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
+        }
         const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
         const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
         const bool bHandTracked = bViewValid && UPillowStarsTrackedHand::HasTrackedJoints(Tracking, UnitsPerCentimeter);
@@ -643,12 +666,13 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
             HandInput.CompanionContact = {};
         }
 
-        const bool bOnCompanion = Ray.bTracked && TraceCompanion(Ray.Origin, Ray.Direction, PointerReach).IsValid();
-        if (bOnCompanion && (bPinchPressed || bTriggerPressed))
+        Ray.bOnCompanion = CapturedHand == INDEX_NONE && Ray.bTracked
+            && TraceCompanion(Ray.Origin, Ray.Direction, PointerReach).IsValid();
+        if (Ray.bOnCompanion && (bPinchPressed || bTriggerPressed))
         {
             HandInput.RevealAt = 0.0;
         }
-        if (!bPanelVisible && !bOnCompanion && (bTriggerPressed || (HandInput.RevealAt > 0.0 && Now >= HandInput.RevealAt)))
+        if (!bPanelVisible && !Ray.bOnCompanion && (bTriggerPressed || (HandInput.RevealAt > 0.0 && Now >= HandInput.RevealAt)))
         {
             HandInput.RevealAt = 0.0;
             bRevealPanel = true;
@@ -712,8 +736,8 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         const auto AimsAtControl = [this, &Rays, bPanelVisible](int32 Hand)
         {
             const FHandRay& Candidate = Rays[Hand];
-            return Candidate.bTracked && ((bPanelVisible && TracePanel(Candidate.Origin, Candidate.Direction).bOnPanel)
-                || TraceCompanion(Candidate.Origin, Candidate.Direction, PointerReach).IsValid());
+            return Candidate.bTracked && (Candidate.bOnCompanion
+                || (bPanelVisible && TracePanel(Candidate.Origin, Candidate.Direction, false).bOnPanel));
         };
         if (Rays[OtherHand].bTracked && (!Rays[AimingHand].bTracked
             || (!IsPlacingCompanion() && !AimsAtControl(AimingHand) && AimsAtControl(OtherHand))))
@@ -804,6 +828,15 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose, bool bImmediateGrab,
     const FVector2D& PanelStick)
 {
+    const EPillowControl PreviousHover = HoveredControl;
+    const EPillowControl PreviousPress = PressedControl;
+    ON_SCOPE_EXIT
+    {
+        if (Panel->IsVisible() && (HoveredControl != PreviousHover || PressedControl != PreviousPress))
+        {
+            Panel->RequestRenderUpdate();
+        }
+    };
     FPanelHit Hit = Panel->IsVisible() && (!bDragging || bReleased) ? TracePanel(Origin, Direction) : FPanelHit{};
     const FCompanionHit CompanionHit = !bImmediateGrab && !bPanelPressActive
         ? TraceCompanion(Origin, Direction, Hit.bOnPanel ? Hit.Distance : PointerReach) : FCompanionHit{};
@@ -838,13 +871,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         PointerBeam->SetVisibility(bShowBeam && CompanionHit.IsValid());
         if (CompanionHit.IsValid())
         {
-            const FVector TowardView = (View->GetComponentLocation() - CompanionHit.Point).GetSafeNormal();
-            PointerDot->SetWorldLocation(CompanionHit.Point + TowardView * 0.9);
-            PointerDot->SetWorldScale3D(FVector(0.015));
-            PointerMaterial->SetVectorParameterValue(TintParameter, PointerTargetTint);
-            const FVector Start = Origin + Direction * 6.0;
-            PointerBeam->SetWorldLocationAndRotation((Start + CompanionHit.Point) * 0.5, Direction.Rotation());
-            PointerBeam->SetWorldScale3D(FVector(FVector::Distance(Start, CompanionHit.Point) / 100.0, 0.0026, 0.0026));
+            DrawPointer(Origin, Direction, CompanionHit.Point, 0.015, true, bShowBeam);
         }
         return;
     }
@@ -1044,18 +1071,27 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
     const FVector RayEnd = Origin + Direction * (bDragging ? GrabDistance : 165.0);
     const FVector PanelEnd = Hit.bOnPanel || (bSliding && Hit.bOnPlane) ? Hit.Point : RayEnd;
     const FVector End = bSeatTargeted ? CandidateEdge : PanelEnd;
-    const FVector TowardView = (View->GetComponentLocation() - End).GetSafeNormal();
     const bool bTargeted = bSeatTargeted || Hit.Control != EPillowControl::None || bDragging || (bSliding && !bReleased);
-    PointerDot->SetWorldLocation(End + TowardView * 0.9);
-    PointerDot->SetWorldScale3D(FVector(bSeatTargeted ? 0.027 : (bTargeted ? 0.015 : 0.009)));
-    PointerMaterial->SetVectorParameterValue(TintParameter, bTargeted ? PointerTargetTint : PointerIdleTint);
+    DrawPointer(Origin, Direction, End, bSeatTargeted ? 0.027 : (bTargeted ? 0.015 : 0.009), bTargeted, bShowBeam);
+}
+
+void APillowStarsPawn::DrawPointer(const FVector& Origin, const FVector& Direction, const FVector& End,
+    double DotScale, bool bTargeted, bool bShowBeam)
+{
+    const FVector TowardView = (View->GetComponentLocation() - End).GetSafeNormal();
+    PointerDot->SetWorldTransform(FTransform(FQuat::Identity, End + TowardView * 0.9, FVector(DotScale)));
+    if (bPointerHighlighted != bTargeted)
+    {
+        bPointerHighlighted = bTargeted;
+        PointerMaterial->SetVectorParameterValue(TintParameter, bTargeted ? PointerTargetTint : PointerIdleTint);
+    }
 
     if (bShowBeam)
     {
         const FVector Start = Origin + Direction * 6.0;
         const double Length = FVector::Distance(Start, End);
-        PointerBeam->SetWorldLocationAndRotation((Start + End) * 0.5, Direction.Rotation());
-        PointerBeam->SetWorldScale3D(FVector(Length / 100.0, 0.0026, 0.0026));
+        PointerBeam->SetWorldTransform(FTransform(Direction.Rotation(), (Start + End) * 0.5,
+            FVector(Length / 100.0, 0.0026, 0.0026)));
     }
 }
 
@@ -1066,9 +1102,6 @@ void APillowStarsPawn::SetPanelDragging(bool bActive)
         return;
     }
     bDragging = bActive;
-    // During the grab the quad moves each frame. Only changing content needs a new Slate texture.
-    Panel->SetManuallyRedraw(bActive);
-    DragTimerSeconds = bActive ? GetTimerSeconds(FPlatformTime::Seconds()) : 0;
     Panel->RequestRenderUpdate();
 }
 
@@ -1103,6 +1136,7 @@ void APillowStarsPawn::CancelPanelPointer()
     bCompanionPressActive = false;
     PressedCompanionTarget = {};
     CompanionDialogue->SetHovered(EPillowCompanionDirective::None);
+    const bool bPointerStateChanged = HoveredControl != EPillowControl::None || PressedControl != EPillowControl::None;
     HoveredControl = EPillowControl::None;
     PressedControl = EPillowControl::None;
     bPanelPressActive = false;
@@ -1113,6 +1147,10 @@ void APillowStarsPawn::CancelPanelPointer()
     bCapturedAimRay = false;
     PointerDot->SetVisibility(false);
     PointerBeam->SetVisibility(false);
+    if (bPointerStateChanged && Panel->IsVisible())
+    {
+        Panel->RequestRenderUpdate();
+    }
 }
 
 void APillowStarsPawn::SetBedsideTargetReady(bool bReady)
@@ -1478,7 +1516,6 @@ void APillowStarsPawn::SynchronizeMode()
     // The OS 6 simulator composites its room under this dimmer, behind the virtual sky and panel.
     const bool bUseRoomDimmer = bAlphaPassthrough || (bNativePassthrough && bOS6Preview);
     RoomShade->SetMaterial(0, bUseRoomDimmer && TranslucentShade ? TranslucentShade : PreviewShade);
-    RoomShade->SetVisibility(!bNativePassthrough || bOS6Preview);
     Sky->SetSkyVisibility(IsStarMode(), bConstellations);
     Atmosphere->Show(Scene == EPillowScene::Rain, Scene == EPillowScene::Moon);
     ApplyEnvironmentBrightness();
@@ -1496,11 +1533,13 @@ void APillowStarsPawn::SynchronizeMode()
 void APillowStarsPawn::ApplyEnvironmentBrightness()
 {
     Companion->SetRoomBrightness(Brightness);
+    const bool bUseTranslucentShade = TranslucentShade && RoomShade->GetMaterial(0) == TranslucentShade;
+    RoomShade->SetVisibility((!PassthroughLayer || bOS6Preview) && (!bUseTranslucentShade || Brightness < 1.0f));
     const bool bCool = Scene == EPillowScene::Rain || Scene == EPillowScene::Moon;
     const float Preview = FMath::Lerp(0.0025f, 0.014f, Brightness);
     PreviewShade->SetVectorParameterValue(TintParameter, FLinearColor(Preview * (bCool ? 0.82f : 1.0f),
         Preview, Preview * (bCool ? 1.14f : 1.0f)));
-    if (TranslucentShade)
+    if (bUseTranslucentShade)
     {
         TranslucentShade->SetScalarParameterValue(TEXT("Shade"), 1.0f - Brightness);
     }
@@ -1558,16 +1597,16 @@ void APillowStarsPawn::StartTrack(UAudioComponent* Track, bool bEnabled)
         Track->SetVolumeMultiplier(Volume);
         if (Track->IsPlaying())
         {
-            Track->AdjustVolume(0.45f, 1.0f);
+            Track->AdjustVolume(0.45f, 1.0f, EAudioFaderCurve::SCurve);
         }
         else
         {
-            Track->FadeIn(1.4f, 1.0f);
+            Track->FadeIn(1.4f, 1.0f, 0.0f, EAudioFaderCurve::SCurve);
         }
     }
     else if (Track->IsPlaying())
     {
-        Track->FadeOut(0.85f, 0.0f);
+        Track->FadeOut(0.85f, 0.0f, EAudioFaderCurve::SCurve);
     }
 }
 
@@ -2276,10 +2315,75 @@ void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
 void APillowStarsPawn::ToggleRecording(EPillowControl Control)
 {
     LeaveGoodnight();
+    const EPillowControl PreviousRecording = ActiveRecording;
     ActiveRecording = ActiveRecording == Control ? EPillowControl::None : Control;
+    CancelRecordingLoad();
+
     for (int32 Index = 0; Index < Recordings.Num(); ++Index)
     {
-        StartTrack(Recordings[Index], AmbienceRecordings[Index].Control == ActiveRecording);
+        UAudioComponent* Recording = Recordings[Index];
+        const FRecording& Ambience = AmbienceRecordings[Index];
+        if (Ambience.Control == PreviousRecording)
+        {
+            StartTrack(Recording, false);
+            ReleaseStoppedRecording(Recording, Index);
+        }
+        if (Ambience.Control == ActiveRecording)
+        {
+            if (Recording->Sound)
+            {
+                StartTrack(Recording, true);
+                continue;
+            }
+
+            const FSoftObjectPath Path(SoundAssetPath(Ambience.Asset));
+            PendingRecordingLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
+                FStreamableDelegate::CreateUObject(this, &APillowStarsPawn::FinishLoadingRecording, Index, Path));
+            if (!PendingRecordingLoad)
+            {
+                FinishLoadingRecording(Index, Path);
+            }
+        }
+    }
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::CancelRecordingLoad()
+{
+    if (PendingRecordingLoad)
+    {
+        PendingRecordingLoad->CancelHandle();
+        PendingRecordingLoad.Reset();
+    }
+}
+
+void APillowStarsPawn::FinishLoadingRecording(int32 Index, FSoftObjectPath Path)
+{
+    if (bEnding || AmbienceRecordings[Index].Control != ActiveRecording)
+    {
+        return;
+    }
+
+    if (USoundWave* Sound = Cast<USoundWave>(Path.ResolveObject()))
+    {
+        UAudioComponent* Recording = Recordings[Index];
+        Recording->SetSound(Sound);
+        StartTrack(Recording, true);
+    }
+    else
+    {
+        ActiveRecording = EPillowControl::None;
+        Panel->RequestRenderUpdate();
+        UE_LOG(LogPillowPanel, Warning, TEXT("Could not load ambience %s."), *Path.ToString());
+    }
+    PendingRecordingLoad.Reset();
+}
+
+void APillowStarsPawn::ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index)
+{
+    if (AmbienceRecordings[Index].Control != ActiveRecording && Recording->Sound && !Recording->IsPlaying())
+    {
+        Recording->SetSound(nullptr);
     }
 }
 
@@ -2376,6 +2480,7 @@ void APillowStarsPawn::EndSession()
     bNoise = false;
     bRain = false;
     ActiveRecording = EPillowControl::None;
+    CancelRecordingLoad();
     TimerMinutes = 0;
     TimerDeadline = 0.0;
     FadeDeadline = FPlatformTime::Seconds() + GoodnightFadeSeconds;
@@ -2383,15 +2488,17 @@ void APillowStarsPawn::EndSession()
     {
         if (Track->IsPlaying())
         {
-            Track->FadeOut(GoodnightFadeSeconds, 0.0f);
+            Track->FadeOut(GoodnightFadeSeconds, 0.0f, EAudioFaderCurve::SCurve);
         }
     }
-    for (UAudioComponent* Recording : Recordings)
+    for (int32 Index = 0; Index < Recordings.Num(); ++Index)
     {
+        UAudioComponent* Recording = Recordings[Index];
         if (Recording->IsPlaying())
         {
-            Recording->FadeOut(GoodnightFadeSeconds, 0.0f);
+            Recording->FadeOut(GoodnightFadeSeconds, 0.0f, EAudioFaderCurve::SCurve);
         }
+        ReleaseStoppedRecording(Recording, Index);
     }
 }
 

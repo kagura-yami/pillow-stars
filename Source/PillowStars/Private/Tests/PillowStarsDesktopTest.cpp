@@ -31,6 +31,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/Parse.h"
+#include "Sound/SoundBase.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/SWidget.h"
 
@@ -351,12 +352,25 @@ struct FPillowStarsPanelTestAccess
         return Pawn.PointerDot->IsVisible() && Pawn.PointerBeam->IsVisible();
     }
 
-    static bool HasRecordings(const APillowStarsPawn& Pawn)
+    static bool RecordingsStartUnloaded(const APillowStarsPawn& Pawn)
     {
         return Pawn.Recordings.Num() == 5 && Algo::AllOf(Pawn.Recordings, [](const UAudioComponent* Recording)
         {
-            return Recording && Recording->Sound;
+            return Recording && !Recording->Sound;
         });
+    }
+
+    static bool OnlyCampfireLoaded(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.Recordings.Num() == 5 && Pawn.Recordings.Last()->Sound
+            && Pawn.Recordings.Last()->Sound->GetFName() == TEXT("S_Campfire")
+            && Algo::AllOf(MakeArrayView(Pawn.Recordings.GetData(), Pawn.Recordings.Num() - 1),
+                [](const UAudioComponent* Recording) { return !Recording->Sound; });
+    }
+
+    static bool IsLoadingRecording(const APillowStarsPawn& Pawn)
+    {
+        return Pawn.PendingRecordingLoad.IsValid();
     }
 
     static bool HasUnfilteredRoom(APillowStarsPawn& Pawn, float ExpectedTransmission)
@@ -1027,7 +1041,8 @@ bool FCheckDesktopSession::Update()
         PanelTest::Point(*Pawn, Origin, Dragged, false, true);
         const FVector After = Panel->GetComponentLocation();
         Check->TestTrue(TEXT("Holding the handle moves the panel along the tracked ray"), FVector::Distance(Before, After) > 28.0);
-        Check->TestFalse(TEXT("Releasing the handle restores live control painting"), Panel->GetManuallyRedraw());
+        Check->TestTrue(TEXT("Releasing the handle clears its press while retaining event-driven redraw"),
+            Panel->GetManuallyRedraw() && !Pawn->IsControlPressed(EPillowControl::Move));
         PanelTest::Point(*Pawn, Origin, Away);
         Check->TestTrue(TEXT("The panel stays put once the grab has been released"), Panel->GetComponentLocation().Equals(After));
         const FVector MovedNoise = PanelTest::Center(*Pawn, EPillowControl::Noise);
@@ -1255,7 +1270,7 @@ bool FCheckDesktopSession::Update()
         const FVector Origin = Player->PlayerCameraManager->GetCameraLocation() + FVector(12.0, 12.0, -30.0);
         PanelTest::Click(*Pawn, Origin, EPillowControl::Stars);
         Check->TestTrue(TEXT("Star preset can be restored from moon mode"), Pawn->IsStarMode());
-        Check->TestTrue(TEXT("All recorded ambience assets are loaded"), PanelTest::HasRecordings(*Pawn));
+        Check->TestTrue(TEXT("Optional ambience stays unloaded until selected"), PanelTest::RecordingsStartUnloaded(*Pawn));
         PanelTest::Click(*Pawn, Origin, EPillowControl::Ocean);
         Check->TestTrue(TEXT("Ocean ambience can be selected"), Pawn->IsControlSelected(EPillowControl::Ocean));
         PanelTest::Click(*Pawn, Origin, EPillowControl::Brook);
@@ -1294,6 +1309,21 @@ bool FCheckDesktopSession::Update()
         Pawn->ToggleCompanion();
         Check->TestTrue(TEXT("The seated preview is available for placement and occlusion checks"), PanelTest::HasPlacedCompanion(*Pawn));
         Pawn->TogglePanel();
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, Deadline = 0.0]() mutable
+    {
+        using PanelTest = FPillowStarsPanelTestAccess;
+        const double Now = FPlatformTime::Seconds();
+        if (Deadline == 0.0)
+        {
+            Deadline = Now + 3.0;
+        }
+        if (PanelTest::IsLoadingRecording(*Pawn) && Now < Deadline)
+        {
+            return false;
+        }
+        Check->TestTrue(TEXT("Rapid ambience changes load only the final selected recording"), PanelTest::OnlyCampfireLoaded(*Pawn));
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.2f));

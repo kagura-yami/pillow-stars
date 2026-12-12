@@ -22,17 +22,23 @@ public:
 private:
     struct FRainDrop
     {
-        FVector Position;
+        FVector Start;
+        FQuat Rotation;
+        double Phase;
         double Speed;
         double Length;
+        double Width;
     };
+
+    void UpdateRainTransforms(float DeltaSeconds);
 
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Rain;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Moon;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> MoonDisc;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MoonMaterial;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MoonDiscMaterial;
     TArray<FRainDrop> Drops;
     TArray<FTransform> RainTransforms;
-    float RainTime = 0.0f;
     float DetailScale = 1.0f;
 };

@@ -16,7 +16,6 @@ constexpr float StarQuadPadding = 3.5f;
 constexpr int32 TailSegments = 6;
 const FName Starlight(TEXT("Starlight"));
 const FName StarFade(TEXT("StarFade"));
-const FName Tint(TEXT("Tint"));
 
 // A fixed winter observing preset. The south-facing sky is turned toward Orion at startup.
 FVector ToLocalHorizon(double RightAscension, double Declination)
@@ -45,18 +44,23 @@ constexpr int32 ConstellationEdges[][2] = {
     {746, 3179}, {3179, 4427}, {4427, 6686}, {6686, 8886},
     {54061, 53910}, {53910, 58001}, {58001, 59774}, {59774, 54061},
     {59774, 62956}, {62956, 65378}, {65378, 67301},
+    // Auriga and the outline through Mirfak in Perseus.
+    {24608, 28360}, {28360, 28380}, {28380, 25428}, {25428, 23015}, {23015, 24608},
+    {13268, 14328}, {14328, 15863}, {15863, 17358}, {17358, 18532}, {18532, 18614}, {15863, 14576},
+    // Winter Triangle: Betelgeuse, Sirius and Procyon.
+    {27989, 32349}, {32349, 37279}, {37279, 27989},
 };
 
 FTransform TracePlane(const FVector& From, const FVector& To, double Width)
 {
     const FVector Center = (From + To) * 0.5;
-    return FTransform(FRotationMatrix::MakeFromXZ(To - From, -Center).Rotator(), Center,
+    return FTransform(FRotationMatrix::MakeFromXZ(To - From, -Center).ToQuat(), Center,
         FVector(FVector::Distance(From, To) / 100.0, Width / 100.0, 1.0));
 }
 
-FVector AlongArc(const FVector& Tangent, double Angle)
+FVector AlongArc(const FVector& Radiant, const FVector& Tangent, double Angle)
 {
-    return GeminidRadiant * FMath::Cos(Angle) + Tangent * FMath::Sin(Angle);
+    return Radiant * FMath::Cos(Angle) + Tangent * FMath::Sin(Angle);
 }
 }
 
@@ -67,9 +71,8 @@ void UPillowStarsSky::Build()
     UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
     UMaterialInterface* Stars = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_CelestialStars.M_CelestialStars"));
     UMaterialInterface* Disc = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Stars.M_Stars"));
-    UMaterialInterface* Flat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Tint.M_Tint"));
     TArray<FString> Rows;
-    if (!Plane || !Stars || !Disc || !Flat
+    if (!Plane || !Stars || !Disc
         || !FFileHelper::LoadFileToStringArray(Rows, *(FPaths::ProjectContentDir() / TEXT("Sky/BrightStars.csv"))))
     {
         UE_LOG(LogTemp, Error, TEXT("Pillow Stars: the local sky catalog or one of its materials could not be loaded."));
@@ -107,9 +110,9 @@ void UPillowStarsSky::Build()
             FVector(Size * StarQuadPadding));
     }
 
-    const auto AddBatch = [this, Plane](UMaterialInstanceDynamic* Material, const TArray<FTransform>& Transforms)
+    const auto AddBatch = [this, Plane](UMaterialInstanceDynamic* Material, const TArray<FTransform>& Transforms, FName Name = NAME_None)
     {
-        UInstancedStaticMeshComponent* Batch = NewObject<UInstancedStaticMeshComponent>(GetOwner());
+        UInstancedStaticMeshComponent* Batch = NewObject<UInstancedStaticMeshComponent>(GetOwner(), Name);
         Batch->SetupAttachment(this);
         Batch->SetStaticMesh(Plane);
         Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -146,23 +149,23 @@ void UPillowStarsSky::Build()
     }
     UMaterialInstanceDynamic* GuideMaterial = UMaterialInstanceDynamic::Create(Disc, this);
     GuideMaterial->SetScalarParameterValue(Starlight, 0.105f);
-    ConstellationLines = AddBatch(GuideMaterial, GuideTransforms);
+    ConstellationLines = AddBatch(GuideMaterial, GuideTransforms, TEXT("ConstellationGuides"));
 
-    for (int32 Segment = 0; Segment <= TailSegments; ++Segment)
-    {
-        const FName Name = Segment == 0 ? FName(TEXT("MeteorHead")) : FName(TEXT("MeteorTail"), Segment);
-        UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(GetOwner(), Name);
-        Mesh->SetupAttachment(this);
-        Mesh->SetStaticMesh(Plane);
-        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Mesh->SetCastShadow(false);
-        Mesh->SetVisibility(false);
-        UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Segment == 0 ? Disc : Flat, Mesh);
-        Mesh->SetMaterial(0, Material);
-        Mesh->RegisterComponent();
-        MeteorSegments.Add(Mesh);
-        MeteorMaterials.Add(Material);
-    }
+    MeteorHeadMaterial = UMaterialInstanceDynamic::Create(Disc, this);
+    MeteorHead = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("MeteorHead"));
+    MeteorHead->SetupAttachment(this);
+    MeteorHead->SetStaticMesh(Plane);
+    MeteorHead->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    MeteorHead->SetCastShadow(false);
+    MeteorHead->SetVisibility(false);
+    MeteorHead->SetMaterial(0, MeteorHeadMaterial);
+    MeteorHead->RegisterComponent();
+
+    MeteorTailMaterial = UMaterialInstanceDynamic::Create(Stars, this);
+    MeteorTailMaterial->SetScalarParameterValue(Starlight, 0.39f);
+    MeteorTailTransforms.Init(FTransform::Identity, TailSegments);
+    MeteorTail = AddBatch(MeteorTailMaterial, MeteorTailTransforms, TEXT("MeteorTail"));
+    MeteorTail->SetVisibility(false);
 
     UE_LOG(LogTemp, Display, TEXT("Pillow Stars: %d catalog stars and %d constellation segments loaded."),
         Directions.Num(), GuideTransforms.Num());
@@ -181,10 +184,7 @@ void UPillowStarsSky::SetSkyVisibility(bool bSkyVisible, bool bShowConstellation
         SetVisibility(bSkyVisible, true);
         if (bSkyVisible)
         {
-            for (UStaticMeshComponent* Segment : MeteorSegments)
-            {
-                Segment->SetVisibility(false);
-            }
+            HideMeteor();
         }
     }
     if (ConstellationLines)
@@ -202,6 +202,7 @@ void UPillowStarsSky::StartShower()
 void UPillowStarsSky::SetSessionFade(float Fade)
 {
     const float Exposure = 0.915f * ExposureScale;
+    SessionFade = Fade;
     LightScale = Exposure * Fade;
     for (int32 Group = 0; Group < StarMaterials.Num(); ++Group)
     {
@@ -225,7 +226,7 @@ void UPillowStarsSky::SetSessionFade(float Fade)
 void UPillowStarsSky::Advance(float DeltaSeconds, const FVector& ViewForward)
 {
     SkyTime += DeltaSeconds;
-    if (MeteorSegments.IsEmpty())
+    if (!IsVisible() || !MeteorHead || !MeteorTail)
     {
         return;
     }
@@ -238,43 +239,43 @@ void UPillowStarsSky::Advance(float DeltaSeconds, const FVector& ViewForward)
             return;
         }
 
-        for (UStaticMeshComponent* Segment : MeteorSegments)
-        {
-            Segment->SetVisibility(false);
-        }
+        HideMeteor();
         MeteorDuration = 0.0f;
     }
 
-    if (SkyTime >= NextMeteor)
+    if (SessionFade >= 1.0f && SkyTime >= NextMeteor)
     {
-        if (MeteorsQueued == 0)
+        const bool bShower = MeteorsQueued > 0;
+        SpawnMeteor(ViewForward, bShower);
+        if (bShower)
         {
-            MeteorsQueued = MeteorRandom.RandRange(3, 5);
+            --MeteorsQueued;
         }
-        SpawnMeteor(ViewForward);
-        --MeteorsQueued;
-        NextMeteor = SkyTime + (MeteorsQueued > 0 ? MeteorRandom.FRandRange(1.6f, 2.8f) : MeteorRandom.FRandRange(34.0f, 55.0f));
+        NextMeteor = SkyTime + (MeteorsQueued > 0 ? MeteorRandom.FRandRange(1.6f, 2.8f) : MeteorRandom.FRandRange(31.0f, 53.0f));
     }
 }
 
-void UPillowStarsSky::SpawnMeteor(const FVector& ViewForward)
+void UPillowStarsSky::SpawnMeteor(const FVector& ViewForward, bool bShower)
 {
     const FVector Aim = GetComponentTransform().InverseTransformVectorNoScale(ViewForward).GetSafeNormal();
-    FVector East, North;
-    GeminidRadiant.FindBestAxisVectors(East, North);
+    const FVector Radiant = bShower ? GeminidRadiant : FRotator(MeteorRandom.FRandRange(20.0f, 66.0f),
+        Aim.Rotation().Yaw + MeteorRandom.FRandRange(-65.0f, 65.0f), 0.0).Vector();
+    FVector East;
+    FVector North;
+    Radiant.FindBestAxisVectors(East, North);
     double BestScore = -2.0;
-    for (int32 Candidate = 0; Candidate < 32; ++Candidate)
+    for (int32 Candidate = 0; Candidate < 24; ++Candidate)
     {
         const float Bearing = MeteorRandom.FRandRange(0.0f, 2.0f * PI);
         const FVector Tangent = East * FMath::Cos(Bearing) + North * FMath::Sin(Bearing);
-        const double Start = FMath::DegreesToRadians(MeteorRandom.FRandRange(12.0f, 62.0f));
-        const double Travel = FMath::DegreesToRadians(MeteorRandom.FRandRange(6.5f, 14.0f));
-        if (AlongArc(Tangent, Start + Travel).Z <= 0.06 || AlongArc(Tangent, Start).Z <= 0.06)
+        const double Start = FMath::DegreesToRadians(MeteorRandom.FRandRange(12.0f, bShower ? 62.0f : 32.0f));
+        const double Travel = FMath::DegreesToRadians(MeteorRandom.FRandRange(6.5f, bShower ? 14.0f : 10.5f));
+        if (AlongArc(Radiant, Tangent, Start + Travel).Z <= 0.06 || AlongArc(Radiant, Tangent, Start).Z <= 0.06)
         {
             continue;
         }
 
-        const double Score = FVector::DotProduct(AlongArc(Tangent, Start + Travel * 0.55), Aim) + MeteorRandom.FRandRange(0.0f, 0.13f);
+        const double Score = FVector::DotProduct(AlongArc(Radiant, Tangent, Start + Travel * 0.55), Aim) + MeteorRandom.FRandRange(0.0f, 0.13f);
         if (Score > BestScore)
         {
             BestScore = Score;
@@ -286,33 +287,55 @@ void UPillowStarsSky::SpawnMeteor(const FVector& ViewForward)
 
     if (BestScore > -2.0)
     {
+        MeteorRadiant = Radiant;
         MeteorAge = 0.0f;
-        MeteorDuration = MeteorRandom.FRandRange(0.66f, 1.02f);
+        MeteorDuration = MeteorRandom.FRandRange(0.76f, 1.14f);
     }
 }
 
 void UPillowStarsSky::UpdateMeteor()
 {
     const float Progress = MeteorAge / MeteorDuration;
-    const float Glow = FMath::SmoothStep(0.0f, 0.16f, Progress) * (1.0f - FMath::SmoothStep(0.59f, 1.0f, Progress));
+    const float Glow = FMath::SmoothStep(0.0f, 0.16f, Progress)
+        * (1.0f - FMath::SmoothStep(0.59f, 1.0f, Progress)) * LightScale;
     const double Head = MeteorStart + MeteorTravel * Progress;
-    const FVector Direction = AlongArc(MeteorTangent, Head);
-    MeteorSegments[0]->SetRelativeTransform(FTransform(FRotationMatrix::MakeFromZ(-Direction).Rotator(),
-        Direction * (Radius - 26.0), FVector(0.24)));
-    MeteorMaterials[0]->SetScalarParameterValue(Starlight, Glow * 0.60f * LightScale);
-    MeteorSegments[0]->SetVisibility(Glow > 0.02f);
-
     const double Tail = FMath::Min(Head - MeteorStart, FMath::DegreesToRadians(4.8));
-    for (int32 Segment = 1; Segment <= TailSegments; ++Segment)
+    if (Glow <= 0.02f || Tail <= 0.001)
     {
-        const double Fraction = static_cast<double>(Segment) / TailSegments;
-        const double Previous = static_cast<double>(Segment - 1) / TailSegments;
-        const FVector From = AlongArc(MeteorTangent, Head - Tail * Fraction) * (Radius - 24.0);
-        const FVector To = AlongArc(MeteorTangent, Head - Tail * Previous) * (Radius - 24.0);
-        const float Light = Glow * LightScale * FMath::Lerp(0.38f, 0.045f, static_cast<float>(Fraction));
-        const FVector Overlap = (To - From).GetSafeNormal() * 3.0;
-        MeteorSegments[Segment]->SetRelativeTransform(TracePlane(From - Overlap, To, FMath::Lerp(12.0, 3.2, Fraction)));
-        MeteorMaterials[Segment]->SetVectorParameterValue(Tint, FLinearColor(Light * 0.92f, Light, Light));
-        MeteorSegments[Segment]->SetVisibility(Light > 0.014f && Tail > 0.001);
+        HideMeteor();
+        return;
+    }
+
+    const FVector Direction = AlongArc(MeteorRadiant, MeteorTangent, Head);
+    MeteorHead->SetRelativeTransform(FTransform(FRotationMatrix::MakeFromZ(-Direction).ToQuat(),
+        Direction * (Radius - 26.0), FVector(0.24)));
+    MeteorHeadMaterial->SetScalarParameterValue(Starlight, Glow * 0.60f);
+    MeteorHead->SetVisibility(true);
+
+    FVector To = Direction * (Radius - 24.0);
+    for (int32 Segment = 0; Segment < TailSegments; ++Segment)
+    {
+        const double Fraction = static_cast<double>(Segment + 1) / TailSegments;
+        const FVector From = AlongArc(MeteorRadiant, MeteorTangent, Head - Tail * Fraction) * (Radius - 24.0);
+        FTransform Trace = TracePlane(From, To, FMath::Lerp(10.0, 2.1, Fraction));
+        // The feathered disc occupies the middle of its quad. Slight overlap joins the narrow ellipses.
+        Trace.SetScale3D(Trace.GetScale3D() * FVector(4.7, StarQuadPadding, 1.0));
+        MeteorTailTransforms[Segment] = Trace;
+        To = From;
+    }
+    MeteorTail->BatchUpdateInstancesTransforms(0, MeteorTailTransforms, false, true, true);
+    MeteorTailMaterial->SetScalarParameterValue(StarFade, Glow * 0.62f);
+    MeteorTail->SetVisibility(true);
+}
+
+void UPillowStarsSky::HideMeteor()
+{
+    if (MeteorHead)
+    {
+        MeteorHead->SetVisibility(false);
+    }
+    if (MeteorTail)
+    {
+        MeteorTail->SetVisibility(false);
     }
 }

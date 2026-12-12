@@ -25,19 +25,25 @@ public:
     void StartShower();
 
 private:
-    void SpawnMeteor(const FVector& ViewForward);
+    void SpawnMeteor(const FVector& ViewForward, bool bShower);
     void UpdateMeteor();
+    void HideMeteor();
 
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> StarMaterials;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> ConstellationLines;
-    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> MeteorSegments;
-    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> MeteorMaterials;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> MeteorHead;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> MeteorTail;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MeteorHeadMaterial;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MeteorTailMaterial;
 
+    TArray<FTransform> MeteorTailTransforms;
     FRandomStream MeteorRandom{73819};
+    FVector MeteorRadiant = FVector::ZeroVector;
     FVector MeteorTangent = FVector::ZeroVector;
     float SkyTime = 0.0f;
     float LightScale = 1.0f;
     float ExposureScale = 1.0f;
+    float SessionFade = 1.0f;
     float NextMeteor = 18.0f;
     float MeteorAge = 0.0f;
     float MeteorDuration = 0.0f;

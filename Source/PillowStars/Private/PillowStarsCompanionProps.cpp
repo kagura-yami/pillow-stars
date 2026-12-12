@@ -285,16 +285,19 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
         return;
     }
 
-    const FVector Across = (RightHand - LeftHand).GetSafeNormal2D();
     const bool bShowBook = Book && Book->GetStaticMesh() && bReading && !bSleeping && Brightness > UE_KINDA_SMALL_NUMBER
         && !Head.ContainsNaN() && !LeftHand.ContainsNaN() && !RightHand.ContainsNaN()
         && FVector::DistSquared2D(LeftHand, RightHand) > FMath::Square(7.0);
     if (Book)
     {
-        Book->SetVisibility(bShowBook);
+        if (Book->IsVisible() != bShowBook)
+        {
+            Book->SetVisibility(bShowBook);
+        }
         if (bShowBook)
         {
             const FVector Mid = (LeftHand + RightHand) * 0.5;
+            const FVector Across = (RightHand - LeftHand).GetSafeNormal2D();
             const FVector TowardHead = (Head - Mid).GetSafeNormal2D();
             const FVector Normal = (FVector::UpVector + 0.25 * TowardHead).GetSafeNormal();
             const FQuat Facing = FRotationMatrix::MakeFromZY(Normal, Across).ToQuat();
@@ -358,7 +361,10 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
             + TowardViewer * 3.0;
         const FVector Facing = (Viewer - BubblePosition).GetSafeNormal(UE_SMALL_NUMBER, GetForwardVector());
         SleepBubble->SetWorldLocationAndRotation(BubblePosition, FRotationMatrix::MakeFromXY(Facing, Side).ToQuat());
-        SleepBubble->SetVisibility(true);
+        if (bStarting)
+        {
+            SleepBubble->SetVisibility(true);
+        }
         RedrawSeconds += DeltaSeconds;
         if (bStarting || RedrawSeconds > 0.085f)
         {
@@ -370,7 +376,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
             SleepBreath->SetWorldLocation(Head);
         }
     }
-    else
+    else if (SleepBubble->IsVisible())
     {
         SleepBubble->SetVisibility(false);
         SleepSeconds = 0.0f;

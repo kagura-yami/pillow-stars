@@ -84,6 +84,7 @@ public:
     virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
     void FindContactBones();
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
+    bool GetActivityHead(FVector& Head) const;
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
         bool bTransitioning, bool bLying);
@@ -157,6 +158,8 @@ private:
     TArray<TArray<int32>> Subtrees;
     FLimb Legs[2];
     FLimb Arms[2];
+    int32 IndexFingerBones[2]{INDEX_NONE, INDEX_NONE};
+    int32 LittleFingerBones[2]{INDEX_NONE, INDEX_NONE};
     FVector ShoeOffsets[2][2]{};
     FWalkFootPlant WalkPlants[2];
     double WalkHipDrop = 0.0;
@@ -173,6 +176,7 @@ private:
     bool bBodySolvePending = false;
     bool bProtectSupport = false;
     bool bBodyLying = false;
+    bool bHandPressureActive = false;
 };
 
 UCLASS()
@@ -314,6 +318,8 @@ private:
     FVector ActivityViewDirection = FVector::ZeroVector;
     float SmileWeight = 0.0f;
     float SmileTarget = 0.0f;
+    float AppliedSmile = -1.0f;
+    float AppliedBlink = -1.0f;
     EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;
@@ -321,6 +327,7 @@ private:
     bool bConversing = false;
     bool bWasConversing = false;
     bool bUserNearby = false;
+    bool bLookingAtRoom = false;
     bool bAnnounceSeatInvitation = false;
     bool bWindDownAnnounced = false;
     bool bReclineRequested = false;
