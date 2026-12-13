@@ -627,13 +627,16 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         const FLimb& Arm = Arms[Side];
         const double Sign = Side == 0 ? -1.0 : 1.0;
         const FVector Shoulder = Standing[Arm.Upper].GetLocation();
-        const double Swing = 6.2 * FMath::Sin(Step.StepPhase - 0.26) * Stride * Sign;
+        const double Swing = 6.2 * FMath::Sin(Step.StepPhase - 0.42) * Stride * Sign;
+        const double Follow = FMath::Sin(Step.StepPhase - 0.87) * Stride * Sign;
         // Keep the wrists clear of the skirt as the gait releases. The
         // outside hand trails the shoulders through the change of direction.
-        const double ReachForward = 5.2 + Swing + Sign * 0.18 * Step.TurnLead;
+        const double ReachForward = 5.2 + Swing + Sign * 0.18 * Step.TurnLead + 1.8 * Follow;
+        const FVector RestElbow = Standing[Arm.Lower].GetLocation();
+        const double Length = FVector::Distance(Shoulder, RestElbow) + FVector::Distance(RestElbow, Standing[Arm.End].GetLocation());
         FVector Target = Shoulder + FVector(ReachForward, Sign * (10.7 + 1.35 * Stride),
-            -45.8 + FMath::Max(0.0, ReachForward) * 0.18);
-        FVector HandFacing(0.17 + Swing * 0.013, 0.05 * Sign, -1.0);
+            -0.92 * Length + FMath::Max(0.0, ReachForward) * 0.21);
+        FVector HandFacing(0.19 + Follow * 0.14, 0.05 * Sign + 0.055 * Stride * Sway, -1.0);
         if (Side == Step.DoorHand && Step.DoorHandle.IsSet())
         {
             const FVector Reach = (Handle - Shoulder).GetSafeNormal();
@@ -647,7 +650,9 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
             Target = FMath::Lerp(Target, Shoulder + FVector(20.0, 12.0 + 4.8 * WaveAngle, 6.0), Step.Wave);
             HandFacing = FMath::Lerp(HandFacing, FVector(0.28, 0.31 * WaveAngle, 1.0), Step.Wave);
         }
-        SolveLimb(Standing, Arm, Target, FVector(0.2, Sign, -0.68));
+        const double Reaching = Side == Step.DoorHand && Step.DoorHandle.IsSet() ? Step.Peek : (Side ? Step.Wave : 0.0);
+        const FVector Relaxed(-0.85 + 0.12 * Follow, 0.52 * Sign, -0.28);
+        SolveLimb(Standing, Arm, Target, FMath::Lerp(Relaxed, FVector(0.2, Sign, -0.68), Reaching));
         AimJoint(Standing, Arm.End, Arm.Extension, HandFacing);
     }
 
@@ -694,7 +699,13 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     const FVector Correction = Hip - Pose[HipsIndex].GetLocation();
     for (FTransform& Bone : Pose) { Bone.AddToTranslation(Correction); }
     RotateJoint(Pose, SpineIndex, FRotator(-Sit.Lean * 0.72, 7.5 * BraceSign * Load, 3.5 * BraceSign * Load).Quaternion());
-    RotateJoint(Pose, ChestIndex, FRotator(-Sit.Lean * 0.28, 0, 0).Quaternion());
+    // Look for support just before folding at the hips, then let the
+    // shoulders unload before bringing the head back up.
+    const double Check = FMath::SmoothStep(0.0, 0.19, Step.Sit) * (1.0 - FMath::SmoothStep(0.24, 0.59, Step.Sit));
+    const double Settle = FMath::SmoothStep(0.48, 0.70, Step.Sit) * (1.0 - FMath::SmoothStep(0.73, 1.0, Step.Sit));
+    RotateJoint(Pose, ChestIndex, FRotator(-Sit.Lean * 0.28 + 2.5 * Settle,
+        BraceSign * 3.8 * Check, -BraceSign * 2.5 * Settle).Quaternion());
+    RotateJoint(Pose, HeadIndex, FRotator(-4.5 * Check - 5.0 * Settle, BraceSign * 6.0 * Check, 0.0).Quaternion());
     RotateJoint(Pose, NeckIndex, FRotator(Sit.Lean - Sit.Gaze, 5.0 * BraceSign * Load, -1.2 * BraceSign * Load).Quaternion());
     for (int32 Side = 0; Side < 2; ++Side)
     {
@@ -718,21 +729,26 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
             (Side ? 1.0 : -1.0) * 6.0 * Reach).Quaternion());
         if (Side == Step.BraceSide)
         {
-            const double ReachBack = FMath::SmoothStep(0.04, 0.46, Step.Sit);
-            const double Release = FMath::SmoothStep(0.70, 1.0, Step.Sit);
-            const double Contact = FMath::SmoothStep(0.42, 0.68, Step.Sit);
+            const double ReachBack = FMath::SmoothStep(0.04, 0.49, Step.Sit);
+            const double Release = FMath::SmoothStep(0.61, 0.995, Step.Sit);
+            const double Contact = FMath::SmoothStep(0.38, 0.61, Step.Sit);
             const FVector Rest(5.5, BraceSign * 27.0, 7.0);
             const FVector Aim = FMath::Lerp(Hip + FVector(-7.0, BraceSign * 27.0, -5.0), Rest, Contact);
             const double Weight = ReachBack * (1.0 - Release);
             const FVector Wrist = FMath::Lerp(Pose[Arm.End].GetLocation(), Aim, Weight)
-                + FVector(0, 0, 6.5 * FMath::Sin(PI * Release));
+                + FVector(0.5, BraceSign * 3.3, 5.4) * FMath::Sin(UE_PI * Release);
             const FVector Elbow = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
-            SolveLimb(Pose, Arm, Wrist, FMath::Lerp(Elbow.GetSafeNormal(), FVector(-0.84, BraceSign * 0.58, 0.0), Weight));
+            SolveLimb(Pose, Arm, Wrist, FMath::Lerp(Elbow.GetSafeNormal(), FVector(-0.84, BraceSign * 0.58, 0.0), FMath::Sqrt(Weight)));
             if (Pose.IsValidIndex(Arm.Extension))
             {
                 const FVector Fingers = (Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation()).GetSafeNormal();
                 AimJoint(Pose, Arm.End, Arm.Extension, FMath::Lerp(Fingers, FVector(0.82, 0.41 * BraceSign, -0.37), Weight));
             }
+        }
+        else
+        {
+            RotateJoint(Pose, Arm.Lower, FRotator(5.5 * Load + 4.0 * Settle, 0, 0).Quaternion());
+            RotateJoint(Pose, Arm.End, FRotator(-6.0 * Settle, 3.5 * BraceSign * Load, 0).Quaternion());
         }
     }
 }
@@ -951,19 +967,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         if (Entrance && Pose.Num() == ReferencePose.Num())
         {
             ApplyWalkContacts(Pose, *Entrance);
-            // Recover some of the shoulder travel lost in retargeting. Use
-            // the recorded wrist separation as the phase source so a short
-            // or interrupted stride cannot swing the arms on a separate clock.
-            const double Walking = Entrance->WalkBlend;
-            if (Walking > UE_KINDA_SMALL_NUMBER)
-            {
-                const double Swing = FMath::Clamp((Pose[Arms[0].End].GetLocation().X
-                    - Pose[Arms[1].End].GetLocation().X) * 0.5, -8.5, 8.5) * Walking;
-                RotateJoint(Pose, SpineIndex, FRotator(-3.9 * Walking, 0.36 * Swing, -0.18 * Swing).Quaternion());
-                RotateJoint(Pose, NeckIndex, FRotator(2.6 * Walking, -0.25 * Swing, 0.14 * Swing).Quaternion());
-                RotateJoint(Pose, Arms[0].Upper, FRotator(3.0 * Walking + 0.59 * Swing, 0, 0).Quaternion());
-                RotateJoint(Pose, Arms[1].Upper, FRotator(3.0 * Walking - 0.59 * Swing, 0, 0).Quaternion());
-            }
+            ApplyArmSwing(Pose, *Entrance);
             // Continue the look through braking and the pivot, even when
             // the walking pose has already blended out.
             const double Lead = Entrance->TurnLead;
@@ -1251,6 +1255,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     }
     if (MotionRig)
     {
+        MotionRig->TransferClip = INDEX_NONE;
         MotionRig->BedMirror = MotionRig->BraceWeight = MotionRig->BedShoulderLead = 0.0;
         UAnimSequence* Clip = PoseClips[0];
         SetMotionFrame(Clip, bLieDown ? Clip->GetPlayLength() : 0.0f);
@@ -1621,6 +1626,8 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
     const auto Transfer = PillowMotion::BedTransfer(bForward ? Alpha : 1.0f - Alpha,
         ActiveClip == PoseClips[0], ActiveClip == PoseClips[2]);
     const float ClipAlpha = Transfer.ClipPhase;
+    MotionRig->TransferPhase = ClipAlpha;
+    MotionRig->TransferClip = FMath::Min(static_cast<int32>(CurrentPose), static_cast<int32>(StepPose));
     MotionRig->BedShoulderLead = Transfer.ShoulderLead;
     const float ClipTime = Duration * ClipAlpha;
     SetMotionFrame(ActiveClip, ClipTime);
@@ -1661,6 +1668,7 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
 
     if (SegmentElapsed >= Duration)
     {
+        MotionRig->TransferClip = INDEX_NONE;
         CurrentPose = StepPose;
         StartPoseTransition();
     }

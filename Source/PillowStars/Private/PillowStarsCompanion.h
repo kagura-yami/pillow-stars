@@ -60,6 +60,10 @@ struct FPillowCompanionActivityPose
     FRotator HeadAccent = FRotator::ZeroRotator;
     FRotator EyeAim = FRotator::ZeroRotator;
     double LapShift[2]{};
+    double ShoulderSet[2]{};
+    double ElbowSet[2]{};
+    double WristSet[2]{};
+    double StandingShift = 0.0;
     double Clock = 0.0;
     double CueTime = 0.0;
     double Yawn = 0.0;
@@ -141,6 +145,8 @@ public:
     double GesturePhase = 0.0;
     float ChestBreath = 0.0f;
     double BedMirror = 0.0;
+    double TransferPhase = 0.0;
+    int32 TransferClip = INDEX_NONE;
     double BedShoulderLead = 0.0;
     double BraceWeight = 0.0;
     FVector BraceTarget = FVector::ZeroVector;
@@ -174,6 +180,8 @@ private:
     void SolveLimb(TArray<FTransform>& Pose, const FLimb& Limb, const FVector& Target, const FVector& Pole) const;
     void ApplyEntrance(TArray<FTransform>& Pose);
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
+    void ApplyArmSwing(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step) const;
+    void ApplyTransferFollowThrough(TArray<FTransform>& Pose) const;
     void ApplyBedTransfer(TArray<FTransform>& Pose) const;
     void ApplyPosture(TArray<FTransform>& Pose) const;
     void ApplyGesture(TArray<FTransform>& Pose) const;

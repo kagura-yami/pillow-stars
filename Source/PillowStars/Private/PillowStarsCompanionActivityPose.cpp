@@ -8,11 +8,14 @@ namespace
 // Sample this same path at successive delays along the arm.
 double GreetingBeat(double Time)
 {
-    return FMath::SmoothStep(0.31, 0.60, Time)
-        - 1.77 * FMath::SmoothStep(0.60, 0.89, Time)
-        + 1.42 * FMath::SmoothStep(0.89, 1.14, Time)
-        - 0.91 * FMath::SmoothStep(1.14, 1.37, Time)
-        + 0.26 * FMath::SmoothStep(1.37, 1.62, Time);
+    // Unwind the wrist on the lift, then carry the smaller second beat
+    // slightly past centre. Each reversal has zero angular velocity.
+    return -0.25 * FMath::SmoothStep(0.08, 0.29, Time)
+        + 1.25 * FMath::SmoothStep(0.29, 0.62, Time)
+        - 1.76 * FMath::SmoothStep(0.62, 0.91, Time)
+        + 1.36 * FMath::SmoothStep(0.91, 1.17, Time)
+        - 0.87 * FMath::SmoothStep(1.17, 1.40, Time)
+        + 0.27 * FMath::SmoothStep(1.40, 1.67, Time);
 }
 
 // Transport the original elbow plane as the wrist leaves the lap. Using the final
@@ -47,7 +50,8 @@ double PillowClearance(const FPillowStarsBedOccluder& Pillow, const FVector& Poi
 
 void UPillowStarsCompanionRig::ApplyBedTransfer(TArray<FTransform>& Pose) const
 {
-    if (FMath::Abs(BedShoulderLead) > 0.001 && Pose.IsValidIndex(SpineIndex)
+    const bool bInTransfer = TransferClip != INDEX_NONE && TransferPhase > 0.0 && TransferPhase < 1.0;
+    if ((bInTransfer || FMath::Abs(BedShoulderLead) > 0.001) && Pose.IsValidIndex(SpineIndex)
         && Pose.IsValidIndex(ChestIndex) && Pose.IsValidIndex(NeckIndex) && Pose.IsValidIndex(HipsIndex))
     {
         // Follow the measured shoulder/pelvis separation before mirroring.
@@ -62,17 +66,61 @@ void UPillowStarsCompanionRig::ApplyBedTransfer(TArray<FTransform>& Pose) const
         RotateJoint(Pose, SpineIndex, FQuat(Axis, 0.58 * Lead));
         RotateJoint(Pose, ChestIndex, FQuat(Axis, 0.42 * Lead));
         RotateJoint(Pose, NeckIndex, FQuat(Axis, -0.26 * Lead));
+        if (bInTransfer) { ApplyTransferFollowThrough(Pose); }
         for (int32 Side = 0; Side < 2; ++Side)
         {
             const FLimb& Arm = Arms[Side];
             if (!Arm.IsValid()) { continue; }
             const FVector Target = Hands[Side].GetLocation();
-            const double Hold = 1.0 - FMath::SmoothStep(4.0, 17.0, Target.Z);
+            const double Gather = Side == 1 && TransferClip == 1 ? FMath::SmoothStep(0.0, 0.12, TransferPhase)
+                * (1.0 - FMath::SmoothStep(0.29, 0.49, TransferPhase)) : 0.0;
+            const double Hold = (1.0 - Gather) * (1.0 - FMath::SmoothStep(4.0, 17.0, Target.Z));
             if (Hold <= 0.0) { continue; }
             const FQuat Orientation = FQuat::Slerp(Pose[Arm.End].GetRotation(), Hands[Side].GetRotation(), Hold);
             const FVector Pole = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
             SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), Target, Hold), Pole);
             RotateJoint(Pose, Arm.End, Orientation * Pose[Arm.End].GetRotation().Inverse());
+        }
+        if (TransferClip == 0 && TransferPhase > 0.38)
+        {
+            // Once loaded, turn the elbow out around the planted wrist.
+            // Let the two palms release separately as the back reaches the
+            // bed. Otherwise the final baked palm keys bend the hands back
+            // against the forearms just before they settle by the hips.
+            const double T = TransferPhase;
+            const double End = 1.0 - FMath::SmoothStep(0.975, 1.0, T);
+            for (int32 Side = 0; Side < 2; ++Side)
+            {
+                const FLimb& Arm = Arms[Side];
+                if (!Arm.IsValid()) { continue; }
+                const FVector Shoulder = Pose[Arm.Upper].GetLocation();
+                const FTransform Wrist = Pose[Arm.End];
+                const FVector Hand = Wrist.GetLocation();
+                const double Weight = End * (Side ? FMath::SmoothStep(0.70, 0.90, T) : FMath::SmoothStep(0.45, 0.71, T));
+                if (Weight > 0.0)
+                {
+                    const FVector Elbow = Pose[Arm.Lower].GetLocation();
+                    const FVector Out = Side ? FVector(0.0, 1.0, -0.30)
+                        : FMath::Lerp(FVector(-1.0, 0.08, -0.22), FVector(0.0, -1.0, -0.30), FMath::SmoothStep(0.61, 0.86, T));
+                    SolveLimb(Pose, Arm, Hand, ReachPole(Shoulder, Elbow, Hand, Hand, Out, Weight));
+                    RotateJoint(Pose, Arm.End, Wrist.GetRotation() * Pose[Arm.End].GetRotation().Inverse());
+                }
+
+                const FVector Forearm = (Hand - Pose[Arm.Lower].GetLocation()).GetSafeNormal();
+                const double Plant = Side ? FMath::SmoothStep(0.54, 0.67, T) : 1.0;
+                const double Release = FMath::SmoothStep(0.79, 0.94, T);
+                // Carry the fingertips around with the forearm rather than
+                // twisting against a fixed compass bearing. At a vertical
+                // plant the heel of the palm rolls toward the foot of the bed.
+                const FVector AlongSheet(Forearm.X + (Side ? 0.32 : 0.0), Forearm.Y, 0.0);
+                const FVector Slide = FMath::Lerp(AlongSheet.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector),
+                    FVector(1.0, Side ? 0.14 : -0.14, 0.0), Release);
+                const FVector Fingers = FMath::Lerp(Forearm, Slide, Plant);
+                const FVector Normal = FMath::Lerp(FVector::ForwardVector, FVector::UpVector, Plant);
+                const double Follow = (Side ? FMath::SmoothStep(0.38, 0.47, T) : FMath::SmoothStep(0.38, 0.56, T))
+                    * (1.0 - FMath::SmoothStep(0.924, 1.0, T));
+                AimActivityHand(Pose, Side, Fingers, Normal, Follow);
+            }
         }
     }
     if (BedMirror > UE_KINDA_SMALL_NUMBER && Pose.Num() == MirrorPartners.Num())
@@ -117,22 +165,24 @@ void UPillowStarsCompanionRig::AimActivityHand(TArray<FTransform>& Pose, int32 S
     const FVector& FingerDirection, const FVector& Dorsal, double Weight) const
 {
     const FLimb& Arm = Arms[Side];
-    if (!Pose.IsValidIndex(Arm.Extension))
+    if (!Pose.IsValidIndex(Arm.Extension) || !Pose.IsValidIndex(Arm.End) || Weight <= 0.0)
     {
         return;
     }
     const int32 Index = IndexFingerBones[Side];
     const int32 Little = LittleFingerBones[Side];
+    const FVector OriginalForward = Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation();
+    if (OriginalForward.IsNearlyZero() || FingerDirection.IsNearlyZero()) { return; }
     if (!Pose.IsValidIndex(Index) || !Pose.IsValidIndex(Little))
     {
-        AimJoint(Pose, Arm.End, Arm.Extension, FingerDirection);
+        const FQuat Turn = FQuat::FindBetweenVectors(OriginalForward, FingerDirection);
+        RotateJoint(Pose, Arm.End, FQuat::Slerp(FQuat::Identity, Turn, Weight));
         return;
     }
 
     const FVector RestForward = ReferencePose[Arm.Extension].GetLocation() - ReferencePose[Arm.End].GetLocation();
     const FVector RestAcross = ReferencePose[Index].GetLocation() - ReferencePose[Little].GetLocation();
     const double NormalSign = FVector::CrossProduct(RestForward, RestAcross).Z < 0.0 ? -1.0 : 1.0;
-    const FVector OriginalForward = Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation();
     const FVector OriginalAcross = Pose[Index].GetLocation() - Pose[Little].GetLocation();
     const FVector OriginalDorsal = FVector::CrossProduct(OriginalForward, OriginalAcross) * NormalSign;
     const FQuat From = FRotationMatrix::MakeFromXZ(OriginalForward, OriginalDorsal).ToQuat();
@@ -142,6 +192,18 @@ void UPillowStarsCompanionRig::AimActivityHand(TArray<FTransform>& Pose, int32 S
 
 void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
 {
+    const auto RollShoulder = [&](double Raise, double Reach)
+    {
+        // Only move a real clavicle. Some imported armatures attach the
+        // upper arm straight to the chest, which must keep its own pose.
+        static const FName ClavicleName(TEXT("J_Bip_R_Shoulder"));
+        const int32 Joint = Parents[Arms[1].Upper];
+        if (Pose.IsValidIndex(Joint) && GetBoneIndex(ClavicleName) == Joint)
+        {
+            RotateJoint(Pose, Joint, FQuat(FVector::UpVector, -FMath::DegreesToRadians(Reach))
+                * FQuat(FVector::ForwardVector, FMath::DegreesToRadians(Raise)));
+        }
+    };
     if (GestureWave > UE_KINDA_SMALL_NUMBER)
     {
         const FLimb& Arm = Arms[1];
@@ -155,21 +217,26 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
         const double Lift = GestureWave;
         const double Arc = Lift * (1.0 - Lift);
         const double Lowering = FMath::SmoothStep(1.27, 1.62, GesturePhase);
-        const double ShoulderWeight = Lift + (0.42 + 0.20 * Lowering) * Arc;
-        const double ForearmWeight = Lift - (0.16 + 0.21 * Lowering) * Arc;
+        const double ShoulderWeight = Lift + (0.60 + 0.12 * Lowering) * Arc;
+        const double ForearmWeight = Lift - (0.24 + 0.19 * Lowering) * Arc;
         const double Cuff = CuffClearance / 5.5;
         const double Energy = 0.89 + 0.11 * FMath::Sin(ActivityPose.Clock * 0.52);
         const double Beat = GesturePhase + 0.08 * (Energy - 0.89);
-        const double Lead = Energy * GreetingBeat(Beat + 0.07);
+        const double Lead = Energy * GreetingBeat(Beat + 0.085);
         const double Swing = Energy * GreetingBeat(Beat);
-        const double Flick = Energy * GreetingBeat(Beat - 0.07);
+        const double Flick = Energy * GreetingBeat(Beat - 0.078);
         const FVector Upper = (Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation()).GetSafeNormal();
         const FVector Forearm = (Pose[Arm.End].GetLocation() - Pose[Arm.Lower].GetLocation()).GetSafeNormal();
-        const FVector RaisedUpper = FVector(0.30 + 0.075 * Lead - 0.045 * Lowering,
-            0.47 + (0.17 + 0.28 * Lowering) * Arc, -0.88 - 0.03 * Lowering).GetSafeNormal();
+        // Raise the shoulder before the hand leaves the lap. Settle the
+        // shoulder as the first wave ends instead of holding it at its peak.
+        const double Settle = FMath::SmoothStep(0.54, 1.23, Beat);
+        RollShoulder((9.5 - 6.5 * Settle) * Lift + 11.0 * Arc,
+            (6.0 + 2.6 * Lead) * Lift + 10.0 * Arc * (1.0 - Lowering));
+        const FVector RaisedUpper = FVector(0.30 + 0.083 * Lead - 0.075 * Lowering,
+            0.47 + (0.17 + 0.67 * Lowering) * Arc, -0.88 - 0.03 * Lowering).GetSafeNormal();
         const FQuat ShoulderTurn = FQuat::Slerp(FQuat::Identity,
             FQuat::FindBetweenNormals(Upper, RaisedUpper), ShoulderWeight);
-        RotateJoint(Pose, Arm.Upper, ShoulderTurn);
+        AimJoint(Pose, Arm.Upper, Arm.Lower, ShoulderTurn.RotateVector(Upper));
 
         // Keep the wrist over the elbow rather than extending a straight arm.
         // On long sleeves bring the fingers closer to vertical to clear the cuff.
@@ -179,10 +246,10 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
             FQuat::FindBetweenNormals(Forearm, RaisedForearm), ForearmWeight);
         const FVector LiftedForearm = ForearmLift.RotateVector(Forearm);
         AimJoint(Pose, Arm.Lower, Arm.End, LiftedForearm);
-        const double WaveAngle = 3.0 + Cuff + (12.0 - Cuff) * Flick;
+        const double WaveAngle = 3.0 + Cuff + (12.0 - Cuff) * Flick + (6.0 - 18.0 * Lowering) * Arc;
         const FVector Fingers = LiftedForearm.RotateAngleAxis(WaveAngle, FVector::ForwardVector);
         const FVector Dorsal(-1.0, 0.16 * Swing + 0.06, -0.11 * Flick);
-        AimActivityHand(Pose, 1, Fingers, Dorsal, Lift - 0.36 * Arc);
+        AimActivityHand(Pose, 1, Fingers, Dorsal, Lift - (0.55 - 0.76 * Lowering) * Arc);
 
         // The little and ring fingers uncurl last and soften first. Work in the
         // actual hand plane so the curl follows the wrist as the palm turns over.
@@ -194,15 +261,19 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
         const double CurlSign = RestForward.Cross(RestAcross).Z < 0.0 ? -1.0 : 1.0;
         const FVector Across = (Pose[Bases[0]].GetLocation() - Pose[Bases[3]].GetLocation()).GetSafeNormal() * CurlSign;
         if (Across.IsNearlyZero()) { return; }
-        const double Follow = FMath::Abs(Flick - Energy * GreetingBeat(Beat - 0.14));
+        const FVector Fan = Across.Cross(Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation()).GetSafeNormal();
+        if (Fan.IsNearlyZero()) { return; }
         for (int32 Digit = 0; Digit < 4; ++Digit)
         {
             const int32 Base = Bases[Digit];
             if (!Pose.IsValidIndex(Base)) { continue; }
-            const double Open = FMath::SmoothStep(0.24 + 0.032 * Digit, 0.53 + 0.032 * Digit, Beat)
-                * (1.0 - FMath::SmoothStep(1.54 - 0.032 * Digit, 1.91 - 0.032 * Digit, Beat));
-            const double Curl = Lift * (1.0 + Digit * 1.3 + (1.0 - Open) * (8.0 + Digit * 2.5) + 4.5 * Follow);
-            RotateJoint(Pose, Base, FQuat(Across, FMath::DegreesToRadians(Curl)));
+            const double Delay = 0.043 * Digit;
+            const double Open = FMath::SmoothStep(0.19 + Delay, 0.49 + Delay, Beat)
+                * (1.0 - FMath::SmoothStep(1.56 - Delay, 1.89 - Delay, Beat));
+            const double Follow = Flick - Energy * GreetingBeat(Beat - 0.12 - Delay * 0.5);
+            const double Curl = Lift * (1.0 + Digit * 1.3 + (1.0 - Open) * (9.0 + Digit * 2.5) + 5.0 * Follow * Follow);
+            const double Spread = Lift * ((1.5 - Digit) * (3.8 * Open - 1.8) + 1.4 * Follow);
+            RotateJoint(Pose, Base, FQuat(Fan, FMath::DegreesToRadians(Spread)) * FQuat(Across, FMath::DegreesToRadians(Curl)));
             for (const int32 Joint : Subtrees[Base])
             {
                 if (Parents[Joint] == Base)
@@ -241,10 +312,13 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
     const FVector Upper = (Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation()).GetSafeNormal();
     const FVector Lower = (Pose[Arm.End].GetLocation() - Pose[Arm.Lower].GetLocation()).GetSafeNormal();
     const double Arc = Lift * (1.0 - Lift);
-    const FVector RaisedUpper = FVector(0.10, 0.52, 0.85).GetSafeNormal();
-    const FVector RaisedLower = FVector(0.09, -0.22 + 1.8 * Arc, 0.97).GetSafeNormal();
-    RotateJoint(Pose, Arm.Upper, FQuat::Slerp(FQuat::Identity,
-        FQuat::FindBetweenNormals(Upper, RaisedUpper), Lift - 0.15 * Arc));
+    const double Release = FMath::SmoothStep(1.08, 1.58, GesturePhase);
+    RollShoulder(14.0 * Lift + 12.0 * Arc, 3.0 * Lift + 12.0 * Arc * (1.0 - Release));
+    const FVector RaisedUpper = FVector(0.10 + 0.42 * Release * Arc, 0.52, 0.85).GetSafeNormal();
+    const FVector RaisedLower = FVector(0.09, -0.22 + (1.8 - 0.85 * Release) * Arc, 0.97).GetSafeNormal();
+    const FQuat RaiseUpper = FQuat::Slerp(FQuat::Identity,
+        FQuat::FindBetweenNormals(Upper, RaisedUpper), Lift - 0.15 * Arc);
+    AimJoint(Pose, Arm.Upper, Arm.Lower, RaiseUpper.RotateVector(Upper));
     const FQuat RaiseForearm = FQuat::Slerp(FQuat::Identity,
         FQuat::FindBetweenNormals(Lower, RaisedLower), Lift + 0.26 * Arc);
     const FVector Forearm = RaiseForearm.RotateVector(Lower);
@@ -372,22 +446,38 @@ void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) cons
     }
 
     const FTransform& ToWorld = GetComponentTransform();
-    // Let the lower hand rest just below the cheek. Adjust for the actual size of the hand
-    // so a long-fingered avatar does not cover her eyes during the roll.
-    const FLimb& LowerArm = Arms[BedMirror > 0.5 ? 1 : 0];
-    if (Activity.SideSupport > UE_KINDA_SMALL_NUMBER && LowerArm.IsValid() && Pose.IsValidIndex(LowerArm.Extension))
+    // Sweep the lower forearm along the sheet, pivoting about the elbow.
+    // The baked IK has two possible solutions as the wrist crosses in front
+    // of the shoulder. Use one continuous arc for both directions of travel.
+    const int32 SideIndex = BedMirror > 0.5 ? 1 : 0;
+    const FLimb& LowerArm = Arms[SideIndex];
+    const bool bRolling = TransferClip == 1;
+    const double Contact = bRolling ? FMath::SmoothStep(0.18, 0.32, TransferPhase) : Activity.SideSupport;
+    if (Contact > UE_KINDA_SMALL_NUMBER && LowerArm.IsValid() && Pose.IsValidIndex(LowerArm.Extension))
     {
+        const FVector Shoulder = Pose[LowerArm.Upper].GetLocation();
+        const FVector Elbow = Pose[LowerArm.Lower].GetLocation();
         const FVector Wrist = Pose[LowerArm.End].GetLocation();
-        const FVector Head = Pose[HeadIndex].GetLocation();
-        const FVector TowardFeet = (Pose[ChestIndex].GetLocation() - Head).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
-        const FVector Fingers = Pose[LowerArm.Extension].GetLocation() - Wrist;
-        const double Relief = FMath::Clamp(Fingers.Length() * 1.40, 7.0, 10.0);
-        const FVector Goal = Wrist + (TowardFeet * Relief - FVector::UpVector * 4.0) * Activity.SideSupport;
-        const FVector Pole = Pose[LowerArm.Lower].GetLocation() - Pose[LowerArm.Upper].GetLocation();
-        SolveLimb(Pose, LowerArm, Goal, Pole);
-        const FVector Out = FVector::UpVector.Cross(TowardFeet) * (BedMirror > 0.5 ? 1.0 : -1.0);
-        const FVector Flat = (-TowardFeet + Out * 0.58 - FVector::UpVector * 0.045).GetSafeNormal();
-        AimActivityHand(Pose, BedMirror > 0.5 ? 1 : 0, Flat, FVector::UpVector, Activity.SideSupport);
+        const double Sign = SideIndex ? -1.0 : 1.0;
+        const double Arc = bRolling ? FMath::SmoothStep(0.30, 0.84, TransferPhase) : 1.0;
+        const double ElbowHeight = 5.2 + (bRolling ? 3.3 * (1.0 - FMath::SmoothStep(0.30, 0.51, TransferPhase)) : 0.0);
+        const auto Link = [Sign](double Length, double Height, double Yaw)
+        {
+            const double Dz = FMath::Clamp(Height, -0.97 * Length, 0.97 * Length);
+            const double Radius = FMath::Sqrt(FMath::Max(0.0, Length * Length - Dz * Dz));
+            const double Angle = FMath::DegreesToRadians(Sign * Yaw);
+            return FVector(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), Dz);
+        };
+        const FVector Upper = Link(FVector::Distance(Elbow, Shoulder), ElbowHeight - Shoulder.Z, -30.0);
+        const FVector Forearm = Link(FVector::Distance(Wrist, Elbow), 1.5 + 4.1 * Arc + 7.0 * FMath::Sin(UE_PI * Arc),
+            -2.0 - 161.0 * Arc);
+        SolveLimb(Pose, LowerArm, FMath::Lerp(Wrist, Shoulder + Upper + Forearm, Contact),
+            FMath::Lerp(Elbow - Shoulder, Upper, Contact));
+        // Set the palm before the arm bends through 90 degrees, so an
+        // almost-opposite wrist rotation cannot flip the shortest-path blend.
+        const FVector Fingers = Forearm.GetSafeNormal2D() - FVector::RightVector * (0.23 * Sign * Arc)
+            - FVector::UpVector * 0.045;
+        AimActivityHand(Pose, SideIndex, Fingers, FVector::UpVector, Contact);
     }
 
     // Solve contacts after headset and hand reactions, including throughout the roll.

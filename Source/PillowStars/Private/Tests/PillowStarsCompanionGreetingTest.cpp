@@ -59,6 +59,20 @@ bool FPillowCompanionGreetingTest::RunTest(const FString& Parameters)
         ElbowPeak >= 30 && ForearmPeak >= ElbowPeak + 2 && HandPeak >= ForearmPeak + 2);
     TestTrue(TEXT("The wrist moves in depth and the second sweep is softer"),
         Reach.GetSize().X > 1.5 && Return - Echo > 0.15 && Echo > Palm + 0.02);
+    // Hold lift and body time fixed. Only the arm's phase should change.
+    Rig->GestureWave = 0.5;
+    const auto SampleWrist = [&](double Phase)
+    {
+        Rig->GesturePhase = Phase;
+        Rig->RefreshBoneTransforms();
+        return Rig->GetBoneLocation(Wrist);
+    };
+    const FVector Rising = SampleWrist(0.25);
+    const FVector Falling = SampleWrist(1.85);
+    TestTrue(TEXT("The hand takes a different arc back to the lap"),
+        FVector::Distance(Rising, Falling) > 0.65);
+    TestTrue(TEXT("Resampling a gesture does not accumulate offsets"),
+        FVector::Distance(Rising, SampleWrist(0.25)) < 0.02);
     Owner->Destroy();
     return true;
 }

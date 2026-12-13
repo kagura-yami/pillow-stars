@@ -122,6 +122,14 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     bool bWalkContactsOnFloor = true;
     FBox PelvisBounds(ForceInit);
     FBox2D WristBounds(ForceInit);
+    FBox2D FlexionBounds(ForceInit);
+    const auto ElbowFlexion = [Rig](FName Shoulder, FName Elbow, FName Wrist)
+    {
+        const FVector Bend = Rig->GetBoneLocation(Elbow);
+        const FVector Upper = (Bend - Rig->GetBoneLocation(Shoulder)).GetSafeNormal();
+        const FVector Lower = (Rig->GetBoneLocation(Wrist) - Bend).GetSafeNormal();
+        return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Upper | Lower, -1.0, 1.0)));
+    };
     for (int32 Frame = 0; Frame <= 2 * FramesPerCycle; ++Frame)
     {
         const double TravelCm = Travel + CycleCm * Frame / FramesPerCycle;
@@ -138,6 +146,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
             Samples.Add(Sample);
             PelvisBounds += Sample.Pelvis - FVector(TravelCm, 0.0, 0.0);
             WristBounds += Sample.WristSwing;
+            FlexionBounds += FVector2D(ElbowFlexion(LeftShoulder, TEXT("J_Bip_L_LowerArm"), LeftHand),
+                ElbowFlexion(RightShoulder, TEXT("J_Bip_R_LowerArm"), RightHand));
         }
     }
 
@@ -172,6 +182,11 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     const FVector2D WristRange = WristBounds.GetSize();
     TestTrue(FString::Printf(TEXT("The arms swing reciprocally with relaxed amplitude (%.1f, %.1f cm, correlation %.2f)"),
         WristRange.X, WristRange.Y, Reciprocity), WristRange.GetMin() > 4.0 && WristRange.GetMax() < 36.0 && Reciprocity < -0.40);
+
+    // A single rigid arm can still pass the reciprocal wrist travel check.
+    const FVector2D FlexionRange = FlexionBounds.GetSize();
+    TestTrue(FString::Printf(TEXT("Each elbow softens over the stride (%.1f, %.1f degrees of travel)"),
+        FlexionRange.X, FlexionRange.Y), FlexionRange.GetMin() > 4.0 && FlexionRange.GetMax() < 22.0);
 
     const FVector PelvisRange = PelvisBounds.GetSize();
     const double DistanceToSeam = CycleCm * (1.0 - UPillowStarsCompanion::WalkStartPhase) - Travel;

@@ -214,6 +214,10 @@ gh release view "v$Version" --json url,isDraft,assets
 
 重建曲线时，从[来源说明](Content/CompanionCredits/ATTRIBUTION.txt)指定的版本取出 `16_33.bvh`、`86_09.bvh`、`143_18.bvh`、`111_12.bvh`、`111_21.bvh` 放入同一目录，运行 `blender --factory-startup -b -t 2 --python-exit-code 1 --python Scripts/BuildCompanionLibrary.py -- <目录>` 并重新编译。仓库已包含生成的曲线，普通构建无需下载 BVH。
 
+[角色动作](Source/PillowStars/Private/PillowStarsCompanionDynamics.cpp) 从实际步幅计算摆臂相位，肩膀先动，手肘屈伸后手腕再跟上。落座时支撑手先探床，再沿弧线收回。上床和翻身共用原动画的播放进度，坐起时反向经过同一组支点。侧躺时按上臂和前臂的实际长度计算肘腕轨迹，床的另一侧使用镜像。接触反应和枕头高度修正在这之后生效。
+
+`PillowStars.Companion.Entrance` 同时检查落脚、手腕前后摆幅和手肘屈伸。翻身回归在每一帧检查下侧腕部转角与肘部位移。复查动作时，录制表中的 `UpperArm`、`LowerArm`、`Hand` 和 `Middle1` 分别对应肩、肘、腕和中指根部，可以区分整条手臂的摆动和手腕自身的扭转。
+
 用 `.\Scripts\CaptureApproach.ps1 -EngineRoot $EngineRoot` 录制走近、转身和坐下，用 `-ProfileView` 检查侧面支撑。用 `.\Scripts\CaptureCompanion.ps1 -EngineRoot $EngineRoot` 和 `-OppositeSide` 分别检查两侧上床、翻身和入睡。
 
 个人角色从拥有使用授权的 VRM 0 文件导入。先生成维多利亚的参考骨架和动画，再运行 `blender -b --python Scripts/PrepareAvatarRig.py -- <VRM路径> Saved/AvatarRoster/Eku`。其余角色使用 `Lime`、`Chiffon`、`Chocolat` 作为输出目录，之后执行 `ImportLocalAvatars.py`。个人角色位于 Git 忽略的 `Content/PillowStars/LocalAvatars`，可以在编辑器中选择。

@@ -559,7 +559,28 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         }
 
         Companion->TransitionTo(Mattress, EPillowCompanionPose::Prone, {});
-        AdvanceInFrames(122);
+        // Follow the whole turn at 30 Hz. Checking only the two rest poses
+        // misses a wrist half-turn and an elbow pole change in the middle.
+        const FName LowerHand(TEXT("J_Bip_L_Hand"));
+        const FName LowerElbow(TEXT("J_Bip_L_LowerArm"));
+        MotionRig->RefreshBoneTransforms();
+        FQuat PreviousWrist = MotionRig->GetBoneQuaternion(LowerHand);
+        FVector PreviousElbow = MotionRig->GetBoneLocation(LowerElbow);
+        double LargestWristStep = 0.0;
+        double LargestElbowStep = 0.0;
+        for (int32 Frame = 0; Frame < 122; ++Frame)
+        {
+            AdvanceInFrames(1);
+            MotionRig->RefreshBoneTransforms();
+            const FQuat Wrist = MotionRig->GetBoneQuaternion(LowerHand);
+            const FVector Elbow = MotionRig->GetBoneLocation(LowerElbow);
+            LargestWristStep = FMath::Max(LargestWristStep, FMath::RadiansToDegrees(PreviousWrist.AngularDistance(Wrist)));
+            LargestElbowStep = FMath::Max(LargestElbowStep, FVector::Distance(PreviousElbow, Elbow));
+            PreviousWrist = Wrist;
+            PreviousElbow = Elbow;
+        }
+        TestTrue(FString::Printf(TEXT("The lower wrist and elbow roll continuously (%.1f deg, %.2f cm per frame)"),
+            LargestWristStep, LargestElbowStep), LargestWristStep < 30.0 && LargestElbowStep < 4.0);
         TestTrue(TEXT("A turn to prone passes through the side clip"), Companion->IsTransitioningPose());
         AdvanceInFrames(125);
         TestTrue(TEXT("The prone turn finishes on the original mattress anchor"), !Companion->IsTransitioningPose()

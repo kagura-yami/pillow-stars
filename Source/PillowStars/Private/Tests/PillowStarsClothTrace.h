@@ -19,7 +19,9 @@ public:
         const FReferenceSkeleton& Skeleton = Mesh->GetRefSkeleton();
         TArray<FName> Bones{TEXT("J_Bip_C_Hips"), TEXT("J_Bip_L_UpperLeg"), TEXT("J_Bip_R_UpperLeg"),
             TEXT("J_Bip_L_LowerLeg"), TEXT("J_Bip_R_LowerLeg"), TEXT("J_Bip_L_Foot"), TEXT("J_Bip_R_Foot"),
-            TEXT("J_Bip_C_Spine"), TEXT("J_Bip_C_Chest")};
+            TEXT("J_Bip_C_Spine"), TEXT("J_Bip_C_Chest"), TEXT("J_Bip_C_Neck"), TEXT("J_Bip_C_Head"),
+            TEXT("J_Bip_L_UpperArm"), TEXT("J_Bip_R_UpperArm"), TEXT("J_Bip_L_LowerArm"), TEXT("J_Bip_R_LowerArm"),
+            TEXT("J_Bip_L_Hand"), TEXT("J_Bip_R_Hand"), TEXT("J_Bip_L_Middle1"), TEXT("J_Bip_R_Middle1")};
         for (int32 Index = 0; Index < Skeleton.GetNum(); ++Index)
         {
             const FName Bone = Skeleton.GetBoneName(Index);

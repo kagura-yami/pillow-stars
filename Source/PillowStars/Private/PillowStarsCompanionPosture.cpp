@@ -4,6 +4,13 @@
 
 namespace
 {
+bool FeetSettled(const FPillowCompanionEntrancePose& Step)
+{
+    return !Step.bWalking && !Step.DoorHandle && Step.WalkBlend <= 0.0 && Step.TurnWeight <= 0.0
+        && FMath::Abs(Step.TurnLead) < 0.05 && Step.FootLift[0] <= 0.0 && Step.FootLift[1] <= 0.0
+        && Step.Peek <= 0.0 && Step.Wave <= 0.0 && Step.Sit <= 0.0;
+}
+
 struct FReplyPose
 {
     FRotator Ribs = FRotator::ZeroRotator;
@@ -72,7 +79,9 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     FRotator Aim = bLook ? GlanceTarget : FRotator::ZeroRotator;
     FRotator Ribs = FRotator::ZeroRotator, Accent = FRotator::ZeroRotator;
     const bool bAwake = bAutonomous && Routine == EPillowCompanionRoutine::Normal && SessionVisibility > 0.93f;
-    const bool bSocial = bSeated && bAwake && bCanAttend;
+    const bool bPlanted = bStanding && MotionRig->Entrance && FeetSettled(*MotionRig->Entrance);
+    const bool bUpright = bSeated || bPlanted;
+    const bool bSocial = bUpright && bAwake && bCanAttend;
     if (bLookingAtRoom && bLook && RoomLookDuration > 0.0f)
     {
         const double T = 1.0 - GlanceRemaining / RoomLookDuration;
@@ -101,8 +110,9 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     const double Side = Line == EPillowCompanionLine::Invitation
         ? FMath::Sign(GetComponentTransform().InverseTransformPosition(InvitationPoint).Y) : ResponseSide;
     const auto Reply = ReplyAt(Line, DialogueTime * ResponsePace, Side);
-    double Slide[2]{};
-    if (bSeated && bAutonomous)
+    double Slide[2]{}, Shoulder[2]{}, Elbow[2]{}, Wrist[2]{};
+    double Transfer = 0.0;
+    if (bUpright && bAutonomous)
     {
         // Change support once after sitting down, then leave real pauses. An
         // interruption cancels the weight shift instead of resuming mid-move.
@@ -122,10 +132,19 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
                 const double T = ShiftClock / ShiftDuration;
                 const auto Shift = PillowMotion::Settle(T, ShiftSide);
                 const double Release = 1.0 - FMath::SmoothStep(0.78, 1.0, T);
-                Ribs += Shift.Chest * (0.82 * Release);
-                Accent += Shift.Head * (0.70 * Release);
-                // The resting hand readjusts a little after the shoulder.
-                Slide[ShiftSide > 0 ? 0 : 1] = -1.8 * FMath::SmoothStep(0.07, 0.25, T) * Release;
+                Ribs += Shift.Chest * ((bSeated ? 0.82 : 0.36) * Release);
+                Accent += Shift.Head * ((bSeated ? 0.70 : 0.48) * Release);
+                // Unload one arm before bending the elbow and setting the hand
+                // down again. Hold the new position until weight shifts back.
+                const int32 Arm = ShiftSide > 0 ? 0 : 1;
+                const double Support = FMath::SmoothStep(0.01, 0.17, T) * (1.0 - FMath::SmoothStep(0.70, 0.92, T));
+                Shoulder[Arm] = 0.32 * Support + 0.82 * FMath::SmoothStep(0.02, 0.095, T)
+                    * (1.0 - FMath::SmoothStep(0.11, 0.26, T));
+                Shoulder[1 - Arm] = -0.24 * Support;
+                Elbow[Arm] = FMath::SmoothStep(0.06, 0.19, T) * (1.0 - FMath::SmoothStep(0.73, 0.94, T));
+                Wrist[Arm] = FMath::SmoothStep(0.10, 0.26, T) * Release;
+                if (bSeated) { Slide[Arm] = -1.65 * Wrist[Arm]; }
+                else { Transfer = 1.35 * ShiftSide * Support; }
             }
         }
         // The ribcage rises with the existing breath clock even in quiet mode.
@@ -142,7 +161,8 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
         }
         for (int32 I = 0; I < 2; ++I)
         {
-            Slide[I] += FMath::Clamp(-0.28 * Ribs.Pitch + (I ? -0.12 : 0.12) * Ribs.Roll, -0.9, 1.5);
+            if (bRest) { Shoulder[I] += 0.11 * MotionRig->ChestBreath; }
+            if (bSeated) { Slide[I] += FMath::Clamp(-0.28 * Ribs.Pitch + (I ? -0.12 : 0.12) * Ribs.Roll, -0.9, 1.5); }
         }
     }
     const double Stroke = bSeated ? MotionRig->GetCaressWeight() : 0.0;
@@ -163,10 +183,14 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     const FRotator WatchHand(-2.6 * Stroke, 3.1 * Bearing, 0.0);
     Pose.EyeAim = FMath::Lerp(Pose.EyeAim, Eyes + WatchHand, Follow(32.0));
     Pose.HeadAccent = FMath::Lerp(Pose.HeadAccent, Accent, Follow(13.0));
-    Pose.Ribcage = FMath::Lerp(Pose.Ribcage, Ribs, Follow(bSeated ? 6.8 : 15.0));
+    Pose.Ribcage = FMath::Lerp(Pose.Ribcage, Ribs, Follow(bUpright ? 6.8 : 15.0));
+    Pose.StandingShift = bPlanted ? FMath::Lerp(Pose.StandingShift, Transfer, Follow(9.0)) : 0.0;
     for (int32 I = 0; I < 2; ++I)
     {
         Pose.LapShift[I] = FMath::Lerp(Pose.LapShift[I], Slide[I], Follow(bSeated ? 5.6 : 15.0));
+        Pose.ShoulderSet[I] = FMath::Lerp(Pose.ShoulderSet[I], Shoulder[I], Follow(bFree ? 9.0 : 16.0));
+        Pose.ElbowSet[I] = FMath::Lerp(Pose.ElbowSet[I], Elbow[I], Follow(bFree ? 8.0 : 16.0));
+        Pose.WristSet[I] = FMath::Lerp(Pose.WristSet[I], Wrist[I], Follow(bFree ? 6.0 : 16.0));
     }
 }
 
@@ -174,8 +198,23 @@ void UPillowStarsCompanionRig::ApplyPosture(TArray<FTransform>& Pose) const
 {
     const auto& A = ActivityPose;
     if (!Pose.IsValidIndex(SpineIndex) || !Pose.IsValidIndex(ChestIndex) || !Pose.IsValidIndex(NeckIndex)
-        || !Pose.IsValidIndex(HeadIndex) || A.BedSupport > 0.0 || Entrance.IsSet()) { return; }
-    const bool bShift = !A.Ribcage.IsNearlyZero(0.01) || FMath::Abs(A.LapShift[0]) + FMath::Abs(A.LapShift[1]) > 0.01;
+        || !Pose.IsValidIndex(HeadIndex) || A.BedSupport > 0.0 || (Entrance && !FeetSettled(*Entrance))) { return; }
+    if (Entrance && FMath::Abs(A.StandingShift) > 0.001 && Subtrees.IsValidIndex(HipsIndex)
+        && Legs[0].IsValid() && Legs[1].IsValid())
+    {
+        // Keep both ankle transforms in floor space as the pelvis loads one foot.
+        const FVector Offset(0.0, A.StandingShift, -0.14 * FMath::Abs(A.StandingShift));
+        for (int32 Bone : Subtrees[HipsIndex]) { Pose[Bone].AddToTranslation(Offset); }
+        for (const auto& Leg : Legs)
+        {
+            const FTransform Foot = Pose[Leg.End];
+            const FVector Knee = Pose[Leg.Lower].GetLocation() - Pose[Leg.Upper].GetLocation();
+            SolveLimb(Pose, Leg, Foot.GetLocation() - Offset, Knee);
+            RotateJoint(Pose, Leg.End, Foot.GetRotation() * Pose[Leg.End].GetRotation().Inverse());
+        }
+    }
+    const bool bShift = !A.Ribcage.IsNearlyZero(0.01) || FMath::Abs(A.LapShift[0]) + FMath::Abs(A.LapShift[1]) > 0.01
+        || FMath::Abs(A.ShoulderSet[0]) + FMath::Abs(A.ShoulderSet[1]) + A.WristSet[0] + A.WristSet[1] > 0.001;
     if (!bShift && A.HeadAccent.IsNearlyZero(0.01)) { return; }
     if (bShift)
     {
@@ -190,10 +229,29 @@ void UPillowStarsCompanionRig::ApplyPosture(TArray<FTransform>& Pose) const
         {
             const auto& Arm = Arms[I];
             if (!Arm.IsValid()) { continue; }
-            const FVector Elbow = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
-            const FVector Palm = Rest[I].GetLocation() + FVector(A.LapShift[I], 0.0, 0.0);
+            const double Side = I ? 1.0 : -1.0;
+            const int32 Clavicle = Parents[Arm.Upper];
+            if (Pose.IsValidIndex(Clavicle) && Clavicle != ChestIndex && Clavicle != SpineIndex
+                && Arms[1 - I].IsValid() && Clavicle != Parents[Arms[1 - I].Upper])
+            {
+                RotateJoint(Pose, Clavicle, (FRotator(0, -Side * 2.3, -Side * 3.2) * A.ShoulderSet[I]).Quaternion());
+            }
+            const double Curl = A.WristSet[I];
+            if (Entrance)
+            {
+                // Free hanging wrists trail the chest. Avoid pulling them up to
+                // seated lap targets or overwriting the standing elbow bend.
+                RotateJoint(Pose, Arm.Upper, (FRotator(-2.6, 0, Side * 1.4) * A.ElbowSet[I]).Quaternion());
+                RotateJoint(Pose, Arm.Lower, (FRotator(5.0, Side * 1.2, 0) * Curl).Quaternion());
+                RotateJoint(Pose, Arm.End, (FRotator(3.0, Side * 4.0, 0) * Curl).Quaternion());
+                continue;
+            }
+            const FVector Elbow = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation()
+                + FVector(-0.65, Side * 2.1, 0.0) * A.ElbowSet[I];
+            const FVector Palm = Rest[I].GetLocation() + FVector(A.LapShift[I], Side * 0.55 * Curl, 2.0 * Curl * (1.0 - Curl));
             SolveLimb(Pose, Arm, Palm, Elbow);
-            RotateJoint(Pose, Arm.End, Rest[I].GetRotation() * Pose[Arm.End].GetRotation().Inverse());
+            const FQuat Relax = (FRotator(1.8, Side * 4.2, -Side * 2.0) * Curl).Quaternion();
+            RotateJoint(Pose, Arm.End, Relax * Rest[I].GetRotation() * Pose[Arm.End].GetRotation().Inverse());
         }
     }
     // Counter-rotate at the neck so a chest lean doesn't pull the gaze down.
