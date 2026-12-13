@@ -304,6 +304,7 @@ void UPillowStarsCompanionRig::FindContactBones()
         ShoeOffsets[Side][1] = Toe.InverseTransformVector(Side == 0
             ? FVector(2.14, 0.30, -7.48) : FVector(1.84, -0.30, -7.54));
     }
+    FindGarmentBones();
 }
 
 bool UPillowStarsCompanionRig::SupportsEntrance() const
@@ -816,12 +817,14 @@ void UPillowStarsCompanionRig::HoldBodyCollision()
 {
     // Hold the published pose but discard velocity samples across tracking gaps.
     BodyPhysics.ResetViewHistory();
+    for (FGarmentPanel& Panel : Garment) { Panel.bTracked = false; }
     bBodySolvePending = false;
 }
 
 void UPillowStarsCompanionRig::RebaseWorldContacts(const FTransform& Delta)
 {
     ResetBodyCollision();
+    ResetGarmentMotion();
     ActivityPose.InvitePoint = Delta.TransformPosition(ActivityPose.InvitePoint);
     for (FWalkFootPlant& Plant : WalkPlants)
     {
@@ -1007,8 +1010,10 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
                 Child.SetRotation(HeadDelta * Child.GetRotation());
             }
         }
+        const bool bAdvanceGarment = bBodySolvePending;
         ApplyBodyCollision(Pose);
         ApplyPillowSupport(Pose);
+        ApplyGarment(Pose, bAdvanceGarment);
     }
     Super::FinalizeBoneTransform();
 }
@@ -1251,6 +1256,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
         ClosedEyes = bLieDown ? 1.0f : 0.0f;
         MotionRig->SetMorphTarget(BlinkMorph, ClosedEyes);
         MotionRig->ResetBodyCollision();
+        MotionRig->ResetGarmentMotion();
     }
     ResetHandReaction();
     bViewerTracked = false;

@@ -107,6 +107,7 @@ public:
     void SetAuthoredMotionBounds(const FBox& LocalMotionBounds);
     virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
     void FindContactBones();
+    void ResetGarmentMotion();
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
     bool GetActivityHead(FVector& Head) const;
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
@@ -184,6 +185,21 @@ private:
     void ApplyCaress(TArray<FTransform>& Pose) const;
     void ApplyNuzzle(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
+
+    enum class EPanel : uint8 { Front, Side, Back, Pleat, Belt };
+    struct FGarmentPanel
+    {
+        EPanel Kind;
+        int32 Side;
+        int32 Root, Middle, Tip;
+        double Follow;
+        FVector Previous = FVector::ZeroVector;
+        FVector Lag = FVector::ZeroVector;
+        bool bTracked = false;
+    };
+    TArray<FGarmentPanel> Garment;
+    void FindGarmentBones();
+    void ApplyGarment(TArray<FTransform>& Pose, bool bAdvance);
 
     int32 HeadIndex = INDEX_NONE;
     float CuffClearance = 0.0f;

@@ -226,6 +226,8 @@ gh release view "v$Version" --json url,isDraft,assets
 
 接触验证用 `.\Scripts\CaptureContact.ps1 -EngineRoot $EngineRoot`，可加 `-Avatar Lime` 等参数切换角色。固定侧视机位依次回放贴脸、掌心从脸侧移到头顶、膝枕、快速靠近和撤离。蓝点为头显中心，橙点为掌心。测试直接输入碰撞位置，手势识别另由 `HandContact` 用例覆盖。额外加 `-Care` 可录制主动回蹭和膝枕抚摸，青色圆圈标出玩家头部的估计范围，中心点是头显位置。播放器中从第 2 秒看玩家停下后的回蹭，从第 6 秒看落手、轻抚和收手。14 秒视频与逐帧骨骼数据保存在 `Saved/DesktopReports`。
 
+裙摆验证用 `.\Scripts\CaptureCloth.ps1 -EngineRoot $EngineRoot`，加 `-Side` 可切到床侧机位，加 `-Avatar Chocolat` 可检查本地角色。16 秒回放依次覆盖床沿坐姿、膝枕、抬腿上床、仰卧和侧躺。`Saved/DesktopReports` 中的 MP4、逐帧世界空间骨骼变换和参考姿势 CSV 可用于对比衣料与腿、床面的间隙。运行时只调整有对应骨骼的衣摆，按骨段近似布料受力，极端姿势仍可能有细小穿插。
+
 近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色。加 `-Faces` 逐秒预览 14 组表情及复位，加 `-Idle` 观察无指令时的坐姿，加 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、视线与胸腔角度、手腕及头部位置。个人角色预览仅保留在本地。
 
 使用 `BuildPico4.ps1 -IncludeLocalAvatars` 或 `BuildSpacePro.ps1 -IncludeLocalAvatars` 构建个人测试包。输出在 `Artifacts/Personal`。默认构建使用公开版的资源范围，并输出到 `Artifacts/Android`。两个构建入口共用 [BuildAndroid.ps1](Scripts/BuildAndroid.ps1)，按机型和模型范围分别准备独立的构建目录，归档后校验包名、版本和 APK 哈希。
