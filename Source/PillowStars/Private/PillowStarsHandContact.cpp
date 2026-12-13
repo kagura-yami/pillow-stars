@@ -4,7 +4,8 @@ namespace
 {
 constexpr double HeadRadius = 18.0;
 constexpr double ChestRadius = 20.0;
-constexpr double MinimumPokeApproachSpeed = 8.0;
+constexpr double MinimumPokeApproachSpeed = 24.0;
+constexpr double GentlePressDelay = 0.22;
 
 double StrokeStep(const FVector& Previous, const FVector& Current, const FVector& Travel,
     double InsideRadius, double OutsideRadius, double Delta)
@@ -20,7 +21,7 @@ double StrokeStep(const FVector& Previous, const FVector& Current, const FVector
     // Require tangential motion from the hand itself, independent of the avatar's head movement.
     const double Tangential = FVector::VectorPlaneProject(Step, SurfaceNormal).Length();
     const double HandTangential = FVector::VectorPlaneProject(Travel, SurfaceNormal).Length();
-    if (Tangential < 8.0 * Delta || HandTangential < 8.0 * Delta || Tangential < FMath::Abs(Step | SurfaceNormal)
+    if (Tangential < 2.0 * Delta || HandTangential < 2.0 * Delta || Tangential < FMath::Abs(Step | SurfaceNormal)
         || Travel.Length() > 150.0 * Delta)
     {
         return 0.0;
@@ -38,8 +39,18 @@ bool Poked(const FVector& Previous, const FVector& Current, const FVector& Trave
 
     const FVector Closest = FMath::ClosestPointOnSegment(FVector::ZeroVector, Previous, Current);
     const FVector Inward = -Previous.GetSafeNormal();
-    return Closest.SquaredLength() <= FMath::Square(Radius) && (Travel | Inward) >= MinimumPokeApproachSpeed * Delta
+    // Sliding past the edge of the cheek should not turn into a jab.
+    const double Approach = Travel | Inward;
+    return Closest.SquaredLength() <= FMath::Square(Radius) && Approach >= MinimumPokeApproachSpeed * Delta
+        && Approach >= 0.72 * Travel.Length() && ((Current - Previous) | Inward) >= 0.5 * Approach
         && (FingerDirection | Inward) >= 0.55;
+}
+
+bool StartedPress(const FVector& Previous, const FVector& Current, const FVector& Travel, double Radius, double Delta)
+{
+    const double Approach = Travel | (-Previous.GetSafeNormal());
+    return Previous.Length() > Radius && Current.Length() <= Radius && Approach >= 2.0 * Delta
+        && Travel.Length() < MinimumPokeApproachSpeed * Delta;
 }
 }
 
@@ -81,7 +92,10 @@ FPillowHandContactEvent FPillowHandContact::Update(const FPillowHandContactSampl
     {
         StrokeDistance = 0.0;
         StrokeTime = 0.0;
+        PressTime = 0.0;
+        bTipReady = bPalmReady = false;
         bPokeLatched = false;
+        bStrokeLatched = false;
         return {};
     }
 
@@ -89,6 +103,18 @@ FPillowHandContactEvent FPillowHandContact::Update(const FPillowHandContactSampl
     const FVector TipToChest = (Hand.IndexTip - Targets.Chest) / UnitsPerCentimeter;
     const FVector PreviousTipToHead = (LastHand.IndexTip - LastTargets.Head) / UnitsPerCentimeter;
     const FVector PreviousTipToChest = (LastHand.IndexTip - LastTargets.Chest) / UnitsPerCentimeter;
+    const FVector PalmToHead = (Hand.Palm - Targets.Head) / UnitsPerCentimeter;
+    const FVector PreviousPalmToHead = (LastHand.Palm - LastTargets.Head) / UnitsPerCentimeter;
+    const bool bTip = Hand.bTipExposed && LastHand.bTipExposed;
+    const bool bPalm = Hand.bPalmExposed && LastHand.bPalmExposed;
+    bTipReady = bTip && (bTipReady || PreviousTipToHead.Length() > HeadRadius + 0.35);
+    bPalmReady = bPalm && (bPalmReady || PreviousPalmToHead.Length() > HeadRadius + 3.5);
+    if ((!Hand.bTipExposed || TipToHead.Length() > HeadRadius + 3.0)
+        && (!Hand.bPalmExposed || PalmToHead.Length() > HeadRadius + 5.0))
+    {
+        bStrokeLatched = false;
+        StrokeTime = StrokeDistance = PressTime = 0.0;
+    }
     if (TipToHead.Length() > HeadRadius + 3.0 && TipToChest.Length() > ChestRadius + 3.0)
     {
         bPokeLatched = false;
@@ -96,12 +122,13 @@ FPillowHandContactEvent FPillowHandContact::Update(const FPillowHandContactSampl
 
     const FVector FingerDirection = (Hand.IndexTip - Hand.IndexDistal).GetSafeNormal();
     const FVector IndexDirection = (Hand.IndexDistal - Hand.IndexKnuckle).GetSafeNormal();
-    if (!bPokeLatched && Hand.bTipExposed && LastHand.bTipExposed
+    if (!bPokeLatched && !bStrokeLatched && bTip
         && (FingerDirection | IndexDirection) >= 0.60
         && (Poked(PreviousTipToHead, TipToHead, TipTravel, FingerDirection, HeadRadius, Delta)
             || Poked(PreviousTipToChest, TipToChest, TipTravel, FingerDirection, ChestRadius, Delta)))
     {
         bPokeLatched = true;
+        PressTime = 0.0;
         StrokeDistance = 0.0;
         StrokeTime = 0.0;
         if (Now >= NextReaction)
@@ -111,11 +138,41 @@ FPillowHandContactEvent FPillowHandContact::Update(const FPillowHandContactSampl
         }
     }
 
-    const double FingerStroke = Hand.bTipExposed && LastHand.bTipExposed
-        ? StrokeStep(PreviousTipToHead, TipToHead, TipTravel, HeadRadius - 3.0, HeadRadius + 2.0, Delta) : 0.0;
-    const double PalmStroke = Hand.bPalmExposed && LastHand.bPalmExposed
-        ? StrokeStep((LastHand.Palm - LastTargets.Head) / UnitsPerCentimeter,
-            (Hand.Palm - Targets.Head) / UnitsPerCentimeter, PalmTravel, HeadRadius - 2.0, HeadRadius + 4.0, Delta) : 0.0;
+    if (bPokeLatched || bStrokeLatched) { return {}; }
+
+    // Require a fresh approach from the hand before accepting a resting touch.
+    // Reacquiring tracking inside the face or the head moving into a still hand do not qualify.
+    if (PressTime > 0.0)
+    {
+        const double Gap = bPalmPress ? PalmToHead.Length() - HeadRadius - 3.0 : TipToHead.Length() - HeadRadius;
+        if (!(bPalmPress ? bPalm : bTip) || Gap > 0.8 || Gap < -6.0)
+        {
+            PressTime = 0.0;
+        }
+        else if ((PressTime += Delta) >= GentlePressDelay)
+        {
+            bStrokeLatched = true;
+            if (Now >= NextReaction)
+            {
+                NextReaction = Now + 0.5;
+                return {EPillowHandContact::Stroke, bPalmPress ? Hand.Palm : Hand.IndexTip};
+            }
+            return {};
+        }
+    }
+    else
+    {
+        bPalmPress = bPalmReady && StartedPress(PreviousPalmToHead, PalmToHead, PalmTravel, HeadRadius + 3.0, Delta);
+        if (bPalmPress || (bTipReady && StartedPress(PreviousTipToHead, TipToHead, TipTravel, HeadRadius, Delta)))
+        {
+            bTipReady = bPalmReady = false;
+            PressTime = Delta;
+        }
+    }
+    const double FingerStroke = bTip
+        ? StrokeStep(PreviousTipToHead, TipToHead, TipTravel, HeadRadius - 5.0, HeadRadius + 2.0, Delta) : 0.0;
+    const double PalmStroke = bPalm
+        ? StrokeStep(PreviousPalmToHead, PalmToHead, PalmTravel, HeadRadius - 4.0, HeadRadius + 4.0, Delta) : 0.0;
     const double Stroke = FMath::Max(FingerStroke, PalmStroke);
     if (Stroke <= 0.0)
     {
@@ -135,10 +192,11 @@ FPillowHandContactEvent FPillowHandContact::Update(const FPillowHandContactSampl
     }
     StrokeDistance += bUsePalm ? PalmStroke : FingerStroke;
     StrokeTime += Delta;
-    if (StrokeDistance >= 3.5 && StrokeTime >= 0.16 && Now >= NextReaction
-        && FVector::DistSquared(ContactPoint, StrokeOrigin) >= FMath::Square(2.8 * UnitsPerCentimeter))
+    if (StrokeDistance >= 2.2 && StrokeTime >= 0.16 && Now >= NextReaction
+        && FVector::DistSquared(ContactPoint, StrokeOrigin) >= FMath::Square(1.8 * UnitsPerCentimeter))
     {
         NextReaction = Now + 0.5;
+        bStrokeLatched = true;
         StrokeDistance = 0.0;
         StrokeTime = 0.0;
         return {EPillowHandContact::Stroke, ContactPoint};

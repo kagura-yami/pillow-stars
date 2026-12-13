@@ -14,11 +14,13 @@ struct FPillowBodyProbe
     double Radius = 0.0;
 };
 
-struct FPillowHandDeflection
+struct FPillowJointDeflection
 {
     FQuat Spine = FQuat::Identity;
     FQuat Neck = FQuat::Identity;
 };
+
+using FPillowHandDeflection = FPillowJointDeflection;
 
 class FPillowStarsHandPressure
 {
@@ -39,16 +41,17 @@ private:
 class FPillowStarsBodyPhysics
 {
 public:
-    // Apply the swept hard headset constraint after the compliant hand solve.
-    FQuat Advance(double DeltaSeconds, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
-        const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees, bool bUseFallback = true);
-    void ResetViewHistory();
+    FPillowJointDeflection Advance(double DeltaSeconds, const FVector& Pivot, const FVector& Neck,
+        const FPillowBodySphere& Skull, TConstArrayView<FPillowBodySphere> Torso,
+        const FPillowBodyProbe& Viewer, bool bLying, double Support = 0.0);
+    void ResetViewHistory() { PreviousView.Reset(); PendingSeconds = 0.0; }
     void Reset() { *this = {}; }
 
 private:
-    FQuat Rotation = FQuat::Identity;
-    FVector AngularVelocity = FVector::ZeroVector;
-    TArray<FVector, TInlineAllocator<4>> ViewNormals;
-    TArray<FVector, TInlineAllocator<4>> PreviousCenters;
+    FVector SpineAngle = FVector::ZeroVector;
+    FVector SpineVelocity = FVector::ZeroVector;
+    FVector NeckAngle = FVector::ZeroVector;
+    FVector NeckVelocity = FVector::ZeroVector;
+    double PendingSeconds = 0.0;
     TOptional<FVector> PreviousView;
 };

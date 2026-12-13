@@ -41,8 +41,13 @@ private:
     double NextReaction = 0.0;
     double StrokeDistance = 0.0;
     double StrokeTime = 0.0;
+    double PressTime = 0.0;
     FVector StrokeOrigin = FVector::ZeroVector;
     bool bHasPrevious = false;
     bool bPokeLatched = false;
+    bool bStrokeLatched = false;
+    bool bPalmPress = false;
+    bool bTipReady = false;
+    bool bPalmReady = false;
     bool bStrokeFromPalm = false;
 };

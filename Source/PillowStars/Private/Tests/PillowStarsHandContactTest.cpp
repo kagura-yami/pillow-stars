@@ -58,12 +58,70 @@ bool FPillowStarsHandContactTest::RunTest(const FString& Parameters)
         RightHand.Update(BentFinger, Targets, 1.0, 4.55).Type == None);
     RightHand = {};
     Approach(Targets.Head, 18.4, 4.6);
-    TestTrue(TEXT("A gentle forward touch can trigger a reaction without a jab"),
-        Approach(Targets.Head, 17.8, 4.66).Type == Poke);
+    TestTrue(TEXT("Setting a finger down gently on the cheek does not startle her"),
+        Approach(Targets.Head, 17.8, 4.66).Type == None);
+    int32 SoftTouches = 0;
+    int32 Jabs = 0;
+    for (int32 Frame = 1; Frame <= 120; ++Frame)
+    {
+        const auto Touch = Approach(Targets.Head, 17.8, 4.66 + Frame / 60.0);
+        SoftTouches += Touch.Type == Stroke;
+        Jabs += Touch.Type == Poke;
+    }
+    TestTrue(TEXT("A resting fingertip produces a single soft response and no repeated taps"),
+        SoftTouches == 1 && Jabs == 0);
+    Approach(Targets.Head, 22.0, 6.72);
+    TestTrue(TEXT("A deliberate tap still works after lifting the resting finger away"),
+        Approach(Targets.Head, 16.0, 6.77).Type == Poke);
     RightHand = {};
     Approach(Targets.Head, 18.03, 4.7);
     TestTrue(TEXT("Tracking jitter at the surface does not count as a touch"),
         Approach(Targets.Head, 17.98, 4.76).Type == None);
+    bool bQuiet = true;
+    for (int32 Frame = 1; Frame <= 60; ++Frame)
+    {
+        bQuiet &= Approach(Targets.Head, Frame % 2 ? 18.1 : 17.9, 4.76 + Frame / 60.0).Type == None;
+    }
+    TestTrue(TEXT("Sub-threshold radial jitter never arms a resting touch"), bQuiet);
+
+    for (const int32 Rate : {30, 90})
+    {
+        FPillowHandContact Detector;
+        int32 Strokes = 0;
+        int32 Pokes = 0;
+        for (int32 Frame = 0; Frame <= 2 * Rate; ++Frame)
+        {
+            // Four cm per second, including the return stroke, without lifting.
+            const double Y = 2.0 - 4.0 * FMath::Abs(1.0 - static_cast<double>(Frame) / Rate);
+            const auto Hand = PointingHand(Targets.Head + FVector(16.7, Y, 0.0));
+            const auto Touch = Detector.Update(Hand, Targets, 1.0, 8.0 + static_cast<double>(Frame) / Rate);
+            Strokes += Touch.Type == Stroke;
+            Pokes += Touch.Type == Poke;
+        }
+        TestTrue(FString::Printf(TEXT("A continuous slow cheek rub stays gentle at %d Hz"), Rate),
+            Strokes == 1 && Pokes == 0);
+    }
+
+    RightHand = {};
+    Approach(Targets.Head, 18.5, 8.0);
+    Approach(Targets.Head, 17.9, 8.06);
+    bool bLostTouch = false;
+    for (int32 Frame = 0; Frame < 30; ++Frame)
+    {
+        bLostTouch |= Approach(Targets.Head, 17.9, 8.36 + Frame / 60.0).Type != None;
+    }
+    TestFalse(TEXT("Tracking loss discards a pending gentle touch"), bLostTouch);
+
+    RightHand = {};
+    const auto StillHand = PointingHand(Targets.Head + FVector(18.3, 0, 0));
+    bool bFalseTouch = false;
+    for (int32 Frame = 0; Frame < 60; ++Frame)
+    {
+        auto MovingHead = Targets;
+        MovingHead.Head.X += 0.7 * FMath::Sin(0.10 * Frame);
+        bFalseTouch |= RightHand.Update(StillHand, MovingHead, 1.0, 10.0 + Frame / 60.0).Type != None;
+    }
+    TestFalse(TEXT("The companion moving into a still hand does not cause a reaction"), bFalseTouch);
 
     const auto RunPalmStroke = [&](bool bJitter, double Scale)
     {

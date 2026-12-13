@@ -145,6 +145,10 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
             Slide[I] += FMath::Clamp(-0.28 * Ribs.Pitch + (I ? -0.12 : 0.12) * Ribs.Roll, -0.9, 1.5);
         }
     }
+    if (bSeated)
+    {
+        Accent.Pitch -= 6.0 * MotionRig->GetLapSupport();
+    }
     // Eyes acquire the bearing first, then give up the excess angle as the head
     // arrives. Preserve independent blink, reading and pillow controls.
     const bool bEyes = bAwake && (bStanding || bSeated) && bCanAttend && ClosedEyes < 0.1f;

@@ -59,16 +59,8 @@ constexpr double PlacementClearance = 40.0;
 constexpr double HeadCenterFromJoint = 10.0;
 constexpr double SolidHeadRadius = 18.0;
 constexpr double SolidTorsoRadius = 20.0;
-constexpr double ViewerRadius = 11.0;
-constexpr double EyeClearance = 9.0;
-constexpr double MaximumSpineRetreat = 29.0;
-constexpr double SpineRetreatWeight = 0.30;
-constexpr double ChestRetreatWeight = 0.68;
-constexpr int32 ViewerHeadParts = 3;
-constexpr int32 ViewerChestPart = ViewerHeadParts;
-constexpr int32 ViewerCollarPart = ViewerChestPart + 1;
-constexpr int32 ViewerPartCapacity = 15;
-constexpr double SeatedNeckTravelDegrees = 14.0;
+constexpr double ViewerRadius = 8.0;
+constexpr double ContactBoundsMargin = 29.0;
 constexpr double FingertipRadius = 0.9;
 constexpr double PalmRadius = 3.2;
 constexpr float RestVisibilityThreshold = 0.90f;
@@ -117,89 +109,6 @@ bool LoadCompanionMotion(const FString& Folder, FCompanionMotionAssets& Assets, 
     }
     Assets.Walk = LoadClip(TEXT("NaturalWalk"));
     return Assets.Walk || !bRequireWalk;
-}
-
-double ViewerPartRetreatWeight(int32 Part)
-{
-    // The chest sits between the planted hips and the freely moving collar and shoulders.
-    if (Part == ViewerChestPart)
-    {
-        return ChestRetreatWeight;
-    }
-    if (Part == ViewerCollarPart)
-    {
-        return FMath::Lerp(ChestRetreatWeight, 1.0, 0.58);
-    }
-    return 1.0;
-}
-
-FVector ResolveViewerRetreat(TConstArrayView<FPillowBodySphere> Parts, const FVector& Eye,
-    const FVector& PreviousRetreat, double DeltaSeconds)
-{
-    // Keep enough room for both eyes and the near plane even when tracking crosses the body in one sample.
-    // The bones of the pelvis and the soles never move. Only this final torso correction translates.
-    const FVector Relaxed = FMath::VInterpConstantTo(PreviousRetreat, FVector::ZeroVector,
-        FMath::Clamp(DeltaSeconds, 0.0, 0.06), 44.0);
-    bool bNeedsRetreat = false;
-    for (int32 Index = 0; Index < Parts.Num(); ++Index)
-    {
-        const FPillowBodySphere& Part = Parts[Index];
-        const FVector Center = Part.Center + Relaxed * ViewerPartRetreatWeight(Index);
-        bNeedsRetreat |= FVector::DistSquared(Center, Eye) < FMath::Square(Part.Radius + EyeClearance);
-    }
-    if (!bNeedsRetreat)
-    {
-        return Relaxed;
-    }
-
-    const FVector Preferred = PreviousRetreat.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
-    FVector Best = Relaxed;
-    double BestCost = TNumericLimits<double>::Max();
-    for (int32 Heading = 0; Heading < 12; ++Heading)
-    {
-        const FVector Away = Preferred.RotateAngleAxis(30.0 * Heading, FVector::UpVector);
-        TArray<FVector2D, TInlineAllocator<ViewerPartCapacity>> Occupied;
-        for (int32 Index = 0; Index < Parts.Num(); ++Index)
-        {
-            const FPillowBodySphere& Part = Parts[Index];
-            const double Weight = ViewerPartRetreatWeight(Index);
-            const FVector RelativeEye = Eye - Part.Center - Relaxed * Weight;
-            const double Along = RelativeEye | Away;
-            const double SideSquared = FMath::Max(0.0, RelativeEye.SquaredLength() - FMath::Square(Along));
-            const double ExtentSquared = FMath::Square(Part.Radius + EyeClearance) - SideSquared;
-            if (ExtentSquared > 0.0)
-            {
-                const double Extent = FMath::Sqrt(ExtentSquared);
-                Occupied.Emplace((Along - Extent) / Weight, (Along + Extent) / Weight);
-            }
-        }
-        Occupied.Sort([](const FVector2D& A, const FVector2D& B) { return A.X < B.X; });
-        double Travel = 0.0;
-        for (const FVector2D& Span : Occupied)
-        {
-            if (Span.X > Travel)
-            {
-                break;
-            }
-            Travel = FMath::Max(Travel, Span.Y + 0.05);
-        }
-        const FVector Candidate = (Relaxed + Away * Travel).GetClampedToMaxSize(MaximumSpineRetreat);
-        double RemainingDepth = 0.0;
-        for (int32 Index = 0; Index < Parts.Num(); ++Index)
-        {
-            const FPillowBodySphere& Part = Parts[Index];
-            const FVector Center = Part.Center + Candidate * ViewerPartRetreatWeight(Index);
-            RemainingDepth = FMath::Max(RemainingDepth, Part.Radius + EyeClearance - FVector::Distance(Center, Eye));
-        }
-        const double Cost = RemainingDepth * 8.0 + Candidate.Length() + FVector::Distance(PreviousRetreat, Candidate) * 0.38;
-        if (Cost < BestCost)
-        {
-            Best = Candidate;
-            BestCost = Cost;
-        }
-    }
-    // Limit deforming the anchored torso when a tracked user deliberately occupies the whole seat.
-    return Best;
 }
 
 struct FWalkFootTiming
@@ -865,52 +774,61 @@ bool UPillowStarsCompanionRig::GetActivityAnchors(FVector& Head, FVector& LeftHa
     return !LeftHand.ContainsNaN() && !RightHand.ContainsNaN();
 }
 
-int32 UPillowStarsCompanionRig::BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts,
-    bool bHeadOnly) const
+void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull)
 {
-    const FTransform& ToWorld = GetComponentTransform();
-    const auto WorldJoint = [&](int32 Index) { return ToWorld.TransformPosition(Pose[Index].GetLocation()); };
-    const bool bShoulders = Pose.IsValidIndex(Arms[0].Upper) && Pose.IsValidIndex(Arms[1].Upper);
-    const FVector Head = WorldJoint(HeadIndex);
-    const FVector Neck = WorldJoint(NeckIndex);
-    const FVector Up = (Head - Neck).GetSafeNormal();
-    const FVector Facing = bShoulders ? (WorldJoint(Arms[1].Upper) - WorldJoint(Arms[0].Upper)).Cross(Up).GetSafeNormal()
-        : ToWorld.GetUnitAxis(EAxis::X);
-    const FQuat HeadPose = Pose[HeadIndex].GetRotation() * ReferencePose[HeadIndex].GetRotation().Inverse();
-    const FVector HairForward = ToWorld.TransformVectorNoScale(HeadPose.GetForwardVector());
-    const FVector HairUp = ToWorld.TransformVectorNoScale(HeadPose.GetUpVector());
-    const FVector Skull = Head + Up * HeadCenterFromJoint;
-    Parts[0] = {Skull, SolidHeadRadius};
-    Parts[1] = {Head - HairForward * 11.0 + HairUp * 3.0, 16.5};
-    // The long strands curve over the shoulder blades far below the base of the skull.
-    Parts[2] = {Head - HairForward * 17.0 - HairUp * 15.0, 17.5};
-    if (bHeadOnly)
+    const FTransform& World = GetComponentTransform();
+    const FVector Eye = BodyProbes[0].Center;
+    const bool bSeated = !bBodyLying && !bProtectSupport && !Entrance;
+    const double Step = FMath::Clamp<double>(BodyStepSeconds, 0.0, 0.06);
+    // Measure over the thighs, not around the component origin. Keep the boundary stable as the legs settle.
+    bool bOverLap = false;
+    for (const FLimb& Leg : Legs)
     {
-        return ViewerHeadParts;
+        if (!bSeated || !Leg.IsValid()) { continue; }
+        const FVector Hip = World.TransformPosition(Pose[Leg.Upper].GetLocation());
+        const FVector Knee = World.TransformPosition(Pose[Leg.Lower].GetLocation());
+        const FVector Thigh = Knee - Hip;
+        if (Thigh.SizeSquared2D() < 100.0) { continue; }
+        const double Along = FVector::DotProduct(Eye - Hip, FVector(Thigh.X, Thigh.Y, 0.0)) / Thigh.SizeSquared2D();
+        const FVector Offset = Eye - (Hip + Thigh * Along);
+        const double Margin = LapTime > 0.0 ? 3.5 : 0.0;
+        bOverLap |= Along > 0.18 - Margin * 0.02 && Along < 1.02 + Margin * 0.02
+            && Offset.SizeSquared2D() < FMath::Square(16.0 + Margin)
+            && Offset.Z > 7.0 - Margin && Offset.Z < 26.0 + Margin;
     }
+    // Allow a short crossing without starting a new social action. Ease the wrists off the lap and back.
+    LapTime = FMath::Clamp(LapTime + Step * (bOverLap ? 2.1 : -1.6), 0.0, 1.0);
+    const FVector Offset = Eye - Skull;
+    const FVector HeadUp = (Pose[HeadIndex].GetLocation() - Pose[NeckIndex].GetLocation()).GetSafeNormal();
+    const FVector Local = World.InverseTransformVectorNoScale(Offset);
+    const bool bCheek = !bOverLap && !bProtectSupport && !Entrance
+        && Offset.SquaredLength() < FMath::Square(CheekTime > 0.0 ? 27.0 : 25.0)
+        && FMath::Abs(Local | HeadUp) < 13.5 && Local.X > -4.0;
+    CheekTime = FMath::Clamp(CheekTime + Step * (bCheek ? 2.5 : -1.9), 0.0, 1.0);
+}
 
-    const FVector Chest = WorldJoint(ChestIndex);
-    Parts[ViewerChestPart] = {Chest, SolidTorsoRadius};
-    Parts[ViewerCollarPart] = {FMath::Lerp(Chest, Neck, 0.58) - Facing * 8.5, 19.0};
-    int32 Count = ViewerCollarPart + 1;
-    for (const FLimb& Arm : Arms)
+void UPillowStarsCompanionRig::MakeRoomOnLap(TArray<FTransform>& Pose) const
+{
+    const double Weight = GetLapSupport();
+    if (Weight <= 0.0 || Entrance || bBodyLying || bProtectSupport) { return; }
+    for (int32 Side = 0; Side < 2; ++Side)
     {
-        if (!Pose.IsValidIndex(Arm.Upper) || !Pose.IsValidIndex(Arm.Lower) || !Pose.IsValidIndex(Arm.End))
-        {
-            continue;
-        }
-        const FVector Shoulder = WorldJoint(Arm.Upper);
-        const FVector Elbow = WorldJoint(Arm.Lower);
-        const FVector Wrist = WorldJoint(Arm.End);
-        const FVector Palm = Pose.IsValidIndex(Arm.Extension) ? WorldJoint(Arm.Extension) : Wrist;
-        // The loose sleeves project well outside the arms, including behind the shoulder.
-        Parts[Count++] = {Shoulder, 13.0};
-        Parts[Count++] = {FMath::Lerp(Shoulder, Elbow, 0.48), 14.0};
-        Parts[Count++] = {Elbow, 12.0};
-        Parts[Count++] = {FMath::Lerp(Elbow, Wrist, 0.58), 9.0};
-        Parts[Count++] = {Palm, 8.0};
+        const FLimb& Arm = Arms[Side];
+        const FLimb& Leg = Legs[Side];
+        if (!Arm.IsValid() || !Leg.IsValid()) { continue; }
+        const FVector Hip = Pose[Leg.Upper].GetLocation();
+        const FVector Thigh = Pose[Leg.Lower].GetLocation() - Hip;
+        const FVector Shoulder = Pose[Arm.Upper].GetLocation();
+        const FVector Elbow = Pose[Arm.Lower].GetLocation();
+        const FTransform Wrist = Pose[Arm.End];
+        const double SideSign = Shoulder.Y < 0.0 ? -1.0 : 1.0;
+        const FVector Outside = Hip + Thigh * 0.30 + FVector(0.0, SideSign * 18.0, 8.0);
+        // A shallow arc clears the knees. Preserve the resting wrist and finger orientation.
+        const FVector Target = FMath::Lerp(Wrist.GetLocation(), Outside, Weight)
+            + FVector::UpVector * (18.0 * Weight * (1.0 - Weight));
+        SolveLimb(Pose, Arm, Target, Elbow - Shoulder + FVector(0.0, SideSign * Weight * 6.0, 0.0));
+        RotateJoint(Pose, Arm.End, Wrist.GetRotation() * Pose[Arm.End].GetRotation().Inverse());
     }
-    return Count;
 }
 
 void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer,
@@ -918,9 +836,7 @@ void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const F
 {
     if (bProtectSupport != bTransitioning || bBodyLying != bLying)
     {
-        const FVector HeldRetreat = ViewerRetreat;
-        ResetBodyCollision();
-        ViewerRetreat = HeldRetreat;
+        BodyPhysics.ResetViewHistory();
     }
     bProtectSupport = bTransitioning;
     bBodyLying = bLying;
@@ -940,19 +856,19 @@ void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const F
 void UPillowStarsCompanionRig::ResetBodyCollision()
 {
     BodyPhysics.Reset();
-    NeckPhysics.Reset();
     HandPressure.Reset();
     HandDeflection = {};
     BodyRotation = FQuat::Identity;
     NeckRotation = FQuat::Identity;
-    ViewerRetreat = FVector::ZeroVector;
+    LapTime = CheekTime = 0.0;
     BodyProbes.Reset();
     bBodySolvePending = false;
 }
 
 void UPillowStarsCompanionRig::HoldBodyCollision()
 {
-    // Cancel the pending update and keep both the published pose and the last valid contact history.
+    // Hold the published pose but discard velocity samples across tracking gaps.
+    BodyPhysics.ResetViewHistory();
     bBodySolvePending = false;
 }
 
@@ -978,7 +894,7 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
     }
 
     const FTransform& ToWorld = GetComponentTransform();
-    if (!bProtectSupport && !Entrance && AuthoredMotionBounds.IsValid && ViewerRetreat.IsNearlyZero(0.01)
+    if (!bProtectSupport && !Entrance && AuthoredMotionBounds.IsValid && !HasCloseContact()
         && BodyRotation.IsIdentity(UE_SMALL_NUMBER) && NeckRotation.IsIdentity(UE_SMALL_NUMBER)
         && HandDeflection.Spine.IsIdentity(UE_SMALL_NUMBER) && HandDeflection.Neck.IsIdentity(UE_SMALL_NUMBER))
     {
@@ -1003,66 +919,47 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
 
     const FVector Pivot = ToWorld.TransformPosition(Pose[PivotIndex].GetLocation());
     const FVector Neck = ToWorld.TransformPosition(Pose[NeckIndex].GetLocation());
-    const bool bSolveViewer = bBodySolvePending;
-    FPillowBodySphere ContactParts[ViewerPartCapacity];
-    int32 PartCount = 0;
-    bool bHandsDisplaced = false;
-    if (bSolveViewer)
+    if (bBodySolvePending)
     {
-        PartCount = BuildViewerSpheres(Pose, ContactParts, bHeadOnly);
-        TArrayView<FPillowBodySphere> Spheres(ContactParts, PartCount);
-#if !UE_BUILD_SHIPPING
-        const double PreviousAngle = FMath::Max(BodyRotation.GetAngle(), NeckRotation.GetAngle());
-#endif
-        if (!bHeadOnly && !bProtectSupport && (BodyProbes.Num() > 1 || !HandPressure.IsSettled()))
+        const auto Joint = [&](int32 Index) { return ToWorld.TransformPosition(Pose[Index].GetLocation()); };
+        const FVector Head = Joint(HeadIndex);
+        const FVector Skull = Head + (Head - Neck).GetSafeNormal() * HeadCenterFromJoint;
+        const FVector Chest = Joint(ChestIndex);
+        UpdateCloseContact(Pose, Skull);
+        if (!bHeadOnly && (BodyProbes.Num() > 1 || !HandPressure.IsSettled()))
         {
             TArray<FPillowBodyProbe, TInlineAllocator<4>> Hands;
-            for (int32 Index = 1; Index < BodyProbes.Num(); ++Index)
+            for (int32 Index = 1; !bProtectSupport && Index < BodyProbes.Num(); ++Index)
             {
                 const FPillowBodyProbe& Hand = BodyProbes[Index];
-                // The sampled hand touched last frame's displayed pose, including the headset's retreat.
-                Hands.Add({Pivot + BodyRotation.UnrotateVector(Hand.Center - ViewerRetreat - Pivot), Hand.Radius});
+                Hands.Add({Pivot + BodyRotation.UnrotateVector(Hand.Center - Pivot), Hand.Radius});
             }
-            HandDeflection = HandPressure.Advance(BodyStepSeconds, Pivot, Neck, Spheres[0], Spheres[ViewerChestPart],
-                Hands, bBodyLying);
+            HandDeflection = HandPressure.Advance(BodyStepSeconds, Pivot, Neck,
+                {Skull, SolidHeadRadius}, {Chest, SolidTorsoRadius}, Hands, bBodyLying);
         }
-        bHandsDisplaced = !HandDeflection.Neck.IsIdentity(UE_SMALL_NUMBER) || !HandDeflection.Spine.IsIdentity(UE_SMALL_NUMBER);
-        if (bHandsDisplaced)
+
+        const auto AfterHand = [&](const FVector& Point)
         {
-            for (int32 Index = 0; Index < Spheres.Num(); ++Index)
-            {
-                FVector Center = Spheres[Index].Center;
-                if (Index < ViewerHeadParts)
-                {
-                    Center = Neck + HandDeflection.Neck.RotateVector(Center - Neck);
-                }
-                Spheres[Index].Center = Pivot + HandDeflection.Spine.RotateVector(Center - Pivot);
-            }
-        }
-        if (!bHeadOnly && !bBodyLying)
+            return Pivot + HandDeflection.Spine.RotateVector(Point - Pivot);
+        };
+        // Only load-bearing anatomy contributes torque. The collision radius includes a small
+        // cushion beyond the face for the near plane. Hair and loose sleeves are not rigid levers.
+        const FVector HeadAfterHand = AfterHand(Neck + HandDeflection.Neck.RotateVector(Skull - Neck));
+        TArray<FPillowBodySphere, TInlineAllocator<4>> Torso;
+        if (!bHeadOnly)
         {
-            // Let the neck take light contacts before the shoulder girdle or chest needs to move.
-            const FVector NeckAfterHand = Pivot + HandDeflection.Spine.RotateVector(Neck - Pivot);
-            const TConstArrayView<FPillowBodySphere> HeadParts(ContactParts, ViewerHeadParts);
-            NeckRotation = NeckPhysics.Advance(BodyStepSeconds, NeckAfterHand, HeadParts,
-                BodyProbes[0], false, SeatedNeckTravelDegrees, false);
-            for (int32 Index = 0; Index < ViewerHeadParts; ++Index)
+            Torso.Add({AfterHand(Chest), 15.0});
+            Torso.Add({AfterHand(FMath::Lerp(Chest, Neck, 0.60)), 12.0});
+            for (const FLimb& Arm : Arms)
             {
-                Spheres[Index].Center = NeckAfterHand + NeckRotation.RotateVector(Spheres[Index].Center - NeckAfterHand);
+                if (Pose.IsValidIndex(Arm.Upper)) { Torso.Add({AfterHand(Joint(Arm.Upper)), 9.0}); }
             }
         }
-        const double MaxDegrees = bBodyLying ? 12.0 : (bProtectSupport || bHeadOnly ? 36.0 : 46.0);
-        BodyRotation = BodyPhysics.Advance(BodyStepSeconds, Pivot, Spheres, BodyProbes[0], bBodyLying, MaxDegrees);
+        const FPillowJointDeflection Contact = BodyPhysics.Advance(BodyStepSeconds, Pivot, AfterHand(Neck),
+            {HeadAfterHand, 17.0}, Torso, BodyProbes[0], bBodyLying, GetLapSupport());
+        BodyRotation = Contact.Spine;
+        NeckRotation = Contact.Neck;
         bBodySolvePending = false;
-#if !UE_BUILD_SHIPPING
-        constexpr double ContactMarker = 0.025;
-        const double Angle = FMath::Max(BodyRotation.GetAngle(), NeckRotation.GetAngle());
-        if ((PreviousAngle > ContactMarker) != (Angle > ContactMarker))
-        {
-            UE_LOG(LogPillowStarsCompanion, Display, TEXT("Companion solid contact %s (%.1f degrees)"),
-                Angle > ContactMarker ? TEXT("engaged") : TEXT("settled"), FMath::RadiansToDegrees(Angle));
-        }
-#endif
     }
 
     const auto ApplyJoint = [&](const FQuat& Rotation, const FVector& Joint, const TArray<int32>& Bones)
@@ -1081,30 +978,14 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
         }
     };
     const FQuat LocalNeckCorrection = HandDeflection.Spine.Inverse() * NeckRotation * HandDeflection.Spine;
-    const FQuat NeckDelta = LocalNeckCorrection * HandDeflection.Neck;
-    const FQuat BodyDelta = BodyRotation * HandDeflection.Spine;
-    ApplyJoint(NeckDelta, Neck, HeadAndNeckBones);
-    ApplyJoint(BodyDelta, Pivot, bHeadOnly ? HeadAndNeckBones : UpperBodyBones);
-    if (bSolveViewer)
+    // The hand and headset can press simultaneously. Bound their combined deflection too.
+    const auto Combine = [](const FQuat& Rotation, double Limit)
     {
-        if (bHandsDisplaced || !NeckRotation.IsIdentity(UE_SMALL_NUMBER) || !NeckDelta.IsIdentity() || !BodyDelta.IsIdentity())
-        {
-            // The solver may have displaced the spheres for constraint evaluation. Rebuild from the pose
-            // only if a neck or body correction can make that set differ from the displayed bones.
-            PartCount = BuildViewerSpheres(Pose, ContactParts, bHeadOnly);
-        }
-        ViewerRetreat = ResolveViewerRetreat(TConstArrayView<FPillowBodySphere>(ContactParts, PartCount),
-            BodyProbes[0].Center, ViewerRetreat, BodyStepSeconds);
-    }
-    if (!ViewerRetreat.IsNearlyZero())
-    {
-        const FVector Offset = ToWorld.InverseTransformVector(ViewerRetreat);
-        for (const int32 Index : bHeadOnly ? HeadAndNeckBones : UpperBodyBones)
-        {
-            const double Weight = Index == SpineIndex ? SpineRetreatWeight : (Index == ChestIndex ? ChestRetreatWeight : 1.0);
-            Pose[Index].AddToTranslation(Offset * Weight);
-        }
-    }
+        return FQuat::MakeFromRotationVector(Rotation.ToRotationVector().GetClampedToMaxSize(FMath::DegreesToRadians(Limit)));
+    };
+    ApplyJoint(Combine(LocalNeckCorrection * HandDeflection.Neck, 8.0), Neck, HeadAndNeckBones);
+    ApplyJoint(Combine(BodyRotation * HandDeflection.Spine, 6.0), Pivot, bHeadOnly ? HeadAndNeckBones : UpperBodyBones);
+    MakeRoomOnLap(Pose);
 }
 
 void UPillowStarsCompanionRig::FinalizeBoneTransform()
@@ -1329,7 +1210,7 @@ void UPillowStarsCompanion::BuildMotionRig()
     SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
     LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
     MotionRig->SetAuthoredMotionBounds((SeatedBounds + LyingBounds).ExpandBy(
-        FVector(MaximumSpineRetreat, MaximumSpineRetreat, 16.0)));
+        FVector(ContactBoundsMargin, ContactBoundsMargin, 16.0)));
     MotionRig->FindContactBones();
     MotionRig->AddTickPrerequisiteActor(GetOwner());
     MotionRig->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1365,7 +1246,7 @@ bool UPillowStarsCompanion::SetAvatarRig(const FString& AssetFolder)
     const FBox BodyEnvelope = SeatedBounds + LyingBounds;
     const FBox RenderEnvelope = bDefaultAvatar ? BodyEnvelope
         : BodyEnvelope + FBox(FVector(-110.0, -85.0, -80.0), FVector(110.0, 85.0, 110.0));
-    MotionRig->SetAuthoredMotionBounds(RenderEnvelope.ExpandBy(FVector(MaximumSpineRetreat, MaximumSpineRetreat, 16.0)));
+    MotionRig->SetAuthoredMotionBounds(RenderEnvelope.ExpandBy(FVector(ContactBoundsMargin, ContactBoundsMargin, 16.0)));
     RebuildAuthoredMaterials();
     ApplyRoomLighting();
     UpdateBedOcclusion(true);
@@ -2060,8 +1941,9 @@ void UPillowStarsCompanion::ReactToHandContact(bool bPetting, const FVector& Con
     InitialHeadReaction = MotionRig->HeadReaction;
     bPettingReaction = bPetting;
     HandReactionAge = 0.0f;
-    ReactToComicTouch(bPetting);
-    if (bPetting && bAutonomous && !bUserInteracting && !bConversing && !bStanding && !bEntering
+    const bool bSoftContact = MotionRig->HasCloseContact() || (bPetting && FMath::Abs(HeadUp | TouchDirection) < 0.52);
+    if (!bSoftContact) { ReactToComicTouch(bPetting); }
+    if (bPetting && !bSoftContact && bAutonomous && !bUserInteracting && !bConversing && !bStanding && !bEntering
         && !ActiveGesture && Routine == EPillowCompanionRoutine::Normal && ThanksCooldown <= 0.0f)
     {
         RequestGesture(EPillowCompanionGesture::Thanks);
@@ -2090,10 +1972,10 @@ float UPillowStarsCompanion::AdvanceHandReaction(float DeltaSeconds)
         ResetHandReaction();
         return 0.0f;
     }
-    const float Attack = FMath::SmoothStep(0.0f, bPettingReaction ? 0.24f : 0.075f, HandReactionAge);
-    const float Release = 1.0f - FMath::SmoothStep(bPettingReaction ? 0.37f : 0.11f, Duration, HandReactionAge);
+    const float Attack = FMath::SmoothStep(0.0f, bPettingReaction ? 0.28f : 0.12f, HandReactionAge);
+    const float Release = 1.0f - FMath::SmoothStep(bPettingReaction ? 0.37f : 0.14f, Duration, HandReactionAge);
     const bool bSeated = CurrentPose == EPillowCompanionPose::Seated;
-    const float Degrees = bPettingReaction ? (bSeated ? 5.0f : 3.0f) : (bSeated ? 8.0f : 4.0f);
+    const float Degrees = bPettingReaction ? (bSeated ? 1.8f : 1.3f) : (bSeated ? 2.6f : 1.6f);
     const float Response = Routine == EPillowCompanionRoutine::Drowsy ? 0.45f : 1.0f;
     const FQuat Target(HandReactionAxis, FMath::DegreesToRadians(Degrees * Release * Response));
     MotionRig->HeadReaction = FQuat::Slerp(InitialHeadReaction, Target, Attack);

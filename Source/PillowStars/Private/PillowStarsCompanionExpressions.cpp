@@ -192,10 +192,13 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Inhale = Blend * FacePulse(Yawn, 0.23f, 0.44f, 0.51f, 0.69f);
     const float Exhale = Blend * FacePulse(Yawn, 0.49f, 0.65f, 0.68f, 0.83f);
     const float Close = Blend * FacePulse(Yawn, 0.25f, 0.40f, 0.60f, 0.79f);
-    const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, Close));
+    const float Cheek = static_cast<float>(MotionRig->GetCheekContact());
+    const float Lap = static_cast<float>(MotionRig->GetLapSupport());
+    const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, FMath::Max(Close, 0.66f * Cheek)));
     const float MouthA = Social * FMath::Max(0.58f * Inhale, DialogueFace.MouthA);
     const float MouthO = Social * FMath::Max(0.22f * Exhale + 0.13f * Poke, DialogueFace.MouthO);
-    const float Smile = FMath::Max(SmileWeight, DialogueFace.Smile) * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
+    const float Smile = FMath::Max3(SmileWeight, DialogueFace.Smile, 0.22f * Cheek + 0.13f * Lap)
+        * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
 
     // Only one set of lids may close at once. The VRMs have different amounts of
     // eyelid displacement even for similarly named smile and sleepy expressions.
@@ -274,7 +277,7 @@ float UPillowStarsCompanion::AdvanceComicFace(float Step, bool bSleepFace)
     const bool bNewLine = Line != Comic.Line || DialogueTime < Comic.LastLineTime;
     Comic.Line = Line;
     Comic.LastLineTime = DialogueTime;
-    if (bSleepFace || bEntering || bResting || ClosedEyes > 0.01f || IsTransitioningPose()
+    if (MotionRig->HasCloseContact() || bSleepFace || bEntering || bResting || ClosedEyes > 0.01f || IsTransitioningPose()
         || SessionVisibility < 0.93f || Routine != EPillowCompanionRoutine::Normal
         || CurrentPose != EPillowCompanionPose::Seated || ActiveGesture == EPillowCompanionGesture::Yawn
         || Line == EPillowCompanionLine::WindDown || Line == EPillowCompanionLine::LieDown)

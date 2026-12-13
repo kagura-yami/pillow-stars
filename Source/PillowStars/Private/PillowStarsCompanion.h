@@ -112,6 +112,9 @@ public:
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
         bool bTransitioning, bool bLying);
+    double GetLapSupport() const { return FMath::SmoothStep(0.0, 1.0, LapTime); }
+    double GetCheekContact() const { return FMath::SmoothStep(0.12, 1.0, CheekTime); }
+    bool HasCloseContact() const { return LapTime > 0.0 || CheekTime > 0.0; }
     void HoldBodyCollision();
     void ResetBodyCollision();
     void RebaseWorldContacts(const FTransform& Delta);
@@ -172,7 +175,8 @@ private:
     void ApplyPillowSupport(TArray<FTransform>& Pose) const;
     void AimActivityHand(TArray<FTransform>& Pose, int32 Side, const FVector& FingerDirection, const FVector& Dorsal,
         double Weight) const;
-    int32 BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts, bool bHeadOnly) const;
+    void UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull);
+    void MakeRoomOnLap(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
@@ -200,12 +204,12 @@ private:
     double LastWalkSolveTime = -1.0;
     TArray<FPillowBodyProbe, TInlineAllocator<5>> BodyProbes;
     FPillowStarsBodyPhysics BodyPhysics;
-    FPillowStarsBodyPhysics NeckPhysics;
     FPillowStarsHandPressure HandPressure;
     FPillowHandDeflection HandDeflection;
     FQuat BodyRotation = FQuat::Identity;
     FQuat NeckRotation = FQuat::Identity;
-    FVector ViewerRetreat = FVector::ZeroVector;
+    double LapTime = 0.0;
+    double CheekTime = 0.0;
     float BodyStepSeconds = 0.0f;
     bool bBodySolvePending = false;
     bool bProtectSupport = false;

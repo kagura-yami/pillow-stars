@@ -9,141 +9,115 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsBodyPhysicsTest, "PillowStars.Compa
 bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
 {
     constexpr double FrameTime = 1.0 / 60.0;
-    constexpr double SeatedLimit = 42.0;
-    constexpr double EyeRadius = 7.0;
     const FVector Pivot = FVector::ZeroVector;
-    const FPillowBodySphere Head{FVector(0.0, 0.0, 60.0), 16.0};
-    const FPillowBodySphere Seated[] = {Head};
+    const FVector NeckBase(0, 0, 47);
+    const FPillowBodySphere Head{FVector(0, 0, 60), 17.0};
+    const FPillowBodySphere Ribs[] = {{FVector(0, 0, 28), 15.0}};
     const auto Angle = [](const FQuat& Rotation)
     {
         return FMath::RadiansToDegrees(Rotation.AngularDistance(FQuat::Identity));
     };
-    const auto RotateCenter = [&](const FPillowBodySphere& Body, const FQuat& Rotation)
+    const auto HeadAt = [&](const FPillowJointDeflection& Joints)
     {
-        return Pivot + Rotation.RotateVector(Body.Center - Pivot);
+        return Joints.Spine.RotateVector(NeckBase + Joints.Neck.RotateVector(Head.Center - NeckBase));
     };
-
     FPillowStarsBodyPhysics Physics;
-    FPillowBodyProbe Eye{FVector(38.0, 0.0, 60.0), EyeRadius};
-    const auto AdvanceSeat = [&]
-    {
-        return Physics.Advance(FrameTime, Pivot, Seated, Eye, false, SeatedLimit);
-    };
-    TestTrue(TEXT("A clear initial view leaves the seated companion at rest"), AdvanceSeat().IsIdentity());
+    FPillowBodyProbe Eye{FVector(38, 0, 60), 8.0};
+    const auto AdvanceSeat = [&]() { return Physics.Advance(FrameTime, Pivot, NeckBase, Head, Ribs, Eye, false); };
+    TestTrue(TEXT("Outside the shell the viewer exerts no force"), AdvanceSeat().Spine.IsIdentity());
 
-    Eye.Center.X = -4.0;
-    const FQuat Deflection = AdvanceSeat();
-    const FVector DisplacedHead = RotateCenter(Head, Deflection);
-    const double Clearance = Head.Radius + EyeRadius;
-    TestTrue(TEXT("A headset crossing in one frame pushes the head along the approach and clears the headset"),
-        DisplacedHead.X < Eye.Center.X && FVector::Dist(DisplacedHead, Eye.Center) >= Clearance - 0.4);
-    TestTrue(TEXT("The head bends about its fixed seat pivot within the seated limit"),
-        FMath::IsNearlyEqual(FVector::Dist(DisplacedHead, Pivot), FVector::Dist(Head.Center, Pivot), 0.01)
-        && DisplacedHead.Z < Head.Center.Z - 1.0 && Angle(Deflection) <= SeatedLimit + 0.01);
+    Eye.Center.X = 13.0;
+    FPillowJointDeflection Held = AdvanceSeat();
+    TestTrue(TEXT("A tracking jump starts a finite impulse, never a one-frame tilt"),
+        Angle(Held.Spine) < 0.43 && Angle(Held.Neck) < 0.69 && HeadAt(Held).X < 0.0);
+    for (int32 Frame = 0; Frame < 60; ++Frame) { Held = AdvanceSeat(); }
+    const double Gap = FVector::Dist(HeadAt(Held), Eye.Center);
+    TestTrue(FString::Printf(TEXT("A sustained deep contact leaves %.2f cm to the skull centre"), Gap),
+        Gap > 19.0 && Angle(Held.Spine) <= 6.01 && Angle(Held.Neck) <= 7.01);
 
-    double MinimumClearance = TNumericLimits<double>::Max();
-    FQuat Held = Deflection;
-    for (int32 Frame = 0; Frame < 36; ++Frame)
-    {
-        Held = AdvanceSeat();
-        MinimumClearance = FMath::Min(MinimumClearance, FVector::Dist(RotateCenter(Head, Held), Eye.Center));
-    }
-    TestTrue(FString::Printf(TEXT("A stationary nearby headset maintains %.2f cm of separation"), MinimumClearance),
-        MinimumClearance >= Clearance - 0.4);
-
-    // Leaving tracking briefly should discard the sweep, while preserving the rendered pose on the return frame.
     Physics.ResetViewHistory();
-    const FPillowBodyProbe ClearEye{FVector(65.0, 0.0, 60.0), EyeRadius};
-    TestTrue(TEXT("Discarding old tracking samples leaves the current physical pose intact"),
-        Physics.Advance(0.0, Pivot, Seated, ClearEye, false, SeatedLimit).Equals(Held, 0.0001));
+    Eye.Center.X = 55.0;
+    const auto Paused = Physics.Advance(0.0, Pivot, NeckBase, Head, Ribs, Eye, false);
+    TestTrue(TEXT("Tracking loss holds both joints without integrating an old sweep"),
+        Paused.Neck.Equals(Held.Neck, 1.e-6) && Paused.Spine.Equals(Held.Spine, 1.e-6));
+    TestTrue(TEXT("Leaving retains the loaded pose through the first release frame"),
+        Angle(AdvanceSeat().Spine) > 0.9 * Angle(Held.Spine));
+    for (int32 Frame = 0; Frame < 120; ++Frame) { Held = AdvanceSeat(); }
+    TestTrue(TEXT("Unloaded joints settle at rest"), Angle(Held.Spine) < 0.03 && Angle(Held.Neck) < 0.03);
 
-    Eye.Center.X = 65.0;
-    FQuat Returning = AdvanceSeat();
-    TestTrue(TEXT("After the viewer backs away the head eases out of its contact pose"),
-        Angle(Returning) >= Angle(Held) * 0.25);
-    for (int32 Frame = 0; Frame < 90; ++Frame)
+    // Check grazing, a centred load with no moment, and a headset passing right through the centre.
+    for (int32 Trial = 0; Trial < 3; ++Trial)
     {
-        Returning = AdvanceSeat();
-    }
-    TestTrue(TEXT("The head settles back at the original pose after release"), Angle(Returning) < 0.3);
-
-    Eye.Center.X = -4.0;
-    TestTrue(TEXT("Crossing into the resting head keeps contact on the entry side"),
-        RotateCenter(Head, AdvanceSeat()).X < Eye.Center.X);
-    Eye.Center.X = -(Clearance + 11.0);
-    for (int32 Frame = 0; Frame < 90; ++Frame)
-    {
-        Returning = AdvanceSeat();
-    }
-    TestTrue(TEXT("Continuing out past the opposite side releases the head instead of trapping the retreat"),
-        Angle(Returning) < 0.3 && FVector::Dist(RotateCenter(Head, Returning), Eye.Center) >= Clearance);
-
-    Physics.Reset();
-    double OutsideCrouchAngle = 0.0;
-    Eye.Center.X = Clearance + 4.0;
-    for (int32 Frame = 0; Frame <= 36; ++Frame)
-    {
-        Eye.Center.Z = Head.Center.Z + FMath::Lerp(45.0, -45.0, static_cast<double>(Frame) / 36.0);
-        OutsideCrouchAngle = FMath::Max(OutsideCrouchAngle, Angle(AdvanceSeat()));
-    }
-    TestTrue(TEXT("Crouching within view but outside the contact shell does not move the companion"), OutsideCrouchAngle < 0.01);
-
-    Eye.Center.Z = Head.Center.Z;
-    Eye.Center.X = -4.0;
-    AdvanceSeat();
-    Physics.Reset();
-    Eye.Center.X = 38.0;
-    TestTrue(TEXT("Resetting after tracking loss consumes no stale probe sweep or pressure"), AdvanceSeat().IsIdentity());
-
-    FPillowStarsBodyPhysics GrazingPhysics;
-    FQuat PreviousGrazing = FQuat::Identity;
-    FVector PreviousRetreat = FVector::ZeroVector;
-    double MaxGrazingStep = 0.0;
-    double MinRetreatAlignment = 1.0;
-    FPillowBodyProbe GrazingEye{FVector::ZeroVector, EyeRadius};
-    for (int32 Frame = 0; Frame <= 90; ++Frame)
-    {
-        // Nearly collinear with the head lever. Sub-centimeter changes can move the
-        // cheapest discrete escape direction to either side of the head.
-        GrazingEye.Center = FVector(Frame % 2 == 0 ? 0.11 : -0.11,
-            0.17 * FMath::Sin(0.19 * Frame), FMath::Lerp(90.0, 79.0, FMath::Min(Frame / 50.0, 1.0)));
-        const double Step = Frame % 3 == 0 ? 0.011 : (Frame % 3 == 1 ? 0.024 : 0.016);
-        const FQuat Pose = GrazingPhysics.Advance(Step, Pivot, Seated, GrazingEye, false, SeatedLimit);
-        const FVector Retreat = RotateCenter(Head, Pose) - Head.Center;
-        MaxGrazingStep = FMath::Max(MaxGrazingStep, FMath::RadiansToDegrees(PreviousGrazing.AngularDistance(Pose)));
-        if (Retreat.SizeSquared2D() > 9.0 && PreviousRetreat.SizeSquared2D() > 9.0)
+        Physics.Reset();
+        FPillowJointDeflection Last;
+        double MaxDelta = 0.0;
+        double MaxTilt = 0.0;
+        for (int32 Frame = 0; Frame < 100; ++Frame)
         {
-            MinRetreatAlignment = FMath::Min(MinRetreatAlignment,
-                Retreat.GetSafeNormal2D() | PreviousRetreat.GetSafeNormal2D());
+            const double Step = Frame % 3 == 0 ? 0.011 : (Frame % 3 == 1 ? 0.024 : 0.016);
+            Eye.Center = Head.Center + (Trial == 0 ? FVector(0.11 * FMath::Cos(double(Frame)), 0.17 * FMath::Sin(double(Frame)), 21.0)
+                : (Trial == 1 ? FVector(0, 0, 18.0) : FVector(40.0 - Frame, 0, 0)));
+            const auto Pose = Physics.Advance(Step, Pivot, NeckBase, Head, Ribs, Eye, false);
+            MaxDelta = FMath::Max(MaxDelta, FMath::RadiansToDegrees(Pose.Spine.AngularDistance(Last.Spine)));
+            MaxTilt = FMath::Max(MaxTilt, Angle(Pose.Spine));
+            Last = Pose;
         }
-        PreviousGrazing = Pose;
-        PreviousRetreat = Retreat;
+        TestTrue(FString::Printf(TEXT("Approach %d: peak %.3f degrees, largest step %.3f"), Trial, MaxTilt, MaxDelta),
+            MaxDelta < 0.54 && (Trial < 2 ? MaxTilt < 0.25 : MaxTilt > 1.0 && MaxTilt <= 6.01));
     }
-    TestTrue(FString::Printf(TEXT("Slow irregular grazing moves at most %.2f degrees per frame with no side flip"), MaxGrazingStep),
-        MaxGrazingStep < 3.0 && MinRetreatAlignment > 0.85);
-    TestTrue(TEXT("Smoothing a grazing encounter still clears the viewer at rest"),
-        FVector::Dist(RotateCenter(Head, PreviousGrazing), GrazingEye.Center) >= Clearance - 0.5);
 
-    FPillowStarsBodyPhysics NeckOnly;
-    const FPillowBodyProbe CenteredAbove{Head.Center + FVector(0.0, 0.0, Clearance - 4.0), EyeRadius};
-    TestTrue(TEXT("An optional neck solve can leave a singular contact for the outer body constraint"),
-        NeckOnly.Advance(FrameTime, FVector(0.0, 0.0, 47.0), Seated, CenteredAbove, false, 14.0, false).IsIdentity());
+    const auto RunSweep = [&](int32 Rate)
+    {
+        FPillowStarsBodyPhysics Solver;
+        FPillowJointDeflection Pose;
+        for (int32 Frame = 0; Frame <= Rate; ++Frame)
+        {
+            const double T = static_cast<double>(Frame) / Rate;
+            const FVector Offset(FMath::Lerp(29.0, 18.0, T), 5.0 * T - 3.0, 0);
+            Pose = Solver.Advance(1.0 / Rate, Pivot, NeckBase, Head, Ribs, {Head.Center + Offset, 8}, false);
+        }
+        return Pose;
+    };
+    const auto Slow = RunSweep(30), Standard = RunSweep(72), Fast = RunSweep(120);
+    TestTrue(TEXT("Same cheek sweep at 30, 72 and 120 Hz ends within a millimetre"),
+        FVector::Dist(HeadAt(Slow), HeadAt(Standard)) < 0.1 && FVector::Dist(HeadAt(Standard), HeadAt(Fast)) < 0.1);
+
+    // Fast approach and a near miss use identical speed profiles. Only one is headed for the face.
+    for (const bool bDirect : {true, false})
+    {
+        Physics.Reset();
+        double Closest = 100.0, Peak = 0.0;
+        for (int32 Frame = 0; Frame <= 32; ++Frame)
+        {
+            const double Distance = FMath::Lerp(75.0, 12.0, FMath::SmoothStep(0.0, 0.37, Frame * FrameTime));
+            Eye.Center = Head.Center + FVector(Distance, bDirect ? 0.0 : 27.0, 0.0);
+            Held = AdvanceSeat();
+            Closest = FMath::Min(Closest, FVector::Dist(HeadAt(Held), Eye.Center));
+            Peak = FMath::Max(Peak, Angle(Held.Spine));
+        }
+        TestTrue(FString::Printf(TEXT("Rapid approach: closest %.2f cm, peak %.2f degrees"), Closest, Peak),
+            bDirect ? (Closest > 15.6 && Peak <= 6.01) : Peak < 0.01);
+        if (bDirect)
+        {
+            const auto Supported = Physics.Advance(FrameTime, Pivot, NeckBase, Head, Ribs, Eye, true);
+            TestTrue(TEXT("Entering bed support under load does not snap to a smaller joint limit"),
+                FMath::RadiansToDegrees(Supported.Spine.AngularDistance(Held.Spine)) < 0.45
+                && FMath::RadiansToDegrees(Supported.Neck.AngularDistance(Held.Neck)) < 0.7);
+        }
+    }
 
     const FPillowBodySphere Resting[] = {{FVector(44.0, 0.0, 18.0), Head.Radius}};
     Physics.Reset();
-    Eye.Center = Resting[0].Center + FVector(0.0, 33.0, 0.0);
-    Physics.Advance(FrameTime, Pivot, Resting, Eye, true, 25.0);
-    Eye.Center.Y = 7.0;
-    const FQuat Yaw = Physics.Advance(FrameTime, Pivot, Resting, Eye, true, 25.0);
-    const FVector RestingHead = RotateCenter(Resting[0], Yaw);
-    TestTrue(TEXT("The lying reaction yields sideways and keeps the head at pillow height"),
-        Angle(Yaw) > 3.0 && Angle(Yaw) <= 25.01 && RestingHead.Y < 0.0
-        && FMath::IsNearlyEqual(RestingHead.Z, Resting[0].Center.Z, 0.01));
-
-    Physics.Reset();
-    const FQuat LimitedYaw = Physics.Advance(FrameTime, Pivot, Resting, Eye, true, 7.0);
-    TestTrue(TEXT("An impossible overlap still respects the tighter sleeping limit"),
-        Angle(LimitedYaw) > 0.5 && Angle(LimitedYaw) <= 7.01);
+    const FVector OnPillow(31, 0, 18);
+    Eye.Center = Resting[0].Center + FVector(0, 13, 0);
+    for (int32 Frame = 0; Frame < 60; ++Frame)
+    {
+        Held = Physics.Advance(FrameTime, Pivot, OnPillow, Resting[0], {}, Eye, true);
+    }
+    const FVector RestingHead = Held.Spine.RotateVector(OnPillow + Held.Neck.RotateVector(Resting[0].Center - OnPillow));
+    TestTrue(TEXT("Lying pressure yields along the pillow without lifting it"),
+        RestingHead.Y < -0.2 && FMath::IsNearlyEqual(RestingHead.Z, 18.0, 0.01)
+        && Angle(Held.Spine) <= 2.51 && Angle(Held.Neck) <= 3.01);
 
     const FVector SpinePivot(0.0, 0.0, 12.0);
     const FVector NeckPivot(0.0, 0.0, 47.0);
@@ -212,6 +186,36 @@ bool FPillowStarsBodyPhysicsTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("Equal opposing hand pressures reach a balanced pose"),
         Angle(Balanced.Neck) < 0.1 && Angle(Balanced.Spine) < 0.1);
+
+    HandPressure.Reset();
+    const FPillowBodyProbe Finger[] = {{Head.Center + FVector(Head.Radius - 0.1, 0, 0), 0.9}};
+    FPillowHandDeflection LightTouch;
+    for (int32 Frame = 0; Frame < 18; ++Frame) { LightTouch = AdvanceHands(FrameTime, Finger); }
+    TestTrue(TEXT("A fingertip pressing one centimetre into the cheek barely moves the torso"),
+        Angle(LightTouch.Neck) > 0.1 && Angle(LightTouch.Neck) < 1.6 && Angle(LightTouch.Spine) < 0.6
+        && Angle(LightTouch.Neck) < Angle(ForeheadYield.Neck));
+
+    HandPressure.Reset();
+    FPillowHandDeflection Last;
+    double MaxNeck = 0.0, MaxSpine = 0.0, MaxStep = 0.0;
+    for (int32 Frame = 0; Frame < 120; ++Frame)
+    {
+        // Overlapping hands can contribute four samples on a single cheek. A
+        // tracking correction should not snap the head even if they swap sides.
+        const FVector Direction(0.0, Frame < 60 ? 1.0 : -1.0, 0.0);
+        const FPillowBodyProbe Contacts[] = {
+            {Head.Center + Direction * 12.0, 3.2}, {Head.Center + Direction * 11.0, 0.9},
+            {Head.Center + Direction * 13.0, 3.2}, {Head.Center + Direction * 12.0, 0.9}
+        };
+        const FPillowHandDeflection HeldHands = AdvanceHands(FrameTime, Contacts);
+        MaxNeck = FMath::Max(MaxNeck, Angle(HeldHands.Neck));
+        MaxSpine = FMath::Max(MaxSpine, Angle(HeldHands.Spine));
+        MaxStep = FMath::Max(MaxStep, FMath::RadiansToDegrees(FMath::Max(
+            Last.Neck.AngularDistance(HeldHands.Neck), Last.Spine.AngularDistance(HeldHands.Spine))));
+        Last = HeldHands;
+    }
+    TestTrue(FString::Printf(TEXT("Overlapping palm and finger loads keep neck %.2f, spine %.2f, step %.2f degrees"),
+        MaxNeck, MaxSpine, MaxStep), MaxNeck <= 5.01 && MaxSpine <= 2.21 && MaxStep <= 0.73 && MaxNeck > 1.0);
 
     FPillowStarsHandPressure At30;
     FPillowStarsHandPressure At60;

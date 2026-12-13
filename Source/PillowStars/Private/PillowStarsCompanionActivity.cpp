@@ -69,7 +69,8 @@ void UPillowStarsCompanion::DeferAutonomousRest()
 
 EPillowCompanionRestCue UPillowStarsCompanion::ConsumeRestCue(bool bCanRecline)
 {
-    if (!bAutonomous || bResting || bEntering || bStanding || IsTransitioningPose() || Routine == EPillowCompanionRoutine::Quiet
+    if ((MotionRig && MotionRig->HasCloseContact()) || !bAutonomous || bResting || bEntering || bStanding
+        || IsTransitioningPose() || Routine == EPillowCompanionRoutine::Quiet
         || CurrentPose != EPillowCompanionPose::Seated || bUserInteracting || bConversing)
     {
         return EPillowCompanionRestCue::None;
@@ -408,7 +409,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxActivityStep);
     const float QuietStep = FMath::Clamp(DeltaSeconds, 0.0f, MaxQuietSampleSeconds);
     const EPillowCompanionBedAction PreviousAction = BedAction;
-    const bool bContact = HandReactionAge < (bPettingReaction ? 0.90f : 0.34f);
+    const bool bClose = MotionRig->HasCloseContact();
+    const bool bContact = bClose || HandReactionAge < (bPettingReaction ? 0.90f : 0.34f);
     const bool bDrowsy = Routine == EPillowCompanionRoutine::Drowsy;
     const bool bQuiet = Routine != EPillowCompanionRoutine::Normal;
     AdvanceQuietTime(QuietStep, Viewer, (!bDrowsy && bUserInteracting) || bConversing || bContact
@@ -447,7 +449,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     YawnCooldown = FMath::Max(0.0f, YawnCooldown - QuietStep);
     ThanksCooldown = FMath::Max(0.0f, ThanksCooldown - QuietStep);
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
-    const bool bCanAttend = bAvailable && bAutonomous && !bPettingNow && ((!bQuiet && !bUserInteracting) || bConversing);
+    const bool bCanAttend = bAvailable && bAutonomous && !bClose && !bPettingNow && ((!bQuiet && !bUserInteracting) || bConversing);
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
     FVector Head;
     // Track actual proximity during interaction too. Putting down the panel
@@ -457,7 +459,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const double ViewerDistance = bHasHead ? ToViewer.Length() / Unit : 0.0;
     const double Facing = bHasHead ? ToViewer.GetSafeNormal2D() | GetForwardVector() : 0.0;
     const bool bCanGlanceAtViewer = bCanAttend && bHasHead && ViewerDistance >= 28.0;
-    const bool bNearby = bHasHead && ViewerDistance >= 28.0
+    const bool bNearby = bHasHead && (ViewerDistance >= 28.0 || bUserNearby)
         && Facing >= (bUserNearby ? 0.12 : 0.24) && ViewerDistance < (bUserNearby ? 115.0 : 92.0);
     const bool bJustApproached = bNearby && !bUserNearby;
     const bool bJustAddressed = bConversing && !bWasConversing;
@@ -475,6 +477,11 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     GlanceRemaining = bCanHoldGlance ? FMath::Max(0.0f, GlanceRemaining - Step) : 0.0f;
     ApproachGlanceCooldown = FMath::Max(0.0f, ApproachGlanceCooldown - Step);
     const bool bAddressInView = bCanGlanceAtViewer && ViewerDistance < 240.0 && Facing > -0.16;
+    if (bClose && ActiveGesture && ActiveGesture != EPillowCompanionGesture::Greet)
+    {
+        // Existing gesture weights ease out below. Do not finish a stretch or pat through the visitor.
+        ActiveGesture.Reset();
+    }
     const bool bGreeting = ActiveGesture == EPillowCompanionGesture::Greet;
     if (bAddressInView && (bJustAddressed || (bGreeting && GestureTime == 0.0f)))
     {

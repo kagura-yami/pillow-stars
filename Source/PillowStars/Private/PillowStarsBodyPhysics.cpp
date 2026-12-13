@@ -15,16 +15,19 @@ double JointInertia(double Mass, double RadiusOfGyration, const FVector& LeverAr
 }
 
 void IntegrateJoint(FVector& Angle, FVector& Velocity, FVector Torque, double Inertia,
-    double Stiffness, double Degrees, bool bYawOnly)
+    double Stiffness, double Degrees, bool bYawOnly, double MaxSpeedDegrees = 36.0)
 {
     if (bYawOnly)
     {
         Torque = FVector(0.0, 0.0, Torque.Z);
     }
-    const double Damping = 1.9 * FMath::Sqrt(Stiffness * Inertia);
+    const double Damping = 2.05 * FMath::Sqrt(Stiffness * Inertia);
     Velocity += PhysicsStep * (Torque - Angle * Stiffness - Velocity * Damping) / Inertia;
+    Velocity = Velocity.GetClampedToMaxSize(FMath::DegreesToRadians(MaxSpeedDegrees));
     const FVector Integrated = Angle + Velocity * PhysicsStep;
-    const double Limit = FMath::DegreesToRadians(Degrees);
+    // A supported pose has less travel. Ease into the tighter stop when a bed transfer begins.
+    const double Limit = FMath::Max(FMath::DegreesToRadians(Degrees),
+        Angle.Length() - PhysicsStep * FMath::DegreesToRadians(MaxSpeedDegrees));
     Angle = Integrated.GetClampedToMaxSize(Limit);
     if (Integrated.SquaredLength() > FMath::Square(Limit))
     {
@@ -41,82 +44,34 @@ FVector ContactForce(const FPillowBodyProbe& Probe, const FVector& Center, doubl
     {
         return FVector::ZeroVector;
     }
-    constexpr double ContactStiffness = 260.0;
-    const double ForceLimit = Probe.Radius <= 1.5 ? 12.0 : 30.0;
+    // A tracked point can cross a surface without meeting physical resistance.
+    // Saturate the spring and fade out the ill-defined normal near the centre.
+    constexpr double ContactStiffness = 165.0;
+    const double ForceLimit = Probe.Radius <= 1.5 ? 2.2 : 6.0;
     const double DepthMeters = (Radius + Probe.Radius - Distance) * MetersPerUnit;
-    return (Offset / Distance) * FMath::Min(DepthMeters * ContactStiffness, ForceLimit);
+    const double Load = ForceLimit * FMath::Tanh(DepthMeters * ContactStiffness / ForceLimit);
+    return (Offset / Distance) * (Load * FMath::SmoothStep(0.0, Radius * 0.6, Distance));
 }
 
-FQuat LimitRotation(const FQuat& Rotation, bool bYawOnly, double MaxAngle)
+// All contact positions are in world centimetres. Forces, inertia and angular integration use SI.
+// Only one patch of the overlapping rib/shoulder spheres bears load at a time.
+FVector ContactLoad(const FVector& Offset, double Radius, const FVector& RelativeSpeed)
 {
-    FVector Angles = Rotation.ToRotationVector();
-    if (bYawOnly)
+    const double Distance = Offset.Length();
+    if (Distance >= Radius || Distance < UE_SMALL_NUMBER)
     {
-        Angles = FVector(0.0, 0.0, Angles.Z);
-    }
-    return FQuat::MakeFromRotationVector(Angles.GetClampedToMaxSize(MaxAngle));
-}
-
-FVector EntryNormal(const FVector& Start, const FVector& End, double Radius)
-{
-    const FVector Travel = End - Start;
-    const double Offset = Start.SquaredLength() - FMath::Square(Radius);
-    const double LengthSquared = Travel.SquaredLength();
-    const double Approach = Start | Travel;
-    const double Discriminant = FMath::Square(Approach) - LengthSquared * Offset;
-    if (Offset > 0.0 && LengthSquared > UE_SMALL_NUMBER && Approach < 0.0 && Discriminant >= 0.0)
-    {
-        const double Time = (-Approach - FMath::Sqrt(Discriminant)) / LengthSquared;
-        if (Time >= 0.0 && Time <= 1.0)
-        {
-            return (Start + Travel * Time).GetSafeNormal();
-        }
-    }
-    return FVector::ZeroVector;
-}
-
-void Separate(FQuat& Rotation, FVector& AngularVelocity, const FVector& Lever, const FVector& Away,
-    double Depth, bool bYawOnly, double MaxAngle)
-{
-    FVector Axis = Lever.Cross(Away);
-    if (bYawOnly)
-    {
-        Axis = FVector(0.0, 0.0, Axis.Z);
-    }
-    const double MomentArm = Axis.Length();
-    if (Depth <= 0.0 || MomentArm < 0.25)
-    {
-        return;
+        return FVector::ZeroVector;
     }
 
-    Axis /= MomentArm;
-    double Angle = FMath::Min(Depth / MomentArm, FMath::DegreesToRadians(15.0));
-    const FVector LocalLever = Rotation.UnrotateVector(Lever);
-    for (int32 Attempt = 0; Attempt < 4; ++Attempt)
-    {
-        const FQuat Candidate = LimitRotation(FQuat(Axis, Angle) * Rotation, bYawOnly, MaxAngle);
-        const double Separation = (Candidate.RotateVector(LocalLever) - Lever) | Away;
-        if (Separation > 0.0 && (Separation <= 1.25 * Depth || Attempt == 3))
-        {
-            Rotation = Candidate;
-            AngularVelocity -= Axis * FMath::Min(AngularVelocity | Axis, 0.0);
-            return;
-        }
-        // The linearized correction can overstep near a joint's singular direction.
-        Angle *= Separation > Depth ? Depth / Separation : 0.5;
-    }
-}
-
-double RemainingOverlap(const FQuat& Rotation, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
-    const FPillowBodyProbe& Viewer)
-{
-    double Deepest = 0.0;
-    for (const FPillowBodySphere& Sphere : Spheres)
-    {
-        const FVector Center = Pivot + Rotation.RotateVector(Sphere.Center - Pivot);
-        Deepest = FMath::Max(Deepest, Sphere.Radius + Viewer.Radius - FVector::Distance(Center, Viewer.Center));
-    }
-    return Deepest;
+    const FVector Normal = Offset / Distance;
+    const double Depth = (Radius - Distance) * MetersPerUnit;
+    const double Closing = RelativeSpeed | Normal;
+    // Engage the dashpot over the first centimetre. No suction on separation.
+    const double Load = FMath::Clamp(390.0 * Depth + 12.0 * Closing * FMath::SmoothStep(0.0, 0.01, Depth), 0.0, 22.0);
+    const FVector Slip = RelativeSpeed - Normal * Closing;
+    const FVector Friction = (Slip * 9.0).GetClampedToMaxSize(0.32 * Load);
+    // Tracking can briefly put the probe through the sphere centre. Do not flip the load there.
+    return (Normal * Load + Friction) * FMath::SmoothStep(0.0, 8.0, Distance);
 }
 }
 
@@ -154,19 +109,22 @@ FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, con
         const FVector CurrentNeck = SpinePivot + Spine.RotateVector(NeckPivot - SpinePivot);
         const FVector HeadCenter = CurrentNeck + Spine.RotateVector(Neck.RotateVector(Skull.Center - NeckPivot));
         const FVector ChestCenter = SpinePivot + Spine.RotateVector(Chest.Center - SpinePivot);
-        FVector SpineTorque = FVector::ZeroVector;
-        FVector NeckTorque = FVector::ZeroVector;
+        FVector OnHead = FVector::ZeroVector;
+        FVector OnChest = FVector::ZeroVector;
         for (const FPillowBodyProbe& Hand : Hands)
         {
-            const FVector OnHead = ContactForce(Hand, HeadCenter, Skull.Radius);
-            const FVector OnChest = ContactForce(Hand, ChestCenter, Chest.Radius);
-            // Normal force is collinear with its center lever extension, so it has the same torque at the surface.
-            NeckTorque += ((HeadCenter - CurrentNeck) * MetersPerUnit).Cross(OnHead);
-            SpineTorque += ((HeadCenter - SpinePivot) * MetersPerUnit).Cross(OnHead)
-                + ((ChestCenter - SpinePivot) * MetersPerUnit).Cross(OnChest);
+            OnHead += ContactForce(Hand, HeadCenter, Skull.Radius);
+            OnChest += ContactForce(Hand, ChestCenter, Chest.Radius);
         }
-        IntegrateJoint(NeckAngle, NeckVelocity, Spine.UnrotateVector(NeckTorque), NeckInertia, 5.5, bLying ? 4.0 : 12.0, bLying);
-        IntegrateJoint(SpineAngle, SpineVelocity, SpineTorque, SpineInertia, 48.0, bLying ? 4.0 : 12.0, bLying);
+        // Fingers and palms often overlap. Bound the combined load per body
+        // segment after summing, so opposing contacts still balance.
+        OnHead = OnHead.GetClampedToMaxSize(4.2);
+        OnChest = OnChest.GetClampedToMaxSize(6.0);
+        const FVector NeckTorque = ((HeadCenter - CurrentNeck) * MetersPerUnit).Cross(OnHead);
+        const FVector SpineTorque = ((HeadCenter - SpinePivot) * MetersPerUnit).Cross(OnHead)
+            + ((ChestCenter - SpinePivot) * MetersPerUnit).Cross(OnChest);
+        IntegrateJoint(NeckAngle, NeckVelocity, Spine.UnrotateVector(NeckTorque), NeckInertia, 6.2, bLying ? 2.5 : 5.0, bLying);
+        IntegrateJoint(SpineAngle, SpineVelocity, SpineTorque, SpineInertia, 48.0, bLying ? 1.0 : 2.2, bLying);
         PendingSeconds -= PhysicsStep;
     }
     if (IsSettled())
@@ -176,138 +134,79 @@ FPillowHandDeflection FPillowStarsHandPressure::Advance(double DeltaSeconds, con
     return {FQuat::MakeFromRotationVector(SpineAngle), FQuat::MakeFromRotationVector(NeckAngle)};
 }
 
-FQuat FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot, TConstArrayView<FPillowBodySphere> Spheres,
-    const FPillowBodyProbe& Viewer, bool bYawOnly, double MaxDegrees, bool bUseFallback)
+FPillowJointDeflection FPillowStarsBodyPhysics::Advance(double DeltaSeconds, const FVector& Pivot,
+    const FVector& Neck, const FPillowBodySphere& Skull, TConstArrayView<FPillowBodySphere> Torso,
+    const FPillowBodyProbe& Viewer, bool bLying, double Support)
 {
-    const FQuat FrameStart = Rotation;
-    const double MaxAngle = FMath::DegreesToRadians(MaxDegrees);
-    if (DeltaSeconds > 0.0)
+    const auto Pose = [&]()
     {
-        const double Frame = FMath::Min(DeltaSeconds, 0.06);
-        const int32 Steps = FMath::CeilToInt(Frame / PhysicsStep);
-        const double Step = Frame / Steps;
-        FVector Angles = Rotation.ToRotationVector();
-        for (int32 Index = 0; Index < Steps; ++Index)
-        {
-            AngularVelocity += (-95.0 * Angles - 19.0 * AngularVelocity) * Step;
-            Angles += AngularVelocity * Step;
-        }
-        Rotation = LimitRotation(FQuat::MakeFromRotationVector(Angles), bYawOnly, MaxAngle);
-    }
-
-    if (Viewer.Radius <= 0.0 || Viewer.Center.ContainsNaN())
+        return FPillowJointDeflection{FQuat::MakeFromRotationVector(SpineAngle), FQuat::MakeFromRotationVector(NeckAngle)};
+    };
+    const double Frame = FMath::Clamp(DeltaSeconds, 0.0, 0.06);
+    if (Viewer.Center.ContainsNaN() || Frame <= 0.0)
     {
         ResetViewHistory();
-        return Rotation;
+        return Pose();
     }
-
-    const double ViewTravel = PreviousView.IsSet() ? FVector::Distance(*PreviousView, Viewer.Center) : 0.0;
-    const double FrameSeconds = FMath::Clamp(DeltaSeconds, 1.0 / 120.0, 0.06);
-    const bool bHardCorrection = !PreviousView.IsSet() || ViewTravel >= FMath::Max(7.0, 390.0 * FrameSeconds);
-    const bool bCanSweep = PreviousView.IsSet() && PreviousCenters.Num() == Spheres.Num()
-        && ViewTravel < 100.0;
-    if (!bCanSweep)
-    {
-        ViewNormals.Init(FVector::ZeroVector, Spheres.Num());
-    }
-
-    for (int32 Pass = 0; Pass < 5; ++Pass)
-    {
-        for (int32 Index = 0; Index < Spheres.Num(); ++Index)
-        {
-            const FPillowBodySphere& Sphere = Spheres[Index];
-            const FVector Lever = Rotation.RotateVector(Sphere.Center - Pivot);
-            const FVector RelativeView = Viewer.Center - (Pivot + Lever);
-            const double Radius = Sphere.Radius + Viewer.Radius;
-            FVector& Normal = ViewNormals[Index];
-            if (Normal.IsNearlyZero() && bCanSweep && Pass == 0)
-            {
-                Normal = EntryNormal(*PreviousView - PreviousCenters[Index], RelativeView, Radius);
-            }
-
-            double Depth = 0.0;
-            if (!Normal.IsNearlyZero())
-            {
-                constexpr double ReleaseMargin = 2.0;
-                const FVector FromRestCenter = Viewer.Center - Sphere.Center;
-                if ((FromRestCenter | Normal) < -(Radius + ReleaseMargin))
-                {
-                    // The swept contact has passed completely through the resting shell.
-                    // Resolve any overlap with the displaced part toward its resting side.
-                    Normal = -Normal;
-                }
-                const double Along = RelativeView | Normal;
-                const double SideSquared = FMath::Max(0.0, RelativeView.SquaredLength() - FMath::Square(Along));
-                if (SideSquared < FMath::Square(Radius) && Along < Radius + ReleaseMargin)
-                {
-                    Depth = FMath::Sqrt(FMath::Square(Radius) - SideSquared) - Along;
-                }
-                else
-                {
-                    Normal = FVector::ZeroVector;
-                }
-            }
-            if (Normal.IsNearlyZero() && RelativeView.SquaredLength() < FMath::Square(Radius))
-            {
-                const double Distance = RelativeView.Length();
-                Normal = Distance > UE_SMALL_NUMBER ? RelativeView / Distance : FVector::ForwardVector;
-                Depth = Radius - Distance;
-            }
-            Separate(Rotation, AngularVelocity, Lever, -Normal, Depth, bYawOnly, MaxAngle);
-        }
-    }
-
-    // If a head-on lever has no usable moment arm, look for a feasible retreat about the same joint.
-    const double RemainingDepth = bUseFallback ? RemainingOverlap(Rotation, Pivot, Spheres, Viewer) : 0.0;
-    if (RemainingDepth > 0.5)
-    {
-        const FQuat Attempt = Rotation;
-        const double HistoryWeight = bHardCorrection ? 3.0 : 12.0;
-        const double MinimumGain = bHardCorrection ? 0.01 : 0.12;
-        double BestCost = RemainingDepth * 8.0 + FrameStart.AngularDistance(Attempt) * HistoryWeight;
-        const int32 DirectionCount = bYawOnly ? 2 : 12;
-        for (int32 Direction = 0; Direction < DirectionCount; ++Direction)
-        {
-            const double Heading = 2.0 * UE_DOUBLE_PI * Direction / DirectionCount;
-            const FVector Axis = bYawOnly ? FVector::UpVector * (Direction == 0 ? 1.0 : -1.0)
-                : FVector(FMath::Cos(Heading), FMath::Sin(Heading), 0.0);
-            for (const double Fraction : {0.5, 0.75, 1.0})
-            {
-                const FQuat Candidate(Axis, Fraction * MaxAngle);
-                const double Overlap = RemainingOverlap(Candidate, Pivot, Spheres, Viewer);
-                const double Cost = Overlap * 8.0 + Attempt.AngularDistance(Candidate) * 4.0
-                    + FrameStart.AngularDistance(Candidate) * HistoryWeight;
-                if (RemainingDepth - Overlap >= MinimumGain && Cost < BestCost)
-                {
-                    Rotation = Candidate;
-                    BestCost = Cost;
-                }
-            }
-        }
-    }
-
-    if (!bHardCorrection)
-    {
-        const double AllowedDegrees = FMath::Min(8.0, 95.0 * FrameSeconds + ViewTravel * 1.8);
-        const double AllowedAngle = FMath::DegreesToRadians(AllowedDegrees);
-        const double Correction = FrameStart.AngularDistance(Rotation);
-        if (Correction > AllowedAngle)
-        {
-            Rotation = FQuat::Slerp(FrameStart, Rotation, AllowedAngle / Correction);
-        }
-    }
+    const FVector Start = PreviousView.Get(Viewer.Center);
     PreviousView = Viewer.Center;
-    PreviousCenters.Reset(Spheres.Num());
-    for (const FPillowBodySphere& Sphere : Spheres)
-    {
-        PreviousCenters.Add(Pivot + Rotation.RotateVector(Sphere.Center - Pivot));
-    }
-    return Rotation;
-}
+    const FVector Travel = Viewer.Center - Start;
+    const FVector TrackedSpeed = Travel * (MetersPerUnit / Frame);
+    const FVector ProbeVelocity = TrackedSpeed.GetClampedToMaxSize(1.2);
+    // Only anticipate a fast, continuous approach on a direct collision course.
+    // A single tracking jump or a lateral pass must not make the companion duck.
+    const double SpeedSq = TrackedSpeed.SquaredLength();
+    const bool bAnticipate = !bLying && SpeedSq > FMath::Square(1.0) && SpeedSq < FMath::Square(3.5);
+    const FVector HeadLever = (Skull.Center - Neck) * MetersPerUnit;
+    const FVector RibLever = Torso.IsEmpty() ? FVector::ZeroVector : (Torso[0].Center - Pivot) * MetersPerUnit;
+    const double NeckInertia = JointInertia(HeadNeckMass, 0.095, HeadLever);
+    const double SpineInertia = JointInertia(TorsoArmMass, 0.15, RibLever)
+        + JointInertia(HeadNeckMass, 0.095, (Skull.Center - Pivot) * MetersPerUnit);
 
-void FPillowStarsBodyPhysics::ResetViewHistory()
-{
-    PreviousView.Reset();
-    PreviousCenters.Reset();
-    ViewNormals.Reset();
+    PendingSeconds += Frame;
+    while (PendingSeconds + 1.e-9 >= PhysicsStep)
+    {
+        PendingSeconds -= PhysicsStep;
+        const FVector Probe = Start + Travel * FMath::Clamp(1.0 - PendingSeconds / Frame, 0.0, 1.0);
+        const FPillowJointDeflection Joints = Pose();
+        const FVector ToHead = Joints.Spine.RotateVector(Joints.Neck.RotateVector(HeadLever));
+        const FVector HeadArm = Joints.Spine.RotateVector((Neck - Pivot) * MetersPerUnit) + ToHead;
+        const FVector HeadSpeed = SpineVelocity.Cross(HeadArm) + Joints.Spine.RotateVector(NeckVelocity).Cross(ToHead);
+        const FVector HeadOffset = Pivot + HeadArm / MetersPerUnit - Probe;
+        double ContactRange = Skull.Radius + Viewer.Radius;
+        if (bAnticipate && HeadOffset.SquaredLength() < FMath::Square(ContactRange + 24.0))
+        {
+            const double Closing = TrackedSpeed | HeadOffset.GetSafeNormal();
+            const double MissSq = HeadOffset.SquaredLength() * FMath::Max(0.0, 1.0 - Closing * Closing / SpeedSq);
+            const double Direct = 1.0 - FMath::SmoothStep(64.0, 324.0, MissSq);
+            // Up to 90 ms of lead for an imminent impact, using the same spring, inertia and rate limits.
+            ContactRange += 9.0 * FMath::Clamp(Closing, 0.0, 2.5) * FMath::SmoothStep(1.0, 1.9, Closing) * Direct;
+        }
+        const FVector OnHead = ContactLoad(HeadOffset, ContactRange, ProbeVelocity - HeadSpeed);
+        FVector OnBody = FVector::ZeroVector;
+        FVector BodyArm = FVector::ZeroVector;
+        for (const FPillowBodySphere& Part : Torso)
+        {
+            const FVector Arm = Joints.Spine.RotateVector(Part.Center - Pivot);
+            const FVector Load = ContactLoad(Pivot + Arm - Probe, Part.Radius + Viewer.Radius,
+                ProbeVelocity - SpineVelocity.Cross(Arm * MetersPerUnit));
+            if (Load.SquaredLength() > OnBody.SquaredLength())
+            {
+                OnBody = Load;
+                BodyArm = Arm * MetersPerUnit;
+            }
+        }
+        // A supported lap takes the load through the thighs and bed. Do not lever the ribs off the seat.
+        const FVector SpineTorque = HeadArm.Cross(OnHead) + BodyArm.Cross(OnBody) * (1.0 - Support);
+        const FVector NeckTorque = Joints.Spine.UnrotateVector(ToHead.Cross(OnHead));
+        IntegrateJoint(NeckAngle, NeckVelocity, NeckTorque, NeckInertia, 11.5, bLying ? 3.0 : 7.0, bLying, 34.0);
+        IntegrateJoint(SpineAngle, SpineVelocity, SpineTorque, SpineInertia, 79.0, bLying ? 2.5 : 6.0, bLying, 21.0);
+    }
+    if (SpineAngle.IsNearlyZero(1.e-5) && NeckAngle.IsNearlyZero(1.e-5)
+        && SpineVelocity.IsNearlyZero(1.e-5) && NeckVelocity.IsNearlyZero(1.e-5))
+    {
+        SpineAngle = NeckAngle = SpineVelocity = NeckVelocity = FVector::ZeroVector;
+        return {};
+    }
+    return Pose();
 }
