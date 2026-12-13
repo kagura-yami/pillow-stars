@@ -137,6 +137,8 @@ void UPillowStarsCompanion::ResetActivity()
     BedAction = EPillowCompanionBedAction::None;
     SmileWeight = SmileTarget = 0.0f;
     DialogueFace = {};
+    DialogueLine = {};
+    Comic = {};
     RelaxWeight = BrowWeight = 0.0f;
     ThanksCooldown = YawnCooldown = 0.0f;
     BlinkAge = 1.0f;

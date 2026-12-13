@@ -238,6 +238,9 @@ public:
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
     void SetDialogueExpression(const UPillowStarsCompanionDialogue* Dialogue);
+#if WITH_DEV_AUTOMATION_TESTS
+    void PreviewComicFace(int32 Index, float Strength);
+#endif
     void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume,
         bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector,
         EPillowCompanionRoutine InRoutine = EPillowCompanionRoutine::Normal, bool bAllowSleepTurn = true);
@@ -395,7 +398,30 @@ private:
         float Applied = -1.0f;
         bool bSupported = false;
     };
-    FFaceControl FaceControls[7];
+    enum class EComicFace : uint8
+    {
+        Squeeze, Owo, Blank, Wink, Puff, Shy, Sparkle, Tear, Tease, Smug, Heart, Dizzy, Sweat, Cat, None
+    };
+    static constexpr int32 BasicFaceCount = 7;
+    static constexpr int32 ComicFaceCount = static_cast<int32>(EComicFace::None);
+    FFaceControl FaceControls[BasicFaceCount + ComicFaceCount];
+    struct FComicReaction
+    {
+        EComicFace Face = EComicFace::None;
+        EPillowCompanionLine Line{};
+        float Time = 0.0f;
+        float Hold = 0.0f;
+        float LastLineTime = 0.0f;
+        float TouchCooldown = 0.0f;
+        uint8 Taps = 0, Strokes = 0, Greetings = 0, Refusals = 0, Replies = 0;
+        bool bTouch = false;
+    };
+    FComicReaction Comic;
+    EComicFace ResolveFace(EComicFace Face) const;
+    void PlayComicFace(EComicFace Face, float Delay, float Hold, bool bTouch = false);
+    void ReactToComicTouch(bool bStroke);
+    float AdvanceComicFace(float Step, bool bSleepFace);
+    void ApplyFaceWeights(const float (&Base)[BasicFaceCount], EComicFace Face, float Weight);
     struct FDialogueFace
     {
         float MouthA = 0.0f;

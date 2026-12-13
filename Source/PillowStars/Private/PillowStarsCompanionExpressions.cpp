@@ -7,7 +7,11 @@ namespace
 {
 const FName ExpressionNames[] = {
     TEXT("Blink"), TEXT("CompanionSmile"), TEXT("CompanionMouthA"), TEXT("CompanionMouthO"),
-    TEXT("CompanionJoy"), TEXT("CompanionRelax"), TEXT("CompanionBrow")
+    TEXT("CompanionJoy"), TEXT("CompanionRelax"), TEXT("CompanionBrow"),
+    TEXT("CompanionSqueeze"), TEXT("CompanionOwo"), TEXT("CompanionBlank"), TEXT("CompanionWink"),
+    TEXT("CompanionPuff"), TEXT("CompanionShy"), TEXT("CompanionSparkle"), TEXT("CompanionTear"),
+    TEXT("CompanionTease"), TEXT("CompanionSmug"), TEXT("CompanionHeart"), TEXT("CompanionDizzy"),
+    TEXT("CompanionSweat"), TEXT("CompanionCat")
 };
 
 float FacePulse(float Time, float Start, float Peak, float Hold, float End)
@@ -31,7 +35,7 @@ float UPillowStarsCompanion::AdvanceBlink(float Step)
 {
     // Let the eyes finish reopening and hold the first look after waking.
     // A pending double blink must not close them again halfway through.
-    if (ClosedEyes > 0.05f)
+    if (ClosedEyes > 0.05f || (Comic.Face != EComicFace::None && Comic.Time >= -0.10f))
     {
         BlinkAge = 1.0f;
         NextBlink = FMath::Max(NextBlink, 1.25f);
@@ -180,6 +184,7 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Awake = bSleepFace ? 0.0f : 1.0f - Sustained;
     const float Social = Routine == EPillowCompanionRoutine::Normal ? Awake : 0.0f;
     const float Poke = bPettingReaction ? 0.0f : FacePulse(HandReactionAge, 0.06f, 0.14f, 0.18f, 0.34f);
+    const float ComicWeight = AdvanceComicFace(Step, bSleepFace);
     AdvanceDialogueFace(Step, bSleepFace);
 
     // The palm rises before the intake of breath. The lips round on release, then
@@ -207,12 +212,138 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Brow = Social * FMath::Max(BrowWeight, DialogueFace.Brow) * (1.0f - Joy);
 
     const float Values[] = {Lids, Smile, MouthA, MouthO, Joy, Relax, Brow};
-    static_assert(UE_ARRAY_COUNT(Values) == UE_ARRAY_COUNT(ExpressionNames));
-    for (int32 Index = 0; Index < UE_ARRAY_COUNT(Values); ++Index)
+    ApplyFaceWeights(Values, Comic.Face, ComicWeight);
+}
+
+UPillowStarsCompanion::EComicFace UPillowStarsCompanion::ResolveFace(EComicFace Face) const
+{
+    const auto Supports = [this](EComicFace Choice)
+    {
+        return Choice != EComicFace::None && FaceControls[BasicFaceCount + static_cast<int32>(Choice)].bSupported;
+    };
+    if (Supports(Face)) { return Face; }
+    // The two smaller exports have no hearts, swirls, sweat drops or cat pupils.
+    switch (Face)
+    {
+    case EComicFace::Heart: Face = EComicFace::Sparkle; break;
+    case EComicFace::Dizzy: Face = EComicFace::Puff; break;
+    case EComicFace::Sweat: Face = EComicFace::Shy; break;
+    case EComicFace::Cat: Face = EComicFace::Owo; break;
+    default: return EComicFace::None;
+    }
+    return Supports(Face) ? Face : EComicFace::None;
+}
+
+void UPillowStarsCompanion::PlayComicFace(EComicFace Face, float Delay, float Hold, bool bTouch)
+{
+    Comic.Face = ResolveFace(Face);
+    Comic.Time = -Delay;
+    Comic.Hold = Hold * ExpressionRandom.FRandRange(0.94f, 1.06f);
+    Comic.bTouch = bTouch;
+}
+
+void UPillowStarsCompanion::ReactToComicTouch(bool bStroke)
+{
+    if (Comic.TouchCooldown > 0.0f || bEntering || bResting || Routine != EPillowCompanionRoutine::Normal
+        || CurrentPose != EPillowCompanionPose::Seated || IsTransitioningPose() || SessionVisibility < 0.93f)
+    {
+        return;
+    }
+    // The head recoil and reflex blink happen first. Leave the second half of
+    // the thank-you bow to its own smile. Sustained contact cannot loop a pose.
+    if (bStroke)
+    {
+        constexpr EComicFace Strokes[] = {EComicFace::Shy, EComicFace::Heart, EComicFace::Cat, EComicFace::Sparkle};
+        PlayComicFace(Strokes[Comic.Strokes++ % UE_ARRAY_COUNT(Strokes)], 0.30f, 0.48f, true);
+        Comic.TouchCooldown = 2.4f;
+    }
+    else
+    {
+        constexpr EComicFace Taps[] = {EComicFace::Squeeze, EComicFace::Blank, EComicFace::Puff,
+            EComicFace::Dizzy, EComicFace::Tease, EComicFace::Smug};
+        const auto Face = Taps[Comic.Taps++ % UE_ARRAY_COUNT(Taps)];
+        PlayComicFace(Face, 0.235f, Face == EComicFace::Blank ? 0.31f : 0.48f, true);
+        Comic.TouchCooldown = 1.1f;
+    }
+}
+
+float UPillowStarsCompanion::AdvanceComicFace(float Step, bool bSleepFace)
+{
+    Comic.TouchCooldown = FMath::Max(0.0f, Comic.TouchCooldown - Step);
+    const auto Line = DialogueLine;
+    const bool bNewLine = Line != Comic.Line || DialogueTime < Comic.LastLineTime;
+    Comic.Line = Line;
+    Comic.LastLineTime = DialogueTime;
+    if (bSleepFace || bEntering || bResting || ClosedEyes > 0.01f || IsTransitioningPose()
+        || SessionVisibility < 0.93f || Routine != EPillowCompanionRoutine::Normal
+        || CurrentPose != EPillowCompanionPose::Seated || ActiveGesture == EPillowCompanionGesture::Yawn
+        || Line == EPillowCompanionLine::WindDown || Line == EPillowCompanionLine::LieDown)
+    {
+        Comic.Face = EComicFace::None;
+        return 0.0f;
+    }
+
+    const bool bContact = Comic.bTouch && Comic.Face != EComicFace::None;
+    const bool bWave = ActiveGesture == EPillowCompanionGesture::Greet;
+    const auto Greet = [this](float Delay)
+    {
+        constexpr EComicFace Faces[] = {EComicFace::Wink, EComicFace::Tease, EComicFace::Owo, EComicFace::Squeeze};
+        PlayComicFace(Faces[Comic.Greetings++ % UE_ARRAY_COUNT(Faces)], Delay, 0.46f);
+    };
+    if (!bContact && bNewLine)
+    {
+        // End each spoken phrase before borrowing the mouth for a comic beat.
+        Comic.Face = EComicFace::None;
+        if (DialogueTime < 0.16f)
+        {
+            switch (Line)
+            {
+            case EPillowCompanionLine::Listening: PlayComicFace(EComicFace::Owo, 0.48f, 0.56f); break;
+            case EPillowCompanionLine::Greet: Greet(1.52f); break;
+            case EPillowCompanionLine::Sit:
+                PlayComicFace((Comic.Replies++ % 2) ? EComicFace::Smug : EComicFace::Shy, 1.84f, 0.40f);
+                break;
+            case EPillowCompanionLine::ChangePose: PlayComicFace(EComicFace::Cat, 1.50f, 0.43f); break;
+            case EPillowCompanionLine::Invitation: PlayComicFace(EComicFace::Sparkle, 1.75f, 0.64f); break;
+            case EPillowCompanionLine::Unavailable:
+                PlayComicFace((Comic.Refusals++ % 2) ? EComicFace::Tear : EComicFace::Sweat, 1.98f, 0.35f);
+                break;
+            default: break;
+            }
+        }
+    }
+    if (!bContact && Line == EPillowCompanionLine::None && bWave && GestureTime <= Step)
+    {
+        Greet(0.88f);
+    }
+    if (Comic.Face == EComicFace::None) { return 0.0f; }
+    Comic.Time += Step;
+    if (Comic.Time <= 0.0f) { return 0.0f; }
+    // Some VRMs move the iris several centimetres to uncover the drawn eye.
+    // A partial weight can expose the inside of the head. Switch these like a cel.
+    const bool bCut = Comic.Face == EComicFace::Squeeze || Comic.Face == EComicFace::Blank;
+    const float Ease = bCut ? 0.0f : 0.105f;
+    if (Comic.Time >= Comic.Hold + 2.0f * Ease)
+    {
+        Comic.Face = EComicFace::None;
+        return 0.0f;
+    }
+    return bCut ? 1.0f : FacePulse(Comic.Time, 0.0f, Ease, Ease + Comic.Hold, 2.0f * Ease + Comic.Hold);
+}
+
+void UPillowStarsCompanion::ApplyFaceWeights(const float (&Base)[BasicFaceCount], EComicFace Face, float Weight)
+{
+    if (Weight > 0.0f)
+    {
+        MotionRig->ActivityPose.EyeAim *= 1.0f - Weight;
+    }
+    const int32 Active = BasicFaceCount + static_cast<int32>(Face);
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(ExpressionNames); ++Index)
     {
         FFaceControl& Channel = FaceControls[Index];
         if (!Channel.bSupported) { continue; }
-        const float Value = FMath::Clamp(Values[Index], 0.0f, 1.0f);
+        const float Value = Index < BasicFaceCount ? FMath::Clamp(Base[Index], 0.0f, 1.0f) * (1.0f - Weight)
+            : (Index == Active ? Weight : 0.0f);
         if (FMath::Abs(Channel.Applied - Value) > 0.001f || (Channel.Applied != Value && (Value == 0.0f || Value == 1.0f)))
         {
             MotionRig->SetMorphTarget(ExpressionNames[Index], Value);
@@ -220,3 +351,14 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
         }
     }
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+void UPillowStarsCompanion::PreviewComicFace(int32 Index, float Strength)
+{
+    check(Index >= 0 && Index < ComicFaceCount);
+    const auto Face = ResolveFace(static_cast<EComicFace>(Index));
+    const float Neutral[BasicFaceCount] = {};
+    const bool bCut = Face == EComicFace::Squeeze || Face == EComicFace::Blank;
+    ApplyFaceWeights(Neutral, Face, bCut ? (Strength > 0.5f ? 1.0f : 0.0f) : Strength);
+}
+#endif

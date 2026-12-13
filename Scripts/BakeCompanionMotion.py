@@ -32,6 +32,82 @@ CLIP_BEAT_FRAMES = {
 }
 
 
+def stylize_face(expression, positions, basis, iris, highlights):
+    """Finish Victoria's comic reactions in bind space, before FBX axis conversion."""
+    if expression == "CompanionBlank":
+        # The sclera is a separate skinned shell. Tuck both moving layers behind it,
+        # including enough clearance for eye tracking to rotate the hidden iris.
+        for i in iris | highlights:
+            positions[i].y -= .033
+        # Round the two eye openings. Use a continuous field on both sides of
+        # the seam so that the skin, white of the eye and liner stay connected.
+        for point, (x, y, z) in zip(positions, basis, strict=True):
+            if y > .035:
+                dx = abs(x) - .045
+                dz = z - 1.556
+                falloff = exp(-(dx / .040) ** 4 - (dz / .029) ** 4)
+                point.x -= (.27 if x > 0 else -.27) * dx * falloff
+                point.y += .115 * dx * falloff
+                point.z -= .15 * dz * falloff
+    elif expression in ("CompanionHeart", "CompanionCat", "CompanionDizzy"):
+        # Both layers are skinned to the eye. Warp them as a pair, following
+        # the slant of the original eye surface when changing the contour.
+        for i in iris | highlights:
+            x, y, z = basis[i]
+            u = (abs(x) - .043) / .015
+            v = (z - 1.558) / .020
+            if expression == "CompanionHeart":
+                # Round the upper lobes, pinch the notch and taper to a point.
+                width = 1.04 + .23 * v
+                height = v * (1.25 - .87 * exp(-(u / .32) ** 2)) if v > 0 else v * (1.17 - .59 * abs(u))
+                dx = .015 * u * width
+                dz = .012 * height
+            elif expression == "CompanionCat":
+                dx = .009 * u * (1 - .48 * abs(v))
+                dz = .021 * v
+            else:
+                # Tiny off-balance pupils, tucked inside the wide-open lids.
+                dx = .006 * u - .002
+                dz = .007 * v + (.003 if x > 0 else -.003)
+            new_x = .044 + dx
+            positions[i] = Vector((new_x if x > 0 else -new_x, y + .42 * (abs(x) - new_x), 1.557 + dz))
+    elif expression in ("CompanionOwo", "CompanionSparkle", "CompanionTear"):
+        # Preserve eye size when raising the lids. The original surprised key
+        # shrinks the irises, which reads as alarm rather than anticipation.
+        for i in iris | highlights:
+            positions[i] = basis[i].copy()
+            if i in highlights and expression != "CompanionOwo":
+                point = positions[i]
+                upper = min(1, max(0, (point.z - 1.553) / .009))
+                offset = point.x - (.043 if point.x > 0 else -.043)
+                point.x += upper * (.56 * offset - .006)
+                point.z += upper * (.40 * (point.z - 1.558) - .003)
+                point.y += upper * .0007 - .42 * (abs(point.x) - abs(basis[i].x))
+
+    for point, (x, y, z) in zip(positions, basis, strict=True):
+        if y < .018 or not 1.477 < z < 1.531:
+            continue
+        lip = exp(-((x - .00048) / .022) ** 2 - ((z - 1.503) / .009) ** 2)
+        if expression in ("CompanionExcited", "CompanionOwo", "CompanionCat"):
+            # Raise the center of the small smile into the doubled curve of a w.
+            if 1.487 < z < 1.519:
+                height = .005 if expression == "CompanionExcited" else .009
+                point.z += height * exp(-((x - .00048) / .0064) ** 2 - ((z - 1.503) / .0062) ** 2)
+                if expression == "CompanionOwo":
+                    point.x -= .22 * (x - .00048) * lip
+        elif expression == "CompanionPuff":
+            cheek = exp(-((abs(x) - .054) / .023) ** 2 - ((z - 1.506) / .015) ** 2)
+            point.x += (.008 if x > 0 else -.008) * cheek
+            point.y += .007 * cheek + .003 * lip
+        elif expression == "CompanionDizzy":
+            point.z += .0045 * lip * ((x / .005) ** 2 - 1) * exp(-(x / .009) ** 2)
+        elif expression == "CompanionSmug":
+            point.z += .28 * x * lip
+        elif expression in ("CompanionSqueeze", "CompanionBlank"):
+            # Narrow both the lip contour and mouth cavity, including teeth.
+            point.x = .00048 + (point.x - .00048) * (1 - .64 * exp(-((x - .00048) / .028) ** 4))
+
+
 def load_avatar(source, output):
     data = source.read_bytes()
     magic, version, length, json_size, chunk = struct.unpack_from("<4s4I", data)
@@ -75,6 +151,22 @@ def load_avatar(source, output):
         "CompanionJoy": facial_parts(EYE_Joy=1.0, BRW_Joy=.55),
         "CompanionRelax": facial_parts(EYE_Close=.45, BRW_Fun=.26),
         "CompanionBrow": facial_parts(BRW_Surprised=1.0),
+        # Each reaction owns the whole face. No additional blink, vowel or
+        # smile should be mixed over these targets at full weight.
+        "CompanionSqueeze": extra_eyes + facial_parts(BRW_Sorrow=.56, MTH_U=.52, MTH_Angry=.36),
+        "CompanionOwo": facial_parts(EYE_Surprised=1, BRW_Surprised=.70, MTH_Fun=.92, MTH_U=.08),
+        "CompanionBlank": facial_parts(EYE_Surprised=1, BRW_Surprised=1, MTH_O=.40),
+        "CompanionWink": facial_parts(EYE_Joy_L=1, BRW_Joy=.60, MTH_Fun=.40, MTH_Joy=.60),
+        "CompanionPuff": facial_parts(EYE_Angry=.46, BRW_Angry=.64, MTH_Angry=.75, MTH_Sorrow=.25),
+        "CompanionShy": facial_parts(EYE_Sorrow=.52, EYE_Close=.24, BRW_Sorrow=.61, MTH_Fun=.54),
+        "CompanionSparkle": facial_parts(EYE_Surprised=.86, BRW_Joy=.70, MTH_Joy=.73, MTH_Fun=.27),
+        "CompanionTear": facial_parts(EYE_Sorrow=.94, BRW_Sorrow=1, MTH_Sorrow=.86),
+        "CompanionTease": facial_parts(EYE_Joy_R=1, BRW_Fun=.65, MTH_Joy=.74, HA_Fung1=.90),
+        "CompanionSmug": facial_parts(EYE_Close=.38, EYE_Angry=.24, BRW_Fun=.84, MTH_Fun=.94),
+        "CompanionHeart": facial_parts(EYE_Surprised=.86, BRW_Joy=.85, MTH_Fun=.66, MTH_Joy=.34),
+        "CompanionCat": facial_parts(EYE_Angry=.53, BRW_Fun=.56, MTH_Fun=.98, MTH_U=.02),
+        "CompanionDizzy": facial_parts(EYE_Surprised=.92, BRW_Sorrow=.86, MTH_Angry=.50, MTH_O=.15),
+        "CompanionSweat": facial_parts(EYE_Joy=.95, BRW_Sorrow=1, MTH_I=.42, MTH_Fun=.36),
     }
     for mesh in meshes:
         if not mesh.data.shape_keys:
@@ -83,6 +175,15 @@ def load_avatar(source, output):
         keys = mesh.data.shape_keys.key_blocks
         basis = [vertex.co.copy() for vertex in keys[0].data]
         targets = {}
+        if node["mesh"] == face_index:
+            def vertices_for(material):
+                slot = next(i for i, item in enumerate(document["materials"]) if material in item["name"])
+                return {v for poly in mesh.data.polygons if mesh.data.materials[poly.material_index].name
+                        == f"Surface_{slot:02}" for v in poly.vertices}
+            iris = vertices_for("_EyeIris_")
+            highlights = vertices_for("_EyeHighlight_")
+            if not iris or not highlights:
+                raise ValueError("Victoria is missing the eye layers used for comic reactions")
         for expression, entries in expressions.items():
             bindings = [entry for entry in entries if entry["mesh"] == node["mesh"]]
             if not bindings:
@@ -91,18 +192,16 @@ def load_avatar(source, output):
             for entry in bindings:
                 for i, vertex in enumerate(keys[entry["index"] + 1].data):
                     positions[i] += (vertex.co - basis[i]) * (entry["weight"] / 100.0)
-            if expression == "CompanionExcited" and node["mesh"] == face_index:
-                # Raise the center of the small smile to form the doubled curve of a w mouth.
-                for point, (x, y, z) in zip(positions, basis, strict=True):
-                    if y > .018 and 1.487 < z < 1.519:
-                        point.z += .005 * exp(-((x - .00048) / .0064) ** 2 - ((z - 1.503) / .0062) ** 2)
+            if node["mesh"] == face_index:
+                stylize_face(expression, positions, basis, iris, highlights)
             targets[expression] = positions
         for shape in reversed(list(keys)):
             mesh.shape_key_remove(shape)
         if targets:
             mesh.shape_key_add(name="Basis")
             for expression, positions in targets.items():
-                shape = mesh.shape_key_add(name=expression)
+                shape = mesh.shape_key_add(name=expression, from_mix=False)
+                shape.value = 0.0  # Blender 5.0 otherwise starts a new key fully engaged.
                 for point, target in zip(shape.data, positions, strict=True):
                     point.co = target
 

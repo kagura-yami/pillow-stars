@@ -12,6 +12,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from BakeCompanionMotion import export_fbx
+from EkuExpressions import apply_eku_expressions
 
 
 CLIPS = ("SeatToBack", "BackToSide", "SideToProne", "NaturalWalk")
@@ -135,6 +136,52 @@ def bake_expressions(mesh, mesh_index, presets):
         "CompanionRelax": first_shape("eye_sleepy", "eye_sleepy_1", "eye_relax"),
         "CompanionBrow": first_shape("eyebrow_up", "eyebrow_confuse_1"),
     }
+    # Work with authored face keys, not the complete list of costume/shape sliders.
+    # Different exporters keep different MMD aliases even within this same roster.
+    if expressions["Blink"] and "mouth_ω" in keys.key_blocks:
+        cat_mouth = first_shape("mouth_ω")
+        smile_brow = first_shape("eyebrow_smile", "eyebrow_fun", weight=.57)
+        worry = first_shape("eyebrow_trouble", "eyebrow_sad", "eyebrow_sad_1", weight=.70)
+        up = first_shape("eyebrow_up", "eyebrow_confuse_1", weight=.60)
+        # Full-face blush overlays require alpha blending. Pick the cheek decals
+        # that keep their intended outline on the mobile masked material.
+        shy = first_shape("Option_hoppe", "extra_shy_2")
+        squint = first_shape("eye_jitome_1", "jitome_1", "eye_jito_1", weight=.66)
+        squeeze = first_shape("eye_><", "Option_><")
+        round_eyes = first_shape("eye_surprise", weight=.85) + first_shape("eye_big", weight=.32)
+        big_eyes = round_eyes or first_shape("eye_uruuru", weight=.65)
+        astonished = first_shape("eye_OO", "Option_hachume", "はちゅ目")
+        small_mouth = first_shape("mouth_o", "mouth_o_small", "mouth_O", "mouth_o_1", weight=.62)
+        blush_smile = first_shape("eye_smile_1")
+        wink = first_shape("eye_smile_1_L", "ウィンク２") or bound_shapes("blink_l")
+        puff = first_shape("cheek_puku-", "Option_cheek_puku-", "face_cheek_puku_R")
+        expressions.update({
+            "CompanionSqueeze": squeeze + smile_brow + cat_mouth,
+            "CompanionOwo": big_eyes + up + cat_mouth,
+            "CompanionBlank": astonished + up + small_mouth,
+            "CompanionWink": wink + smile_brow + first_shape("mouth_ω_open_1", "mouth_ω_open", "mouth_ω"),
+            "CompanionPuff": puff + squint + first_shape("mouth_puku-", "mouth_angry", weight=.84)
+                             + first_shape("eyebrow_angry_1", "eyebrow_down", weight=.57),
+            "CompanionShy": shy + blush_smile + worry + smile_shapes,
+            "CompanionSparkle": first_shape("星目", "eye_uruuru") + smile_brow
+                                + first_shape("mouth_wa", "mouth_a_1", weight=.60),
+            "CompanionTear": first_shape("Option_tear_1", "extra_tear_1") + worry
+                             + first_shape("eye_sad", "eye_uruuru", weight=.68)
+                             + first_shape("mouth_Λ_1", "mouth_Λ", "mouth_angry", weight=.60),
+            "CompanionTease": first_shape("eye_smile_1_R", "ｳｨﾝｸ２右") + up
+                              + first_shape("mouth_tehepero_1", "mouth_tehepero_1_L", "mouth_yaeba_2_L"),
+            "CompanionSmug": squint + first_shape("mouth_grin_L", "mouth_ω", weight=.72)
+                             + first_shape("eyebrow_up_L", "eyebrow_tsuri", weight=.55),
+        })
+        for name, eye, features in [
+            ("CompanionHeart", first_shape("はぁと"), smile_brow + cat_mouth),
+            ("CompanionDizzy", first_shape("Option_guruguru", "eye_guruguru"),
+             worry + first_shape("mouth_~□", "mouth_~□_1", weight=.70)),
+            ("CompanionSweat", first_shape("Option_sweat_1"), worry + squint + first_shape("mouth_straight")),
+            ("CompanionCat", first_shape("eye_pupil_cat"), cat_mouth + smile_brow),
+        ]:
+            if eye:
+                expressions[name] = eye + features
     targets = {}
     for name, shapes in expressions.items():
         if not shapes:
@@ -144,12 +191,15 @@ def bake_expressions(mesh, mesh_index, presets):
             for index, vertex in enumerate(shape.data):
                 target[index] += (vertex.co - basis[index]) * weight
         targets[name] = target
+    if "extra_shy_2" in keys.key_blocks:
+        apply_eku_expressions(mesh, basis, targets)
     for shape in reversed(list(keys.key_blocks)):
         mesh.shape_key_remove(shape)
     if targets:
         mesh.shape_key_add(name="Basis")
         for name, target in targets.items():
-            shape = mesh.shape_key_add(name=name)
+            shape = mesh.shape_key_add(name=name, from_mix=False)
+            shape.value = 0.0
             for vertex, position in zip(shape.data, target, strict=True):
                 vertex.co = position
 

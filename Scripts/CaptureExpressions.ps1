@@ -7,13 +7,14 @@ param(
     [switch]$Reading,
     [switch]$Dialogue,
     [switch]$Idle,
+    [switch]$Faces,
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Reading -and $Avatar -ne 'Victoria') { throw 'The reading capture uses Victoria only.' }
-if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Idle.IsPresent -gt 1) {
-    throw 'Choose only one of reading, dialogue or idle.'
+if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Idle.IsPresent + [int]$Faces.IsPresent -gt 1) {
+    throw 'Choose only one of reading, dialogue, idle or faces.'
 }
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
@@ -27,7 +28,7 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = if ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } else { "Expressions-$Avatar" }
+$name = if ($Faces) { "Faces-$Avatar" } elseif ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } else { "Expressions-$Avatar" }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -40,6 +41,7 @@ $arguments = @(
 if ($Reading) { $arguments += '-PillowReading' }
 if ($Dialogue) { $arguments += '-PillowDialogue' }
 if ($Idle) { $arguments += '-PillowIdle' }
+if ($Faces) { $arguments += '-PillowFaces' }
 $start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
 $index = Join-Path $report 'index.json'

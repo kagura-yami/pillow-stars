@@ -2060,6 +2060,7 @@ void UPillowStarsCompanion::ReactToHandContact(bool bPetting, const FVector& Con
     InitialHeadReaction = MotionRig->HeadReaction;
     bPettingReaction = bPetting;
     HandReactionAge = 0.0f;
+    ReactToComicTouch(bPetting);
     if (bPetting && bAutonomous && !bUserInteracting && !bConversing && !bStanding && !bEntering
         && !ActiveGesture && Routine == EPillowCompanionRoutine::Normal && ThanksCooldown <= 0.0f)
     {
@@ -2259,6 +2260,12 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
     else if (bWasTracked && MotionRig)
     {
         MotionRig->HoldBodyCollision();
+        if (Comic.Face != EComicFace::None)
+        {
+            Comic.Face = EComicFace::None;
+            const float Neutral[BasicFaceCount] = {ClosedEyes};
+            ApplyFaceWeights(Neutral, EComicFace::None, 0.0f);
+        }
     }
 
     if (!bViewRenderable || SessionVisibility <= UE_KINDA_SMALL_NUMBER)
