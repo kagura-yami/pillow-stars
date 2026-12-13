@@ -106,6 +106,16 @@ bool FPillowCompanionHandPresetsTest::RunTest(const FString& Parameters)
         Tick();
         FVector Head, Chest;
         if (!TestTrue(TEXT("Seat exposes a head target"), Actor->GetHandContactTargets(Head, Chest))) { return; }
+        Actor->ReactToHandContact(false, Head + FVector(0, 4, 1));
+        bool bSurprised = false, bBlinkedAgain = false;
+        for (int32 Frame = 0; Frame < 220; ++Frame)
+        {
+            Tick();
+            bSurprised |= Frame < 10 && Rig->GetMorphTarget(O) > 0.10f && Rig->GetMorphTarget(Brow) > 0.10f;
+            bBlinkedAgain |= Frame > 30 && Rig->GetMorphTarget(Blink) > 0.90f;
+        }
+        TestTrue(FString(Avatar) + TEXT(" recovers spontaneous blinks after a tap"),
+            bSurprised && bBlinkedAgain && Rig->GetMorphTarget(O) < 0.01f);
         Actor->ReactToHandContact(true, Head + FVector(0, 1, 5));
         float PeakJoy = 0.0f;
         for (int32 Frame = 0; Frame < 86; ++Frame)

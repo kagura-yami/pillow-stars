@@ -1987,7 +1987,14 @@ float UPillowStarsCompanion::AdvanceHandReaction(float DeltaSeconds)
         return 0.0f;
     }
 
-    HandReactionAge = FMath::Min(HandReactionAge + FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), Duration);
+    HandReactionAge += FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds);
+    if (HandReactionAge >= Duration)
+    {
+        // A tap ends at 0.34 s, before the blink and stroking guards expire.
+        // Return to the same idle state as placement instead of freezing that clock.
+        ResetHandReaction();
+        return 0.0f;
+    }
     const float Attack = FMath::SmoothStep(0.0f, bPettingReaction ? 0.24f : 0.075f, HandReactionAge);
     const float Release = 1.0f - FMath::SmoothStep(bPettingReaction ? 0.37f : 0.11f, Duration, HandReactionAge);
     const bool bSeated = CurrentPose == EPillowCompanionPose::Seated;

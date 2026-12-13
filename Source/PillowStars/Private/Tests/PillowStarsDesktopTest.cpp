@@ -1797,6 +1797,7 @@ struct FPillowStarsPanelTestAccess
         double Wave = 0.0;
         bool bThanks = false;
         bool bYawn = false;
+        bool bTap = false;
         bool bBookVisible = true;
         bool bFirstPage = false;
         bool bSecondPage = false;
@@ -1810,6 +1811,12 @@ struct FPillowStarsPanelTestAccess
                 Actor->ReactToHandContact(true, Head + FVector(0, 2, 6));
             }
             if (!bReading && Frame == 13 * Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Yawn); }
+            if (!bReading && Frame == 11 * Rate)
+            {
+                FVector Head, Chest;
+                if (!Test.TestTrue(TEXT("The head accepts a tap after the yawn"), Actor->GetHandContactTargets(Head, Chest))) { break; }
+                Actor->ReactToHandContact(false, Head + FVector(0, 5, 1));
+            }
             for (int32 Substep = 0; Substep < 3; ++Substep)
             {
                 Actor->Advance(1.0f / (3 * Rate), Eye, true);
@@ -1834,6 +1841,8 @@ struct FPillowStarsPanelTestAccess
             }
             bThanks |= Frame >= 3 * Rate && Frame < 13 * Rate / 2 && Pose.Thanks > 0.4;
             bYawn |= Frame >= 13 * Rate / 2 && Frame < 11 * Rate && Pose.Yawn > 0.4;
+            bTap |= Frame >= 11 * Rate && Rig->GetMorphTarget(TEXT("CompanionMouthO")) > 0.09f
+                && Rig->GetMorphTarget(TEXT("CompanionBrow")) > 0.10f;
             for (const FVector& WorldPosition : {Head, Left, Right})
             {
                 const FVector Position = Seated.InverseTransformPosition(WorldPosition);
@@ -1864,6 +1873,8 @@ struct FPillowStarsPanelTestAccess
                 Wave > 0.5 && Actor->GetComponentLocation().Equals(Seat, 0.01) && !Actor->IsTransitioningPose());
             Test.TestTrue(TEXT("Petting the head elicited a thank-you gesture"), bThanks);
             Test.TestTrue(TEXT("A yawn followed the thank-you gesture"), bYawn);
+            Test.TestTrue(TEXT("A tap raised the brows briefly and released the mouth"),
+                bTap && Rig->GetMorphTarget(TEXT("CompanionMouthO")) < 0.01f);
         }
         Capture->DestroyComponent();
         if (Mattress) { Mattress->DestroyComponent(); }
