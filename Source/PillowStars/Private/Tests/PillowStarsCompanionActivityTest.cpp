@@ -441,6 +441,47 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
             && Rig->GetMorphTarget(Blink) > 0.95f && !SleepBubble->IsVisible()
             && Companion->GetComponentLocation().Equals(BookAnchor, 0.2));
     }
+    const double SupportHeight = BookAnchor.Z + Companion->GetLyingBounds().Min.Z - 0.75;
+    const FPillowStarsBedOccluder Fitted{FVector(BookAnchor.X, BookAnchor.Y, SupportHeight - 11.0),
+        FVector::ForwardVector, FVector(110.0, 85.0, 11.0)};
+    const auto RestFor = [&](const FPillowStarsBedOccluder& Bed, bool bBusy, bool bAllow, float Seconds)
+    {
+        Companion->SetActivityContext(Bed, bBusy, 0.55f, false, FVector::ForwardVector, Drowsy, bAllow);
+        bool bMoved = false;
+        for (int32 Frame = 0; Frame < FMath::RoundToInt(Seconds * 10.0f); ++Frame)
+        {
+            Companion->Advance(0.1f, Viewer);
+            bMoved |= Companion->IsTransitioningPose();
+        }
+        return bMoved;
+    };
+    TestFalse(TEXT("No automatic roll without a measured bed"), RestFor({}, false, true, 135.0f));
+    TestFalse(TEXT("Manipulating the panel inhibits a new sleep roll"), RestFor(Fitted, true, true, 135.0f));
+    TestFalse(TEXT("Timer fade inhibits a new sleep roll"), RestFor(Fitted, false, false, 135.0f));
+    TestFalse(TEXT("There is a long still interval after the last interaction"), RestFor(Fitted, false, true, 74.0f));
+    bool bSleptThrough = true;
+    for (int32 Pass = 0; Pass < 2; ++Pass)
+    {
+        bool bSawTurn = false;
+        for (int32 Frame = 0; Frame < 137 * 20; ++Frame)
+        {
+            const float BeforeBreath = Rig->ChestBreath;
+            Companion->Advance(0.05f, Viewer);
+            bSleptThrough &= Companion->GetBedAction() == EPillowCompanionBedAction::Sleep
+                && Rig->GetMorphTarget(Blink) > 0.95f && !SleepBubble->IsVisible()
+                && FMath::Abs(Rig->ChestBreath - BeforeBreath) < 0.06f
+                && Companion->GetComponentLocation().Equals(BookAnchor, 0.2);
+            if (Companion->IsTransitioningPose())
+            {
+                Rig->RefreshBoneTransforms();
+                bSawTurn = true;
+            }
+            else if (bSawTurn) { break; }
+        }
+        TestTrue(TEXT("Sleep rolls alternate back and side on the fitted bed"),
+            bSawTurn && Companion->GetCompanionPose() == (Pass == 0 ? EPillowCompanionPose::Supine : EPillowCompanionPose::Side));
+    }
+    TestTrue(TEXT("Sleep, anchor and breathing stay continuous in both directions"), bSleptThrough);
     Companion->TransitionTo(FTransform(Seat), EPillowCompanionPose::Seated, Mattress);
     bool bRespectedSit = true;
     for (int32 Frame = 0; Frame < 300; ++Frame)

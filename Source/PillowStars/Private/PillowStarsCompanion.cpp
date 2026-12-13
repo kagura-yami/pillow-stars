@@ -258,9 +258,8 @@ FVector BedPivotLocation(const FTransform& Seat, const FTransform& Rest, double 
 
     const FVector Travel = Rest.GetLocation() - Seat.GetLocation();
     const double Yaw = FMath::FindDeltaAngleDegrees(Seat.Rotator().Yaw, Rest.Rotator().Yaw);
-    // The loaded hand is authored for a quarter-turn in one direction. Manual
-    // placements with unrelated headings still use the same animation phase.
-    if (FMath::Abs(Yaw - 90.0) > 20.0 || Travel.SizeSquared2D() <= UE_KINDA_SMALL_NUMBER)
+    // Both edges pivot about a loaded hand. Arbitrary manual headings have no known pivot.
+    if (FMath::Abs(FMath::Abs(Yaw) - 90.0) > 20.0 || Travel.SizeSquared2D() <= UE_KINDA_SMALL_NUMBER)
     {
         return FMath::Lerp(Seat.GetLocation(), Rest.GetLocation(), Turn);
     }
@@ -321,6 +320,7 @@ void UPillowStarsCompanionRig::FindContactBones()
     SpineIndex = GetBoneIndex(SpineBone);
     const FReferenceSkeleton& Skeleton = GetSkeletalMeshAsset()->GetRefSkeleton();
     ReferencePose.SetNum(Skeleton.GetNum());
+    MirrorPartners.SetNum(Skeleton.GetNum());
     Parents.SetNum(Skeleton.GetNum());
     Subtrees.Reset();
     Subtrees.SetNum(Skeleton.GetNum());
@@ -344,6 +344,12 @@ void UPillowStarsCompanionRig::FindContactBones()
     for (int32 Index = 0; Index < Skeleton.GetNum(); ++Index)
     {
         const int32 Parent = Skeleton.GetParentIndex(Index);
+        const FString Name = Skeleton.GetBoneName(Index).ToString();
+        const bool bLeft = Name.Contains(TEXT("_L_"), ESearchCase::CaseSensitive);
+        const FString Twin = bLeft ? Name.Replace(TEXT("_L_"), TEXT("_R_"), ESearchCase::CaseSensitive)
+            : Name.Replace(TEXT("_R_"), TEXT("_L_"), ESearchCase::CaseSensitive);
+        const int32 Partner = Twin == Name ? Index : Skeleton.FindBoneIndex(FName(*Twin));
+        MirrorPartners[Index] = Partner == INDEX_NONE ? Index : Partner;
         Parents[Index] = Parent;
         ReferencePose[Index] = Skeleton.GetRefBonePose()[Index];
         if (Parent != INDEX_NONE)
@@ -763,62 +769,6 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     }
 }
 
-void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
-{
-    if (GestureWave > UE_KINDA_SMALL_NUMBER)
-    {
-        const FLimb& Arm = Arms[1];
-        if (!Arm.IsValid() || !Pose.IsValidIndex(Arm.End))
-        {
-            return;
-        }
-
-        // Lift the forearm around the elbow and keep the hand at the outside of the shoulder.
-        // Use angular targets so each rig retains its own arm lengths and the elbow follows an arc.
-        const FVector Upper = (Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation()).GetSafeNormal();
-        const FVector Forearm = (Pose[Arm.End].GetLocation() - Pose[Arm.Lower].GetLocation()).GetSafeNormal();
-        const FVector RaisedUpper = FVector(0.30, 0.42, -0.86).GetSafeNormal();
-        const FVector RaisedForearm = FVector(0.28, 0.40, 0.87).GetSafeNormal();
-        const FQuat ShoulderTurn = FQuat::Slerp(FQuat::Identity,
-            FQuat::FindBetweenNormals(Upper, RaisedUpper), GestureWave);
-        const FQuat ForearmLift = FQuat::Slerp(FQuat::Identity,
-            FQuat::FindBetweenNormals(Forearm, RaisedForearm), GestureWave);
-        RotateJoint(Pose, Arm.Upper, ShoulderTurn);
-        const FVector LiftedForearm = ForearmLift.RotateVector(Forearm);
-        AimJoint(Pose, Arm.Lower, Arm.End, LiftedForearm);
-
-        const double WaveAngle = 13.0 * FMath::Sin(GesturePhase * 8.0);
-        const FVector Fingers = LiftedForearm.RotateAngleAxis(WaveAngle, FVector::ForwardVector);
-        AimActivityHand(Pose, 1, Fingers, -FVector::ForwardVector, GestureWave);
-        return;
-    }
-    if (GestureStretch <= UE_KINDA_SMALL_NUMBER)
-    {
-        return;
-    }
-    RotateJoint(Pose, ChestIndex, FRotator(5.0 * GestureStretch, 0.0, 0.0).Quaternion());
-    for (int32 Side = 0; Side < 2; ++Side)
-    {
-        const FLimb& Arm = Arms[Side];
-        if (!Arm.IsValid() || !Pose.IsValidIndex(Arm.End))
-        {
-            continue;
-        }
-        const double Sign = Side == 0 ? -1.0 : 1.0;
-        const double Swing = FMath::Sin(GesturePhase * 5.8);
-        const FVector Reach(16.0, Sign * 29.0, 19.0);
-        const FVector Original = Pose[Arm.End].GetLocation();
-        SolveLimb(Pose, Arm, FMath::Lerp(Original, Pose[Arm.Upper].GetLocation() + Reach, GestureStretch),
-            FVector(0.17, Sign, -0.75));
-        if (Pose.IsValidIndex(Arm.Extension))
-        {
-            const FVector Fingers = (Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation()).GetSafeNormal();
-            AimJoint(Pose, Arm.End, Arm.Extension,
-                FMath::Lerp(Fingers, FVector(0.28, Sign * (0.12 + 0.23 * Swing), 0.93), GestureStretch));
-        }
-    }
-}
-
 bool UPillowStarsCompanionRig::GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const
 {
     const TArray<FTransform>& Pose = GetComponentSpaceTransforms();
@@ -1110,12 +1060,28 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         {
             ApplyWalkContacts(Pose, *Entrance);
         }
+        ApplyBedTransfer(Pose);
         ApplyGesture(Pose);
         ApplyActivityPose(Pose);
         if (Pose.IsValidIndex(ChestIndex))
         {
             FTransform& Chest = Pose[ChestIndex];
             Chest.SetScale3D(Chest.GetScale3D() * (1.0 + 0.008 * ChestBreath));
+            // Expand along the chest's own forward axis when she rolls onto her side.
+            // The head and planted wrists stay supported by the bed.
+            if (ActivityPose.Sleeping > UE_KINDA_SMALL_NUMBER && ReferencePose.IsValidIndex(ChestIndex))
+            {
+                const FQuat ChestDelta = Chest.GetRotation() * ReferencePose[ChestIndex].GetRotation().Inverse();
+                const FVector Rise = ChestDelta.GetAxisX() * (0.32 * ActivityPose.Sleeping * ChestBreath);
+                Chest.AddToTranslation(Rise);
+                for (const FLimb& Arm : Arms)
+                {
+                    if (Arm.IsValid() && Pose.IsValidIndex(Arm.Upper))
+                    {
+                        Pose[Arm.Upper].AddToTranslation(Rise * 0.55);
+                    }
+                }
+            }
         }
         const FQuat HeadDelta = HeadReaction * GestureHead;
         if (!HeadDelta.IsIdentity() && Pose.IsValidIndex(HeadIndex))
@@ -1131,7 +1097,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
             }
         }
         ApplyBodyCollision(Pose);
-        ApplyProneActivityPose(Pose);
+        ApplyPillowSupport(Pose);
     }
     Super::FinalizeBoneTransform();
 }
@@ -1366,6 +1332,7 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
     }
     if (MotionRig)
     {
+        MotionRig->BedMirror = MotionRig->BraceWeight = 0.0;
         UAnimSequence* Clip = PoseClips[0];
         SetMotionFrame(Clip, bLieDown ? Clip->GetPlayLength() : 0.0f);
         ClosedEyes = bLieDown ? 1.0f : 0.0f;
@@ -1677,6 +1644,7 @@ void UPillowStarsCompanion::TransitionTo(const FTransform& Placement, EPillowCom
     }
     // After the first request, respect the chosen pose until this wind-down ends.
     bDrowsyPoseChosen = Routine == EPillowCompanionRoutine::Drowsy;
+    SleepStillTime = 0.0f;
     RequestedPose = Pose;
     SetBedOccluder(Bed);
     if (!IsTransitioningPose())
@@ -1699,6 +1667,7 @@ void UPillowStarsCompanion::StartPoseTransition()
     SegmentStart = GetComponentTransform();
     SegmentEnd = StepPose == EPillowCompanionPose::Seated ? SeatedPlacement : RestPlacement;
     SegmentElapsed = 0.0f;
+    SegmentRate = bSleepTurning ? 0.76f : 1.0f;
     UAnimSequence* Clip = PoseClips[bForward ? From : From - 1];
     SetMotionFrame(Clip, bForward ? 0.0f : Clip->GetPlayLength());
 }
@@ -1711,7 +1680,7 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
     }
     const float Duration = ActiveClip->GetPlayLength();
     // A stalled frame should not skip several contact poses at once.
-    SegmentElapsed = FMath::Min(SegmentElapsed + FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), Duration);
+    SegmentElapsed = FMath::Min(SegmentElapsed + SegmentRate * FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), Duration);
     const float Alpha = SegmentElapsed / Duration;
     const bool bForward = CurrentPose < StepPose;
     const float ClipAlpha = bForward ? Alpha : 1.0f - Alpha;
@@ -1728,9 +1697,21 @@ void UPillowStarsCompanion::AdvancePoseTransition(float DeltaSeconds)
         const double Turn = FMath::Clamp(ActiveClip->EvaluateCurveData(BedPivotCurve, Context), 0.0f, 1.0f);
         SetWorldLocationAndRotation(BedPivotLocation(Seat, Rest, Turn),
             FQuat::Slerp(Seat.GetRotation(), Rest.GetRotation(), Turn));
+        const double Yaw = FMath::FindDeltaAngleDegrees(Seat.Rotator().Yaw, Rest.Rotator().Yaw);
+        const bool bQuarterTurn = FMath::Abs(FMath::Abs(Yaw) - 90.0) <= 20.0;
+        const bool bMirror = bQuarterTurn && Yaw < 0.0;
+        MotionRig->BedMirror = bMirror ? FMath::SmoothStep(0.0f, 0.055f, ClipAlpha) : 0.0;
+        MotionRig->ActivityPose.BedSupport = FMath::SmoothStep(0.54f, 0.87f, ClipAlpha);
+        // The clip is authored with a 58.5 cm seat offset. Hold the wrist in world space
+        // across the weight-bearing part of the arc, including on narrower mattresses.
+        MotionRig->BraceWeight = bQuarterTurn ? FMath::SmoothStep(0.14f, 0.30f, ClipAlpha)
+            * (1.0f - FMath::SmoothStep(0.66f, 0.85f, ClipAlpha)) : 0.0;
+        MotionRig->BraceTarget = Seat.TransformPosition(FVector(-24.87, bMirror ? 31.1 : -31.1, 2.9));
     }
     else
     {
+        MotionRig->ActivityPose.SideSupport = ActiveClip == PoseClips[1]
+            ? FMath::SmoothStep(0.52f, 0.83f, ClipAlpha) : 1.0f - FMath::SmoothStep(0.0f, 0.18f, ClipAlpha);
         const float Shift = ActiveClip->HasCurveData(BedShiftCurve, false)
             ? ActiveClip->EvaluateCurveData(BedShiftCurve, Context) : FMath::SmoothStep(0.22f, 0.79f, ClipAlpha);
         const float Turn = ActiveClip->HasCurveData(BedTurnCurve, false)
@@ -2231,8 +2212,13 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (MotionRig)
         {
             AdvanceGestures(DeltaSeconds, ViewOrigin);
-            const float SleepBreath = FMath::Sin(ElapsedSeconds * (2.0f * PI / 7.6f)) * 0.73f;
-            MotionRig->ChestBreath = FMath::Lerp(AwakeBreath, SleepBreath, FMath::Max(Rest, ClosedEyes));
+            // One continuous respiratory cycle. A blink never changes the breathing rate.
+            const float Sleep = FMath::Max(Rest, static_cast<float>(MotionRig->ActivityPose.Sleeping));
+            const float Period = FMath::Lerp(5.4f, 7.6f, Sleep) + 0.23f * FMath::Sin(ElapsedSeconds * 0.21f);
+            BreathPhase = FMath::Frac(BreathPhase + FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds) / Period);
+            const float Breath = FMath::SmoothStep(0.0f, 0.39f, BreathPhase)
+                - FMath::SmoothStep(0.39f, 0.96f, BreathPhase);
+            MotionRig->ChestBreath = (Breath * 2.0f - 1.0f) * FMath::Lerp(1.0f, 0.73f, Sleep);
             const bool bTransitioning = IsTransitioningPose() || bEntering;
             const bool bBedSupported = !bEntering && !bStanding
                 && (IsTransitioningPose() || CurrentPose != EPillowCompanionPose::Seated);

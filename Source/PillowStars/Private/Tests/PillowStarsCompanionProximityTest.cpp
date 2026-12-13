@@ -44,7 +44,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     UStaticMeshComponent* Resting = nullptr;
     UStaticMeshComponent* LyingAwake = nullptr;
     UStaticMeshComponent* LyingResting = nullptr;
-    USkeletalMeshComponent* MotionRig = Owner->FindComponentByClass<USkeletalMeshComponent>();
+    auto* MotionRig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
     TInlineComponentArray<UStaticMeshComponent*> Meshes(Owner);
     for (UStaticMeshComponent* Part : Meshes)
     {
@@ -522,6 +522,38 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             Companion->Advance(1.0f / 30.0f, FixtureView);
         }
         TestTrue(TEXT("Sitting up follows the same arc in reverse"), Companion->GetComponentLocation().Equals(Midpoint, 0.1));
+
+        // Same mattress, opposite edge. The right hand bears weight on this side.
+        const FVector OppositeSeat(290.0, -46.5, -82.4);
+        const FVector RightPivot(322.5, -20.5, -82.4);
+        Companion->Place(OppositeSeat, -FVector::RightVector);
+        Companion->TransitionTo(FTransform(FRotator(0, 180, 0), FixtureBack), EPillowCompanionPose::Supine, {});
+        for (int32 Pass = 0; Pass < 2; ++Pass)
+        {
+            int32 Supported = 0;
+            double Drift = 0.0;
+            double WristError = 0.0;
+            for (int32 Frame = 0; Frame < 320; ++Frame)
+            {
+                Companion->Advance(1.0f / 60.0f, FixtureView);
+                const double Turn = FMath::FindDeltaAngleDegrees(-90.0, Companion->GetComponentRotation().Yaw);
+                if (Turn > -15.0 || Turn < -75.0) { continue; }
+                MotionRig->RefreshBoneTransforms();
+                ++Supported;
+                const FVector Pivot = Companion->GetComponentTransform().TransformPosition(FVector(-26.0, 32.5, 0.0));
+                Drift = FMath::Max(Drift, FVector::Dist2D(Pivot, RightPivot));
+                const FVector RightWrist = MotionRig->GetBoneLocation(TEXT("J_Bip_R_Hand"));
+                WristError = FMath::Max(WristError, FVector::Dist2D(RightWrist, RightPivot));
+            }
+            TestTrue(TEXT("Both travel directions keep the right palm over the opposite edge pivot"),
+                Supported > 40 && Drift < 0.25 && WristError < 3.0);
+            if (Pass == 0)
+            {
+                Companion->TransitionTo(FTransform(FRotator(0, -90, 0), OppositeSeat), EPillowCompanionPose::Seated, {});
+            }
+        }
+        TestTrue(TEXT("The seated rig is restored without residual reflection or wrist pinning"),
+            Companion->GetComponentLocation().Equals(OppositeSeat) && MotionRig->BedMirror == 0.0 && MotionRig->BraceWeight == 0.0);
 
         Companion->Place(Seat, FVector::RightVector);
         VerifyShoulderClearance(TEXT("Seated pose"));

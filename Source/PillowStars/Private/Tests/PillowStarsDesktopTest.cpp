@@ -1536,6 +1536,144 @@ struct FPillowStarsPanelTestAccess
         Pawn.TimerDeadline = FPlatformTime::Seconds() - 1.0;
         Pawn.Tick(0.0f);
     }
+
+    // Isolated, opt-in render. The player, headset and production animation clock are never moved.
+    static void RecordRest(FAutomationTestBase& Test, APlayerController& Player, APillowStarsPawn& Pawn)
+    {
+        auto* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+        UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+        if (!Test.TestTrue(TEXT("The authored companion and bed reference meshes are available"),
+            Rig && Rig->GetSkeletalMeshAsset() && Cube && Pawn.Sphere && Pawn.TintMaterial)) { return; }
+
+        constexpr int32 Width = 1024, Height = 640, Rate = 20, FrameCount = 31 * Rate;
+        constexpr int32 RestStart = 10 * Rate, RollStart = RestStart + 14 * Rate;
+        const bool bOpposite = FParse::Param(FCommandLine::Get(), TEXT("PillowRestOpposite"));
+        const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
+        IFileManager::Get().MakeDirectory(*Directory, true);
+        const FString Path = Directory / (bOpposite ? TEXT("RestOpposite") : TEXT("Rest"));
+        TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
+        if (!Test.TestTrue(TEXT("Open companion frame stream"), Frames.IsValid())) { return; }
+
+        // Keep the pillow and foot end fixed, including when the seat is on the opposite edge.
+        const FVector Facing = bOpposite ? FVector::RightVector : -FVector::RightVector;
+        const FVector Top = Pawn.GetActorLocation() + FVector(0, 0, 53);
+        const FVector Seat = Top + Facing * 58.5 + FVector(6.5, 0, 0);
+        const FVector Eye = Top + Facing * 290.0 + FVector(-108, 0, 104);
+        const FVector Focus = Top + Facing * 26.0 + FVector(0, 0, 6);
+        const FPillowStarsBedOccluder Bed{Top - FVector(0, 0, 11), FVector::ForwardVector, FVector(100, 68.5, 11)};
+        const FPillowStarsBedOccluder Pillow{Top + FVector(-73, 0, 4), FVector::ForwardVector, FVector(22, 35, 4)};
+        auto Reference = [&Pawn](UStaticMesh* Mesh, const FVector& Center, const FVector& Size, const FLinearColor& Color)
+        {
+            return Pawn.AddPart(Pawn.GetRootComponent(), Mesh, Center - Pawn.GetActorLocation(), Size,
+                FRotator::ZeroRotator, Pawn.MakeTint(Color));
+        };
+        auto* Base = Reference(Cube, Top - FVector(0, 0, 37.5), FVector(192, 129, 31), FLinearColor(0.028f, 0.032f, 0.05f));
+        auto* Mattress = Reference(Cube, Bed.Center, Bed.HalfExtents * 2.0, FLinearColor(0.10f, 0.135f, 0.18f));
+        auto* Cushion = Reference(Pawn.Sphere, Pillow.Center, Pillow.HalfExtents * 2.0, FLinearColor(0.24f, 0.26f, 0.32f));
+        Pawn.UseNightMode();
+        Pawn.SetSliderValue(EPillowControl::BrightnessSlider, 0.88f);
+        if (Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+        Pawn.PlaceCompanion(Seat, Facing, &Bed, &Bed, &Pillow);
+        Pawn.PreferredFootDirection = FVector::ForwardVector;
+
+        auto* Capture = NewObject<USceneCaptureComponent2D>(&Player);
+        Capture->bCaptureEveryFrame = false;
+        Capture->bCaptureOnMovement = false;
+        Capture->CaptureSource = SCS_FinalColorLDR;
+        Capture->ShowFlags.SetSeparateTranslucency(false);
+        Capture->ShowFlags.SetMotionBlur(false);
+        Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
+        Capture->TextureTarget->InitCustomFormat(Width, Height, PF_B8G8R8A8, false);
+        Capture->TextureTarget->UpdateResourceImmediate(true);
+        Capture->SetWorldLocationAndRotation(Eye, (Focus - Eye).Rotation());
+        Capture->FOVAngle = 62.0f;
+        Capture->RegisterComponentWithWorld(Player.GetWorld());
+        auto* Target = Capture->TextureTarget->GameThread_GetRenderTargetResource();
+        FReadSurfaceDataFlags Flags(RCM_UNorm);
+        Flags.SetLinearToGamma(false);
+        TArray<FColor> Pixels;
+        FString Trace = TEXT("seconds,transition,blink,head_x,head_y,head_z,left_x,left_y,left_z,right_x,right_y,right_z\n");
+        bool bSawRoll = false;
+        bool bEyesStayedClosed = true;
+        const FName Blink(TEXT("Blink"));
+        UPillowStarsCompanion* Actor = Pawn.Companion;
+        for (int32 Frame = 0; Frame < FrameCount; ++Frame)
+        {
+            if (Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
+            if (Frame == 3 * Rate)
+            {
+                const TOptional<FVector> Spot = Actor->FindInvitationPoint(Eye);
+                if (Test.TestTrue(TEXT("There is an open space beside the seated companion"), Spot.IsSet()))
+                {
+                    Actor->InvitationPoint = *Spot;
+                    Actor->RequestGesture(EPillowCompanionGesture::Invite);
+                }
+            }
+            if (Frame == 7 * Rate) { Actor->RequestGesture(EPillowCompanionGesture::Stretch); }
+            if (Frame == RestStart) { Pawn.ToggleDrowsy(); }
+            if (Frame == RollStart)
+            {
+                Test.TestTrue(TEXT("Side sleep precedes the turn"), !Actor->IsTransitioningPose()
+                    && Actor->GetCompanionPose() == EPillowCompanionPose::Side
+                    && Actor->GetBedAction() == EPillowCompanionBedAction::Sleep);
+                // Skip only the long wait. The trigger, roll, rig, collision and eyelids run as in the app.
+                Actor->SleepStillTime = Actor->NextSleepTurn + 0.01f;
+            }
+            for (int32 Substep = 0; Substep < 3; ++Substep)
+            {
+                Pawn.AdvanceCompanionInteraction(1.0f / (3 * Rate), Eye, true);
+                Rig->RefreshBoneTransforms();
+            }
+            FVector Head, Left, Right;
+            if (!Rig->GetActivityAnchors(Head, Left, Right)) { break; }
+            Head -= Top;
+            Left -= Top;
+            Right -= Top;
+            const float Closed = Rig->GetMorphTarget(Blink);
+            if (Frame == RollStart - 1)
+            {
+                const FName Middle = bOpposite ? TEXT("J_Bip_R_Middle3") : TEXT("J_Bip_L_Middle3");
+                const FVector Finger = Rig->GetBoneLocation(Middle) - Top;
+                Test.TestTrue(FString::Printf(TEXT("The lower hand rests below the eyes (%.1f cm toward the feet)"),
+                    Finger.X - Head.X), Rig->GetBoneIndex(Middle) != INDEX_NONE && Finger.X - Head.X > 6.0);
+            }
+            if (Frame >= RollStart)
+            {
+                bSawRoll |= Actor->IsTransitioningPose();
+                bEyesStayedClosed &= Closed > 0.94f;
+            }
+            Trace += FString::Printf(TEXT("%.3f,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n"),
+                static_cast<double>(Frame + 1) / Rate, static_cast<int32>(Actor->IsTransitioningPose()), Closed,
+                Head.X, Head.Y, Head.Z, Left.X, Left.Y, Left.Z, Right.X, Right.Y, Right.Z);
+            Capture->CaptureScene();
+            if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
+            if (Frame == Rate)
+            {
+                // The reference bed and backdrop are cool grey. Verify that the avatar
+                // textures have loaded, even when the pose and eyelid checks succeed.
+                int32 WarmPixels = 0;
+                for (const FColor& Pixel : Pixels)
+                {
+                    WarmPixels += Pixel.R > 80 && Pixel.R > Pixel.B + 8;
+                }
+                Test.TestTrue(TEXT("The avatar is visible in color"), WarmPixels > 500);
+            }
+            Frames->Serialize(Pixels.GetData(), Pixels.Num() * sizeof(FColor));
+            if (Frames->IsError()) { break; }
+        }
+        const bool bComplete = Frames->Tell() == static_cast<int64>(FrameCount) * Width * Height * sizeof(FColor);
+        Test.TestTrue(TEXT("Every frame and bone sample was recorded"), Frames->Close() && bComplete
+            && FFileHelper::SaveStringToFile(Trace, *(Path + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
+        Test.TestTrue(TEXT("The sleeper rolled onto her back and kept her eyes closed"), bSawRoll && bEyesStayedClosed
+            && !Actor->IsTransitioningPose() && Actor->GetCompanionPose() == EPillowCompanionPose::Supine
+            && Actor->GetBedAction() == EPillowCompanionBedAction::Sleep);
+        Capture->DestroyComponent();
+        Cushion->DestroyComponent();
+        Mattress->DestroyComponent();
+        Base->DestroyComponent();
+        Pawn.ClearCompanion();
+        Pawn.EndSession();
+    }
 };
 
 namespace
@@ -2486,6 +2624,47 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsDesktopTest, "PillowStars.Desktop.S
 bool FPillowStarsDesktopTest::RunTest(const FString& Parameters)
 {
     ADD_LATENT_AUTOMATION_COMMAND(FCheckDesktopSession(this));
+    return true;
+}
+
+// Kept outside PillowStars.* so a normal regression run never writes a gigabyte of raw video.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowRestCapture, "PillowCapture.Rest",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowRestCapture::RunTest(const FString& Parameters)
+{
+    // Give the renderer a game frame to register the skinned mesh and its dynamic materials.
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]()
+    {
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            if (!Context.World() || !Context.World()->IsGameWorld()) { continue; }
+            auto* Player = Context.World()->GetFirstPlayerController();
+            if (APillowStarsPawn* Pawn = Player ? Cast<APillowStarsPawn>(Player->GetPawn()) : nullptr)
+            {
+                Pawn->ToggleCompanion();
+                break;
+            }
+        }
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.5f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]()
+    {
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            if (!Context.World() || !Context.World()->IsGameWorld()) { continue; }
+            auto* Player = Context.World()->GetFirstPlayerController();
+            APillowStarsPawn* Pawn = Player ? Cast<APillowStarsPawn>(Player->GetPawn()) : nullptr;
+            if (Pawn)
+            {
+                FPillowStarsPanelTestAccess::RecordRest(*this, *Player, *Pawn);
+                return true;
+            }
+        }
+        AddError(TEXT("No active Pillow Stars player for rest capture"));
+        return true;
+    }));
     return true;
 }
 

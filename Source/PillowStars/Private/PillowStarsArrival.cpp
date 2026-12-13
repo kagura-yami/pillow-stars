@@ -522,7 +522,10 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     const bool bQuiet = bEnding || Bedtime.bGuiding || NightLightGain < 1.0f || NightGain < 1.0f;
     const EPillowCompanionRoutine Routine = IsDrowsy() ? EPillowCompanionRoutine::Drowsy
         : (bQuiet ? EPillowCompanionRoutine::Quiet : EPillowCompanionRoutine::Normal);
-    Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing, View->GetForwardVector(), Routine);
+    const bool bAllowSleepTurn = !bEnding && !Bedtime.bGuiding && (TimerDeadline <= 0.0
+        || TimerDeadline - FPlatformTime::Seconds() > FPillowWindDown::LightStartSeconds);
+    Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing,
+        View->GetForwardVector(), Routine, bAllowSleepTurn);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);

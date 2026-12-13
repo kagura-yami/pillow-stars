@@ -27,7 +27,7 @@
 
 在睡前简控或完整面板的「定时」页点「我困了」。面板随即收起，呼吸引导结束，虚拟光效在约 25 秒内降到原来的 24%。当前混音和定时继续。若原先没有定时，按钮会标明默认的 10 分钟。点「退出安静」可让光效逐渐恢复，定时仍然有效。这个模式由你主动开启，应用不会判断你是否睡着。
 
-已经在床边的角色会停止主动招呼。有合适的床位时，她可以收起书、侧躺休息。没有确认躺姿位置时，她会安静地坐着。翻身和续时都不会叫醒她，轻摸头仍然有回应。
+已经在床边的角色会停止主动招呼。有合适的床位时，她可以收起书、侧躺休息。没有确认躺姿位置时，她会安静地坐着。入睡后，如果已确认的床面能容纳完整躺姿，她会在安静约 75 至 130 秒后，偶尔在侧躺与仰躺之间翻身。翻身时眼睛保持闭合，呼吸声延续。操作面板、触摸角色、呼吸引导或定时最后 75 秒内，她会暂缓下一次翻身。
 
 简控不显示倒计时。用滑块调节总音量，或让任一手柄的摇杆回中后上下轻推，每次改变 5 个百分点。按住拖动面板时，摇杆仍用于远近和缩放。停止操作约 8 秒后简控自动收起，拖动过程中保持可见。右上角的 × 也能立即收起。
 
@@ -195,6 +195,8 @@ gh release view "v$Version" --json url,isDraft,assets
 
 在 Windows 下运行 `.\Scripts\TestDesktop.ps1 -EngineRoot $EngineRoot` 会构建编辑器并离屏执行全套 PillowStars 回归，不打开模拟器或头显。加 `-RequireLocalAvatars` 会额外验证四个个人模型及维多利亚的切换与挥手。使用已编译的最新模块时可加 `-SkipBuild`。测试报告写入 `Saved/DesktopReports`，界面和场景截图在 `Saved/DesktopChecks`。测试对比固定视角下萤火和余烬的两帧画面，检查光点颜色、位移、亮度调节、简控射线、安静陪伴、隐藏时间和续时后的声光强度。测试关闭了声音输出，检查音轨加载、混音倍率、收藏读写和切换状态，听感需单独验证。
 
-本地已有夜虫和篝火的预处理 WAV、FFmpeg 与 ffprobe 时，可在同一命令上加 `-CaptureWoodland`。它用每帧 1/30 秒的固定步长推进实际场景，分别导出八秒的 `Fireflies.mp4` 和 `Embers.mp4` 到 `Saved/DesktopChecks`。预览音轨按 45% 的初始总音量单独合成。临时帧数据约 1.5 GiB，编码和帧数校验成功后删除。
+动作检查可单独运行 `.\Scripts\CaptureCompanion.ps1 -EngineRoot $EngineRoot`，换到另一侧床沿加 `-OppositeSide`。需要 FFmpeg 与 ffprobe。脚本用 UE 在简化床面上离屏录制 31 秒无声视频，在 `Saved/DesktopReports` 输出 MP4 和头部、双腕、闭眼权重的逐帧 CSV。前 10 秒依次触发招手、拍座和伸展，接着进入「我困了」。第 24 秒只跳过等待翻身的静息时间，动作按原速播放。临时原始帧约 1.5 GiB，编码校验后删除。
+
+本地已有夜虫和篝火的预处理 WAV、FFmpeg 与 ffprobe 时，可在 `TestDesktop.ps1` 上加 `-CaptureWoodland`。它用每帧 1/30 秒的固定步长推进实际场景，分别导出八秒的 `Fireflies.mp4` 和 `Embers.mp4` 到 `Saved/DesktopChecks`。预览音轨按 45% 的初始总音量单独合成。临时帧数据约 1.5 GiB，编码和帧数校验成功后删除。
 
 星表由 `python Scripts/BuildStarCatalog.py path/to/hygdata_v41.csv` 从 Astronexus HYG v4.1 生成，数据署名和授权随星表一并打包。流星辐射点参考国际流星组织。 [HYG 星表](https://github.com/astronexus/HYG-Database/blob/main/hyg/README.md) · [IMO 2026 流星雨日历](https://www.imo.net/files/meteor-shower/cal2026.pdf)

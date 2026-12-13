@@ -57,7 +57,8 @@ struct FPillowCompanionActivityPose
     double Daydream = 0.0;
     double Reading = 0.0;
     double Sleeping = 0.0;
-    double ProneSupport = 0.0;
+    double BedSupport = 0.0;
+    double SideSupport = 0.0;
 };
 
 struct FPillowCompanionEntrancePose
@@ -113,6 +114,9 @@ public:
     double GestureStretch = 0.0;
     double GesturePhase = 0.0;
     float ChestBreath = 0.0f;
+    double BedMirror = 0.0;
+    double BraceWeight = 0.0;
+    FVector BraceTarget = FVector::ZeroVector;
     FPillowCompanionActivityPose ActivityPose;
     TOptional<FPillowCompanionEntrancePose> Entrance;
 
@@ -143,9 +147,10 @@ private:
     void SolveLimb(TArray<FTransform>& Pose, const FLimb& Limb, const FVector& Target, const FVector& Pole) const;
     void ApplyEntrance(TArray<FTransform>& Pose);
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
+    void ApplyBedTransfer(TArray<FTransform>& Pose) const;
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyActivityPose(TArray<FTransform>& Pose) const;
-    void ApplyProneActivityPose(TArray<FTransform>& Pose) const;
+    void ApplyPillowSupport(TArray<FTransform>& Pose) const;
     void AimActivityHand(TArray<FTransform>& Pose, int32 Side, const FVector& FingerDirection, const FVector& Dorsal,
         double Weight) const;
     int32 BuildViewerSpheres(const TArray<FTransform>& Pose, TArrayView<FPillowBodySphere> Parts, bool bHeadOnly) const;
@@ -161,6 +166,7 @@ private:
     TArray<int32> UpperBodyBones;
     TArray<int32> HeadAndNeckBones;
     TArray<FTransform> ReferencePose;
+    TArray<int32> MirrorPartners;
     TArray<int32> Parents;
     TArray<TArray<int32>> Subtrees;
     FLimb Legs[2];
@@ -211,7 +217,7 @@ public:
     void SetAutonomous(bool bEnabled);
     void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume,
         bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector,
-        EPillowCompanionRoutine InRoutine = EPillowCompanionRoutine::Normal);
+        EPillowCompanionRoutine InRoutine = EPillowCompanionRoutine::Normal, bool bAllowSleepTurn = true);
     void DeferAutonomousRest();
     EPillowCompanionRestCue ConsumeRestCue(bool bCanRecline);
     bool ConsumeSeatInvitation();
@@ -246,6 +252,7 @@ public:
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
 
 private:
+    friend struct FPillowStarsPanelTestAccess;
     void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
     void BuildMotionRig();
     void RebuildAuthoredMaterials();
@@ -310,6 +317,11 @@ private:
     FVector PlantedFeet[2]{};
     FQuat PlantedFootYaw[2]{FQuat::Identity, FQuat::Identity};
     FRandomStream GestureRandom{60219};
+    FRandomStream SleepRandom{89621};
+    float SleepStillTime = 0.0f;
+    float NextSleepTurn = 0.0f;
+    bool bSleepTurning = false;
+    bool bSleepTurnAllowed = true;
     TOptional<EPillowCompanionGesture> ActiveGesture;
     float GestureTime = 0.0f;
     float GestureCooldown = 14.0f;
@@ -348,6 +360,7 @@ private:
     FTransform SegmentStart = FTransform::Identity;
     FTransform SegmentEnd = FTransform::Identity;
     float SegmentElapsed = 0.0f;
+    float SegmentRate = 1.0f;
     float ClosedEyes = 0.0f;
     FBox SeatedBounds{ForceInit};
     FBox LyingBounds{ForceInit};
@@ -359,6 +372,7 @@ private:
     float RoomBrightness = 1.0f;
     float AppliedAuthoredOpacity = 1.0f;
     float ElapsedSeconds = 0.0f;
+    float BreathPhase = 0.0f;
     bool bPettingReaction = false;
     float HandReactionAge = 1.0f;
     FVector HandReactionAxis = FVector::UpVector;

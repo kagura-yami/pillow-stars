@@ -1,6 +1,7 @@
 #include "PillowStarsCompanion.h"
 
 #include "PillowStarsCompanionProps.h"
+#include "PillowStarsBedPosePlacement.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 
@@ -34,9 +35,10 @@ float GestureDuration(EPillowCompanionGesture Gesture)
 }
 
 void UPillowStarsCompanion::SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bInteracting, float Volume,
-    bool bAddressed, const FVector& ViewDirection, EPillowCompanionRoutine InRoutine)
+    bool bAddressed, const FVector& ViewDirection, EPillowCompanionRoutine InRoutine, bool bAllowSleepTurn)
 {
     ActivityMattress = Mattress;
+    bSleepTurnAllowed = bAllowSleepTurn;
     bUserInteracting = bInteracting;
     bConversing = bAddressed;
     if (Routine != InRoutine)
@@ -99,6 +101,9 @@ bool UPillowStarsCompanion::ConsumeSeatInvitation()
 void UPillowStarsCompanion::ResetActivity()
 {
     BedActivityTime = 0.0f;
+    SleepStillTime = 0.0f;
+    NextSleepTurn = SleepRandom.FRandRange(75.0f, 130.0f);
+    bSleepTurning = false;
     DeferAutonomousRest();
     bWindDownAnnounced = false;
     bDrowsyPoseChosen = false;
@@ -155,7 +160,8 @@ TOptional<FVector> UPillowStarsCompanion::FindInvitationPoint(const FVector& Vie
     const double NearSide = (Viewer - Seat | Right) >= 0.0 ? 1.0 : -1.0;
     for (const double Side : {NearSide, -NearSide})
     {
-        FVector Point = Seat + Right * (Side * 38.0 * Unit) - Outward * (10.0 * Unit);
+        // The mesh's first axis can run along the long edge of a scanned mattress.
+        FVector Point = Seat + Right * (Side * 38.0 * Unit) - GetForwardVector().GetSafeNormal2D() * (10.0 * Unit);
         Point.Z = ActivityMattress.Center.Z + ActivityMattress.HalfExtents.Z;
         const FVector Delta = Point - ActivityMattress.Center;
         const double EdgeMargin = 5.0 * Unit;
@@ -175,6 +181,40 @@ void UPillowStarsCompanion::AdvanceBedActivity(float DeltaSeconds)
     const bool bHandsOnCompanion = HandReactionAge < (bPettingReaction ? 0.90f : 0.34f);
     const bool bInterrupted = !bDrowsy && (bConversing || bHandsOnCompanion
         || (bUserInteracting && BedAction != EPillowCompanionBedAction::Sleep));
+    if (bSleepTurning)
+    {
+        // A sleeping roll is one continuous sleep event, including its final frame.
+        bSleepTurning = IsTransitioningPose() && bAutonomous && RequestedPose == StepPose && !bInterrupted;
+        if (bSleepTurning)
+        {
+            return;
+        }
+    }
+    if (BedAction != EPillowCompanionBedAction::Sleep || bUserInteracting || bHandsOnCompanion
+        || bConversing || !bSleepTurnAllowed || Routine == EPillowCompanionRoutine::Quiet)
+    {
+        SleepStillTime = 0.0f;
+    }
+    else if (bAutonomous && !bResting && !IsTransitioningPose() && ClosedEyes >= 0.99f
+        && (CurrentPose == EPillowCompanionPose::Side || CurrentPose == EPillowCompanionPose::Supine)
+        && SupportsPose(EPillowCompanionPose::Side) && ActivityMattress.IsValid())
+    {
+        SleepStillTime += DeltaSeconds;
+        if (SleepStillTime >= NextSleepTurn)
+        {
+            SleepStillTime = 0.0f;
+            NextSleepTurn = SleepRandom.FRandRange(75.0f, 130.0f);
+            if (PillowStarsBedPosePlacement::ContainsLyingPose(ActivityMattress, LyingBounds, RestPlacement,
+                GetWorld()->GetWorldSettings()->WorldToMeters))
+            {
+                RequestedPose = CurrentPose == EPillowCompanionPose::Side
+                    ? EPillowCompanionPose::Supine : EPillowCompanionPose::Side;
+                bSleepTurning = true;
+                StartPoseTransition();
+                return;
+            }
+        }
+    }
     if (BedAction == EPillowCompanionBedAction::Settling)
     {
         if (bAutonomous && !bResting && !bInterrupted && RequestedPose == EPillowCompanionPose::Side)
@@ -273,10 +313,11 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.Clock = ElapsedSeconds;
     Activity.Pillow = PillowOccluder;
     const bool bProneOnBed = CurrentPose == EPillowCompanionPose::Prone && !IsTransitioningPose();
-    Activity.ProneSupport = FMath::FInterpTo(Activity.ProneSupport, bProneOnBed ? 1.0 : 0.0, Step, 7.0);
-    MotionRig->GestureHead = FQuat::Identity;
-    MotionRig->GestureWave = 0.0;
-    MotionRig->GestureStretch = 0.0;
+    if (!IsTransitioningPose())
+    {
+        Activity.BedSupport = CurrentPose == EPillowCompanionPose::Seated ? 0.0 : 1.0;
+        Activity.SideSupport = CurrentPose == EPillowCompanionPose::Side ? 1.0 : 0.0;
+    }
     SmileTarget = 0.0f;
 
     const bool bAvailable = !bEntering && !bResting && !IsTransitioningPose() && BedAction == EPillowCompanionBedAction::None;
@@ -386,7 +427,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     }
     Activity.CueTime = GestureTime;
     Activity.InvitePoint = InvitationPoint;
-    Activity.Invite = bSeated && ActiveGesture == EPillowCompanionGesture::Invite ? Envelope : 0.0;
+    Activity.Invite = bSeated && ActiveGesture == EPillowCompanionGesture::Invite
+        ? Envelope : FMath::FInterpConstantTo(Activity.Invite, 0.0, Step, 3.1);
     const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting && !bQuiet;
     Activity.Dangle = FMath::FInterpTo(Activity.Dangle, bCanDangle ? FMath::Lerp(0.68, 0.24, WindDown) : 0.0, Step, 3.5);
     Activity.Daydream = FMath::FInterpTo(Activity.Daydream, !bDrowsy && bAutonomous && BedAction == EPillowCompanionBedAction::Daydream ? 1.0 : 0.0, Step, 4.0);
@@ -399,11 +441,15 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bWave = bGreetingPose && (bSeated || bStanding);
     const bool bStretch = bSeated && ActiveGesture == EPillowCompanionGesture::Stretch;
     MotionRig->GesturePhase = GestureTime;
-    MotionRig->GestureWave = bWave ? Envelope : 0.0;
-    MotionRig->GestureStretch = bStretch ? Envelope * 0.76 : 0.0;
+    MotionRig->GestureWave = bWave ? Envelope : FMath::FInterpConstantTo(MotionRig->GestureWave, 0.0, Step, 3.1);
+    MotionRig->GestureStretch = bStretch ? Envelope * 0.76 : FMath::FInterpConstantTo(MotionRig->GestureStretch, 0.0, Step, 2.4);
     if (bGreetingPose || bStretch)
     {
         MotionRig->GestureHead = FRotator(Envelope * (bGreetingPose ? 2.0 : -5.0), 0.0, -1.5 * Envelope).Quaternion();
+    }
+    else
+    {
+        MotionRig->GestureHead = FQuat::Slerp(MotionRig->GestureHead, FQuat::Identity, FMath::Min(1.0f, 13.0f * Step));
     }
 
     if (bResting || BedAction == EPillowCompanionBedAction::Sleep)
@@ -431,7 +477,8 @@ void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const
     ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, bSleepFace ? 1.0f : 0.0f, CloseStep,
         bAutonomousClosure ? 1.2f : 3.8f);
     // Awake blinks already have their own timing curve. Ease the eyelids only for sustained closure.
-    const float LidClosure = bSleepFace ? ClosedEyes : FMath::Max3(ClosedEyes, Blink, TouchBlink);
+    const float Sustained = FMath::SmoothStep(0.0f, 1.0f, ClosedEyes);
+    const float LidClosure = bSleepFace ? Sustained : FMath::Max3(Sustained, Blink, TouchBlink);
     const float Smile = SmileWeight * (1.0f - LidClosure);
     if (AppliedSmile != Smile)
     {
