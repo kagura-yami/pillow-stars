@@ -118,16 +118,25 @@ def bake_expressions(mesh, mesh_index, presets):
         return [(keys.key_blocks[entry["index"] + 1], entry["weight"] / 100.0)
                 for entry in presets.get(preset, ()) if entry["mesh"] == mesh_index]
 
-    # Local VRMs can bind the "fun" expression to the eyes. Use a mouth shape
-    # so the greeting can smile while its independent blink controls the lids.
-    smile = next((keys.key_blocks[name] for name in ("mouth_smile", "mouth_smile_1")
-                  if name in keys.key_blocks), None)
-    smile_shapes = (
-        [(smile, 1.0)] if smile else
-        [(shape, weight) for shape, weight in bound_shapes("fun") if shape.name.startswith("mouth_")]
-    )
+    def first_shape(*names, weight=1.0):
+        return next(([(keys.key_blocks[name], weight)] for name in names if name in keys.key_blocks), [])
+
+    # "fun" means surprise on three of the local rigs. Eku's "joy" opens the
+    # mouth fully. Only keep the appropriate region of each VRM expression.
+    smile_shapes = first_shape("mouth_smile", "mouth_smile_1", "mouth_ω") or [
+        (shape, weight) for shape, weight in bound_shapes("fun") if shape.name.startswith("mouth_")]
+    expressions = {
+        "Blink": bound_shapes("blink"),
+        "CompanionSmile": smile_shapes,
+        "CompanionMouthA": bound_shapes("a"),
+        "CompanionMouthO": bound_shapes("o"),
+        "CompanionJoy": first_shape("eye_smile_1", "eye_happy")
+                        + first_shape("eyebrow_smile", "eyebrow_fun", weight=.55),
+        "CompanionRelax": first_shape("eye_sleepy", "eye_sleepy_1", "eye_relax"),
+        "CompanionBrow": first_shape("eyebrow_up", "eyebrow_confuse_1"),
+    }
     targets = {}
-    for name, shapes in (("Blink", bound_shapes("blink")), ("CompanionSmile", smile_shapes)):
+    for name, shapes in expressions.items():
         if not shapes:
             continue
         target = [point.copy() for point in basis]
@@ -175,10 +184,10 @@ def normalize_rig(rig, meshes, names, canonical, source_bind):
         mesh.matrix_local = Matrix.Identity(4)
 
 
-def import_avatar(path, output, canonical, source_bind):
+def import_avatar(path, output, canonical, source_bind, *, rig_only=False):
     document, binary = read_vrm(path)
     metadata = document["extensions"]["VRM"]
-    materials = export_textures(document, binary, output)
+    materials = {} if rig_only else export_textures(document, binary, output)
     with TemporaryDirectory(dir=output) as temporary:
         glb = Path(temporary) / "avatar.glb"
         glb.write_bytes(path.read_bytes())
@@ -390,6 +399,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("avatar", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--rig-only", action="store_true", help="Update the mesh without rebaking the four motion clips")
     parser.add_argument("--reference", type=Path, default=Path(__file__).resolve().parents[1] / "Saved/VRMCompanion")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     args.output.mkdir(parents=True, exist_ok=True)
@@ -403,13 +413,15 @@ def main():
     scene.render.fps = key_data["fps"]
     bind = read_source_action(motion / "CompanionRig.fbx", None)
     sources = {}
-    for name in CLIPS:
+    for name in (() if args.rig_only else CLIPS):
         key = key_data["clips"][name]
         sources[name] = read_source_action(motion / f"{name}.fbx", key["end_frame"] - key["start_frame"] + 1)
-    rig, meshes, materials = import_avatar(args.avatar, args.output, canonical, bind)
+    rig, meshes, materials = import_avatar(args.avatar, args.output, canonical, bind, rig_only=args.rig_only)
     for bone in rig.pose.bones:
         bone.rotation_mode = "QUATERNION"
     export_fbx(rig, meshes, args.output / "CompanionRig.fbx", False)
+    if args.rig_only:
+        return
     for name in CLIPS:
         bake_clip(name, rig, meshes, bind, sources[name], args.output)
     manifest = {key: key_data[key] for key in ("fps", "clips", "seat_pivot")}

@@ -1,6 +1,7 @@
 """Import locally prepared VRMs into an ignored, opt-in Unreal asset folder."""
 
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -67,11 +68,21 @@ def assign_materials(mesh, source, folder, manifest):
     mesh.set_editor_property("materials", slots)
 
 
-def import_avatar(avatar):
+def import_avatar(avatar, *, rig_only=False):
     source = PREPARED / avatar
     folder = f"/Game/PillowStars/LocalAvatars/{avatar}"
     manifest = json.loads((source / "avatar_manifest.json").read_text(encoding="utf-8"))
     current = EDIT.load_asset(f"{folder}/CompanionRig") if EDIT.does_asset_exist(f"{folder}/CompanionRig") else None
+    if rig_only:
+        if not current:
+            raise RuntimeError(f"{avatar} needs a full import first")
+        from ImportCompanionExpressions import clip_endpoints
+        clips = [EDIT.load_asset(f"{folder}/{name}") for name in manifest["clips"]]
+        endpoints = clip_endpoints(current, clips)
+        original_skeleton = current.get_editor_property("skeleton")
+        original_bounds = current.get_bounds()
+        materials = {str(slot.get_editor_property("material_slot_name")): slot.get_editor_property("material_interface")
+                     for slot in current.get_editor_property("materials")}
     options = import_options(mesh=True, skeleton=current.get_editor_property("skeleton") if current else None)
     set_properties(options.skeletal_mesh_import_data, import_morph_targets=True, use_t0_as_ref_pose=False,
                    update_skeleton_reference_pose=False,
@@ -83,6 +94,32 @@ def import_avatar(avatar):
     morphs = [target.get_name() for target in mesh.get_editor_property("morph_targets")]
     if "Blink" not in morphs or "CompanionSmile" not in morphs:
         raise RuntimeError(f"{avatar} needs authored open/closed eye and smile expressions: {morphs}")
+    if rig_only:
+        if skeleton != original_skeleton:
+            raise RuntimeError(f"{avatar} changed skeleton during expression import")
+        bounds = mesh.get_bounds()
+        for field in ("origin", "box_extent"):
+            if any(abs(getattr(getattr(bounds, field), axis) - getattr(getattr(original_bounds, field), axis)) > .01
+                   for axis in "xyz"):
+                raise RuntimeError(f"{avatar} changed mesh bounds during expression import")
+        slots = mesh.get_editor_property("materials")
+        if {str(slot.get_editor_property("material_slot_name")) for slot in slots} != materials.keys():
+            raise RuntimeError(f"{avatar} changed material slots")
+        for index, slot in enumerate(slots):
+            slot.set_editor_property("material_interface", materials[str(slot.get_editor_property("material_slot_name"))])
+            slots[index] = slot
+        mesh.set_editor_property("materials", slots)
+        for key, points in clip_endpoints(mesh, clips).items():
+            if any(math.dist(points[bone], previous) > .1 for bone, previous in endpoints[key].items()):
+                raise RuntimeError(f"{avatar} moved a motion endpoint at {key}")
+        save(mesh)
+        report_path = source / "ue-import.json"
+        if report_path.exists():
+            previous = json.loads(report_path.read_text(encoding="utf-8"))
+            previous["morphs"] = morphs
+            report_path.write_text(json.dumps(previous, indent=2) + "\n", encoding="utf-8")
+        unreal.log(f"{avatar} face verified. {morphs}; {len(endpoints)} unchanged motion endpoints.")
+        return
     assign_materials(mesh, source, folder, manifest["materials"])
     report = {"mesh": mesh.get_path_name(), "skeleton": skeleton.get_path_name(), "morphs": morphs, "clips": {}}
     for name, timing in manifest["clips"].items():
@@ -118,7 +155,7 @@ def main():
     if selected and selected not in AVATARS:
         raise ValueError(f"Unknown avatar {selected}")
     for avatar in ((selected,) if selected else AVATARS):
-        import_avatar(avatar)
+        import_avatar(avatar, rig_only=os.getenv("PILLOW_RIG_ONLY") == "1")
 
 
 if __name__ == "__main__":

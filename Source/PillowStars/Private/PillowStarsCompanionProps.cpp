@@ -26,12 +26,15 @@ const FVector2D SleepCanvas(142.0, 78.0);
 constexpr float SleepVoiceGain = 0.80f;
 constexpr float FirstPageTurnSeconds = 5.5f;
 constexpr float PageTurnInterval = 8.0f;
+constexpr float PageTurnDuration = 1.35f;
+constexpr float PageSoundPhase = 0.15f;
+constexpr double SpineHeight = 0.12;
 constexpr float PageTurnGain = 0.72f;
 const FSlateRoundedBoxBrush Cloud(FLinearColor(FColor::FromHex(TEXT("333044"))), 30.0f,
     FLinearColor(FColor::FromHex(TEXT("756C88"))), 1.2f);
 const FSlateRoundedBoxBrush Puff(FLinearColor(FColor::FromHex(TEXT("655E75"))), 7.0f);
 
-UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials)
+UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials, bool bLoosePage = false)
 {
     FMeshDescription Description;
     FStaticMeshAttributes Attributes(Description);
@@ -41,6 +44,9 @@ UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInst
     UStaticMesh* Mesh = NewObject<UStaticMesh>(Owner);
     for (int32 Index = 0; Index < SurfaceCount; ++Index)
     {
+        // Fast-built static meshes can compact section indices when a polygon
+        // group is empty. The turning sheet has only paper and ink.
+        if (bLoosePage && Index != Paper && Index != Ink) { continue; }
         const FName SlotName(*FString::Printf(TEXT("BookSurface%d"), Index));
         Groups[Index] = Description.CreatePolygonGroup();
         Attributes.GetPolygonGroupMaterialSlotNames()[Groups[Index]] = SlotName;
@@ -71,7 +77,10 @@ UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInst
     constexpr double PageDepth = 5.9;
     constexpr double PageWidth = 9.1;
     constexpr double BandWidth = PageWidth * 0.25;
-    const auto Curve = [](double Width) { return 0.12 + 0.42 * FMath::Sin(PI * Width / PageWidth) + 0.035 * Width; };
+    const auto Curve = [bLoosePage](double Width)
+    {
+        return (bLoosePage ? 0.0 : SpineHeight) + 0.42 * FMath::Sin(PI * Width / PageWidth) + 0.035 * Width;
+    };
     const auto Height = [&Curve](double Y)
     {
         const double Start = FMath::Min(PageWidth - BandWidth, FMath::FloorToDouble(FMath::Abs(Y) / BandWidth) * BandWidth);
@@ -84,12 +93,14 @@ UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInst
     };
     for (double Side : {-1.0, 1.0})
     {
+        if (bLoosePage && Side < 0.0) { continue; }
         const double Outside = Side * PageWidth;
         for (int32 Band = 0; Band < 4; ++Band)
         {
             const double Inner = Outside * Band * 0.25;
             const double Outer = Outside * (Band + 1) * 0.25;
             Sheet(Paper, -PageDepth, PageDepth, Inner, Outer, 0.0);
+            if (bLoosePage) { continue; }
             Sheet(Cover, -6.25, 6.25, Inner, Outer + (Band == 3 ? Side * 0.34 : 0.0), -0.58);
             for (const double X : {-PageDepth, PageDepth})
             {
@@ -97,8 +108,11 @@ UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInst
                     {X, Outer, Height(Outer) - 0.51}, {X, Inner, Height(Inner) - 0.51});
             }
         }
-        Quad(Edges, {-PageDepth, Outside, Height(Outside)}, {PageDepth, Outside, Height(Outside)},
-            {PageDepth, Outside, Height(Outside) - 0.51}, {-PageDepth, Outside, Height(Outside) - 0.51});
+        if (!bLoosePage)
+        {
+            Quad(Edges, {-PageDepth, Outside, Height(Outside)}, {PageDepth, Outside, Height(Outside)},
+                {PageDepth, Outside, Height(Outside) - 0.51}, {-PageDepth, Outside, Height(Outside) - 0.51});
+        }
         for (int32 Line = 0; Line < 9; ++Line)
         {
             const double X = 4.31 - Line * 0.96;
@@ -112,11 +126,12 @@ UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInst
                 if (Inner < Outer)
                 {
                     Sheet(Ink, X, X + LineWidth, Side * Inner, Side * Outer, 0.024);
+                    if (bLoosePage) { Sheet(Ink, X, X + LineWidth, Inner, Outer, -0.024); }
                 }
             }
         }
     }
-    Sheet(Cover, -6.25, 6.25, -0.28, 0.28, -0.54);
+    if (!bLoosePage) { Sheet(Cover, -6.25, 6.25, -0.28, 0.28, -0.54); }
     UStaticMesh::FBuildMeshDescriptionsParams Options;
     Options.bFastBuild = true;
     Options.bCommitMeshDescription = false;
@@ -147,6 +162,15 @@ void UPillowStarsCompanionProps::Build()
         }
         Book->SetStaticMesh(BuildBookMesh(Book, BookMaterials));
         Book->RegisterComponent();
+
+        // One reusable sheet shares the book's tint, pillow and mattress masks.
+        TurningPage = NewObject<UStaticMeshComponent>(Owner);
+        TurningPage->SetupAttachment(Book);
+        TurningPage->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        TurningPage->SetCastShadow(false);
+        TurningPage->SetVisibility(false);
+        TurningPage->SetStaticMesh(BuildBookMesh(TurningPage, BookMaterials, true));
+        TurningPage->RegisterComponent();
     }
 
     SleepBubble = NewObject<UWidgetComponent>(Owner);
@@ -301,7 +325,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
             const FVector TowardHead = (Head - Mid).GetSafeNormal2D();
             const FVector Normal = (FVector::UpVector + 0.25 * TowardHead).GetSafeNormal();
             const FQuat Facing = FRotationMatrix::MakeFromZY(Normal, Across).ToQuat();
-            Book->SetWorldLocationAndRotation(Mid + Normal * 1.7 - TowardHead * 1.0, Facing);
+            Book->SetWorldLocationAndRotation(Mid + Normal * 2.2 - TowardHead * 2.8, Facing);
             if (!FMath::IsNearlyEqual(BookBrightness, Brightness))
             {
                 BookBrightness = Brightness;
@@ -317,16 +341,39 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     TouchSoundCooldown = FMath::Max(0.0f, TouchSoundCooldown - DeltaSeconds);
     if (bShowBook && !bQuiet)
     {
-        NextPageTurnSeconds -= DeltaSeconds;
-        if (NextPageTurnSeconds <= 0.0f)
+        const float Step = FMath::Clamp(DeltaSeconds, 0.0f, 1.0f / 15.0f);
+        NextPageTurnSeconds -= Step;
+        if (TurnProgress > 0.0f || NextPageTurnSeconds <= 0.0f)
         {
-            PlayInteractionSound(PageTurn.Get(), Book->GetComponentLocation(), PageTurnGain, Volume);
-            NextPageTurnSeconds = PageTurnInterval;
+            if (NextPageTurnSeconds <= 0.0f) { NextPageTurnSeconds = PageTurnInterval; }
+            const float Previous = TurnProgress;
+            TurnProgress += Step / PageTurnDuration;
+            if (Previous < PageSoundPhase && TurnProgress >= PageSoundPhase)
+            {
+                PlayInteractionSound(PageTurn.Get(), Book->GetComponentLocation(), PageTurnGain, Volume);
+            }
+            if (TurnProgress >= 1.0f) { TurnProgress = 0.0f; }
         }
     }
     else
     {
         NextPageTurnSeconds = FirstPageTurnSeconds;
+        TurnProgress = 0.0f;
+    }
+    if (TurningPage)
+    {
+        const bool bTurning = TurnProgress > 0.0f;
+        if (bTurning)
+        {
+            const double Angle = UE_DOUBLE_PI * FMath::SmoothStep(0.10f, 0.91f, TurnProgress);
+            // The paper straightens at the upright point and bends the other way
+            // as it settles. Keep a non-zero scale even when viewed edge-on.
+            const double Bend = FMath::Cos(Angle);
+            const double Arch = Bend < 0.0 ? FMath::Min(-0.06, Bend) : FMath::Max(0.06, Bend);
+            TurningPage->SetRelativeTransform(FTransform(FQuat(FVector::ForwardVector, Angle),
+                FVector(0.0, 0.0, SpineHeight + 0.065), FVector(1.0, 1.0, Arch)));
+        }
+        if (TurningPage->IsVisible() != bTurning) { TurningPage->SetVisibility(bTurning); }
     }
     if (InteractionAudio && InteractionAudio->IsPlaying())
     {
@@ -418,6 +465,8 @@ void UPillowStarsCompanionProps::Clear()
     StopInteractionAudio();
     TouchSoundCooldown = 0.0f;
     NextPageTurnSeconds = FirstPageTurnSeconds;
+    TurnProgress = 0.0f;
+    if (TurningPage) { TurningPage->SetVisibility(false); }
     if (SleepBreath)
     {
         SleepBreath->Stop();

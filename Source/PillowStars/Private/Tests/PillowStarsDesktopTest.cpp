@@ -5,6 +5,7 @@
 #include "PillowStarsBedPosePlacement.h"
 #include "PillowStarsCompanion.h"
 #include "PillowStarsCompanionDialogue.h"
+#include "PillowStarsCompanionProps.h"
 #include "PillowStarsEntranceDoor.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsGoodnight.h"
@@ -22,6 +23,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "MaterialShared.h"
+#include "Materials/Material.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
@@ -1674,6 +1677,198 @@ struct FPillowStarsPanelTestAccess
         Pawn.ClearCompanion();
         Pawn.EndSession();
     }
+
+    static void RecordExpressions(FAutomationTestBase& Test, APlayerController& Player, APillowStarsPawn& Pawn, bool bWarmup)
+    {
+        FString Avatar = TEXT("Victoria");
+        FParse::Value(FCommandLine::Get(), TEXT("PillowExpressionAvatar="), Avatar);
+        const bool bReading = FParse::Param(FCommandLine::Get(), TEXT("PillowReading"));
+        if (bReading && !Test.TestTrue(TEXT("The reading fixture uses Victoria"), Avatar == TEXT("Victoria"))) { return; }
+        static const TMap<FString, EPillowControl> Choices{
+            {TEXT("Victoria"), EPillowControl::AvatarVictoria}, {TEXT("Eku"), EPillowControl::AvatarEku},
+            {TEXT("Lime"), EPillowControl::AvatarLime}, {TEXT("Chiffon"), EPillowControl::AvatarChiffon},
+            {TEXT("Chocolat"), EPillowControl::AvatarChocolat}};
+        const EPillowControl* Selected = Choices.Find(Avatar);
+        if (!Test.TestTrue(TEXT("The requested portrait avatar is installed locally"),
+            Selected && Pawn.AvailableAvatars.Contains(*Selected))) { return; }
+
+        // A fixed camera keeps the hands in frame without following head reactions.
+        FVector Eye = Pawn.View->GetComponentLocation();
+        const FVector Seat = Eye + FVector(151, 24, -72);
+        const FVector Facing = -FVector::ForwardVector;
+        if (bWarmup)
+        {
+            Pawn.SelectCompanionAvatar(*Selected);
+            Pawn.UseNightMode();
+            Pawn.SetSliderValue(EPillowControl::BrightnessSlider, 0.88f);
+            if (Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+            Pawn.PlaceCompanion(Seat, Facing);
+            return;
+        }
+        auto* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+        if (!Test.TestTrue(TEXT("The requested portrait rig loaded"), Pawn.SelectedAvatar == *Selected
+            && Rig && Rig->GetSkeletalMeshAsset() && Pawn.Companion->IsPlaced())) { return; }
+
+        constexpr int32 Width = 960, Height = 640, Rate = 20, FrameCount = 14 * Rate;
+        const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
+        IFileManager::Get().MakeDirectory(*Directory, true);
+        const FString Path = Directory / (FString(bReading ? TEXT("Reading-") : TEXT("Expressions-")) + Avatar);
+        TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
+        if (!Test.TestTrue(TEXT("Open portrait stream"), Frames.IsValid())) { return; }
+
+        // Reset only the simulated character after material warm-up. No settings are saved.
+        UPillowStarsCompanion* Actor = Pawn.Companion;
+        Actor->Place(Seat, Facing, false, bReading);
+        const FTransform Seated = Actor->GetComponentTransform();
+        Actor->SetAutonomous(true);
+        Actor->SetActivityContext({}, false, 0.5f, false, (Seat - Eye).GetSafeNormal());
+        FVector Focus = Seated.TransformPosition(FVector(8, 0, 52));
+        UStaticMeshComponent* Book = nullptr;
+        UStaticMeshComponent* Mattress = nullptr;
+        if (bReading)
+        {
+            // Run the normal roll and opening off camera. Start after the hands have settled.
+            if (Actor->ActivityProps)
+            {
+                for (USceneComponent* Child : Actor->ActivityProps->GetAttachChildren())
+                {
+                    Book = Cast<UStaticMeshComponent>(Child);
+                    if (Book && Book->GetStaticMesh()) { break; }
+                }
+            }
+            if (!Test.TestTrue(TEXT("The open book is available"), Book && Book->GetStaticMesh())) { return; }
+            const FPillowStarsBedOccluder Bed{Seat - FVector(0, 0, 11), FVector::ForwardVector, FVector(105, 75, 11)};
+            Eye = Seat + FVector(120, -45, 100);
+            Actor->SetActivityContext(Bed, false, 0.5f);
+            Actor->TransitionTo(Seated, EPillowCompanionPose::Prone, Bed);
+            int32 VisibleFrames = 0;
+            for (int32 Tick = 0; Tick < 800 && VisibleFrames < 56; ++Tick)
+            {
+                Actor->Advance(1.0f / 60.0f, Eye);
+                Rig->RefreshBoneTransforms();
+                VisibleFrames = Book->IsVisible() ? VisibleFrames + 1 : 0;
+            }
+            FVector Head;
+            if (!Test.TestTrue(TEXT("Reading begins before recording"), VisibleFrames == 56
+                && Actor->GetBedAction() == EPillowCompanionBedAction::Read && Rig->GetActivityHead(Head))) { return; }
+            Focus = (Head + Book->GetComponentLocation()) * 0.5;
+            Eye = Focus + FVector(91, -76, 69);
+#if WITH_EDITOR
+            // The entire clip renders within one automation tick. Let the hidden
+            // prop compile its desktop shaders before capturing that tick.
+            if (UMaterialInterface* Material = Book->GetMaterial(0)->GetMaterial())
+            {
+                Material->CacheShaders(EMaterialShaderPrecompileMode::Synchronous);
+                auto* Resource = Material->GetMaterialResource(Player.GetWorld()->GetFeatureLevel());
+                if (Resource) { Resource->FinishCompilation(); }
+                Test.TestTrue(TEXT("Book shaders are ready for recording"), Resource && Resource->IsGameThreadShaderMapComplete());
+            }
+#endif
+            UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+            if (Cube)
+            {
+                Mattress = Pawn.AddPart(Pawn.GetRootComponent(), Cube, Bed.Center - Pawn.GetActorLocation(),
+                    Bed.HalfExtents * 2.0, FRotator::ZeroRotator, Pawn.MakeTint(FLinearColor(0.06f, 0.08f, 0.12f)));
+            }
+        }
+        auto* Capture = NewObject<USceneCaptureComponent2D>(&Player);
+        Capture->bCaptureEveryFrame = false;
+        Capture->bCaptureOnMovement = false;
+        Capture->CaptureSource = SCS_FinalColorLDR;
+        Capture->ShowFlags.SetSeparateTranslucency(false);
+        Capture->ShowFlags.SetMotionBlur(false);
+        Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
+        Capture->TextureTarget->InitCustomFormat(Width, Height, PF_B8G8R8A8, false);
+        Capture->TextureTarget->UpdateResourceImmediate(true);
+        Capture->SetWorldLocationAndRotation(Eye, (Focus - Eye).Rotation());
+        Capture->FOVAngle = bReading ? 35.0f : 56.0f;
+        Capture->RegisterComponentWithWorld(Player.GetWorld());
+        auto* Target = Capture->TextureTarget->GameThread_GetRenderTargetResource();
+        FReadSurfaceDataFlags Flags(RCM_UNorm);
+        Flags.SetLinearToGamma(false);
+        TArray<FColor> Pixels;
+        const FName Expressions[] = {TEXT("Blink"), TEXT("CompanionSmile"), TEXT("CompanionMouthA"),
+            TEXT("CompanionMouthO"), TEXT("CompanionRelax"), TEXT("CompanionJoy"), TEXT("CompanionBrow")};
+        FString Trace = TEXT("seconds");
+        for (const FName& Key : Expressions) { Trace += TEXT(",") + Key.ToString(); }
+        Trace += TEXT(",ActivityPose.Thanks,ActivityPose.Yawn");
+        if (bReading) { Trace += TEXT(",ActivityPose.PageTurn,BookVisible"); }
+        Trace += TEXT(",head_x,head_y,head_z,left_x,left_y,left_z,right_x,right_y,right_z\n");
+        double Wave = 0.0;
+        bool bThanks = false;
+        bool bYawn = false;
+        bool bBookVisible = true;
+        bool bFirstPage = false;
+        bool bSecondPage = false;
+        for (int32 Frame = 0; Frame < FrameCount; ++Frame)
+        {
+            if (!bReading && Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
+            if (!bReading && Frame == 3 * Rate)
+            {
+                FVector Head, Chest;
+                if (!Test.TestTrue(TEXT("The seated head accepts touch"), Actor->GetHandContactTargets(Head, Chest))) { break; }
+                Actor->ReactToHandContact(true, Head + FVector(0, 2, 6));
+            }
+            if (!bReading && Frame == 13 * Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Yawn); }
+            for (int32 Substep = 0; Substep < 3; ++Substep)
+            {
+                Actor->Advance(1.0f / (3 * Rate), Eye, true);
+                Rig->RefreshBoneTransforms();
+            }
+            Wave = FMath::Max(Wave, Rig->GestureWave);
+            FVector Head, Left, Right;
+            if (!Rig->GetActivityAnchors(Head, Left, Right)) { break; }
+            Trace += FString::Printf(TEXT("%.3f"), static_cast<double>(Frame + 1) / Rate);
+            for (const FName& Key : Expressions)
+            {
+                Trace += FString::Printf(TEXT(",%.4f"), Rig->GetMorphTarget(Key));
+            }
+            const FPillowCompanionActivityPose& Pose = Rig->ActivityPose;
+            Trace += FString::Printf(TEXT(",%.4f,%.4f"), Pose.Thanks, Pose.Yawn);
+            if (bReading)
+            {
+                bBookVisible &= Book->IsVisible() && Actor->GetBedAction() == EPillowCompanionBedAction::Read;
+                bFirstPage |= Frame < 8 * Rate && Pose.PageTurn > 0.35;
+                bSecondPage |= Frame >= 8 * Rate && Pose.PageTurn > 0.35;
+                Trace += FString::Printf(TEXT(",%.4f,%d"), Pose.PageTurn, static_cast<int32>(Book->IsVisible()));
+            }
+            bThanks |= Frame >= 3 * Rate && Frame < 13 * Rate / 2 && Pose.Thanks > 0.4;
+            bYawn |= Frame >= 13 * Rate / 2 && Frame < 11 * Rate && Pose.Yawn > 0.4;
+            for (const FVector& WorldPosition : {Head, Left, Right})
+            {
+                const FVector Position = Seated.InverseTransformPosition(WorldPosition);
+                Trace += FString::Printf(TEXT(",%.3f,%.3f,%.3f"), Position.X, Position.Y, Position.Z);
+            }
+            Trace += TEXT("\n");
+            Capture->CaptureScene();
+            if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
+            if (Frame == Rate || Frame == 8 * Rate)
+            {
+                int32 WarmPixels = 0;
+                for (const FColor& Pixel : Pixels) { WarmPixels += Pixel.R > 80 && Pixel.R > Pixel.B + 8; }
+                Test.TestTrue(TEXT("The portrait retains avatar color during the action"), WarmPixels > 500);
+            }
+            Frames->Serialize(Pixels.GetData(), Pixels.Num() * sizeof(FColor));
+            if (Frames->IsError()) { break; }
+        }
+        const bool bComplete = Frames->Tell() == static_cast<int64>(FrameCount) * Width * Height * sizeof(FColor);
+        Test.TestTrue(TEXT("Every portrait frame and expression sample was recorded"), Frames->Close() && bComplete
+            && FFileHelper::SaveStringToFile(Trace, *(Path + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
+        if (bReading)
+        {
+            Test.TestTrue(TEXT("The book stays open through both page turns"), bBookVisible && bFirstPage && bSecondPage);
+        }
+        else
+        {
+            Test.TestTrue(TEXT("The greeting moves the arm and the seat stays anchored"),
+                Wave > 0.5 && Actor->GetComponentLocation().Equals(Seat, 0.01) && !Actor->IsTransitioningPose());
+            Test.TestTrue(TEXT("Petting the head elicited a thank-you gesture"), bThanks);
+            Test.TestTrue(TEXT("A yawn followed the thank-you gesture"), bYawn);
+        }
+        Capture->DestroyComponent();
+        if (Mattress) { Mattress->DestroyComponent(); }
+        Pawn.ClearCompanion();
+    }
 };
 
 namespace
@@ -2665,6 +2860,32 @@ bool FPillowRestCapture::RunTest(const FString& Parameters)
         AddError(TEXT("No active Pillow Stars player for rest capture"));
         return true;
     }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowExpressionCapture, "PillowCapture.Expressions",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowExpressionCapture::RunTest(const FString& Parameters)
+{
+    const auto Record = [this](bool bWarmup)
+    {
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            if (!Context.World() || !Context.World()->IsGameWorld()) { continue; }
+            auto* Player = Context.World()->GetFirstPlayerController();
+            if (APillowStarsPawn* Pawn = Player ? Cast<APillowStarsPawn>(Player->GetPawn()) : nullptr)
+            {
+                FPillowStarsPanelTestAccess::RecordExpressions(*this, *Player, *Pawn, bWarmup);
+                return true;
+            }
+        }
+        AddError(TEXT("No active Pillow Stars player for portrait capture"));
+        return true;
+    };
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Record]() { return Record(true); }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.5f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Record]() { return Record(false); }));
     return true;
 }
 

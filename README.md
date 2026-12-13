@@ -92,7 +92,9 @@
 
 陪伴角色使用 pixiv 以 CC0 发布的 Victoria Rubin。OS 6 开发包会读取已授权房间里的门、床和家具边界。有多扇门时，按距离寻找能通往床边的路线，床边会避开挡腿的家具。识别到可通行的门时，虚拟门贴在门口。角色推门、跨过门槛并挥手，有可达床沿时再走到床边坐下。她会自己转头、挥手、伸懒腰，有合适床垫时也会在安静一阵后躺下。模拟卧室使用已校准的拱门和床垫。缺少可用门位时可在床边召唤，点「空间扫描」可以更新房间数据。
 
-有床面范围时，角色会根据透视亮度设置、头部活动和交互逐步放松，较亮时先阅读，昏暗且安静时侧躺并慢慢闭眼。对话和触碰会打断这段流程。指令气泡空闲 12 秒后收起，角色恢复自主活动。手部追踪开启后，靠近角色时会显示由实时关节驱动的手部模型，轻触头部或上身会触发退让。晚安时角色闭眼淡出。短暂丢失追踪后，角色在同一参考空间内恢复到原床位。 [模型署名](Content/CompanionCredits/ATTRIBUTION.txt)
+坐在床边时，角色会在安静一阵后抬手掩嘴打哈欠。开启手部追踪后，靠近角色会显示由实时关节驱动的手部模型。轻抚头顶，她有时会笑着把手放到胸前，低头回应。连续抚摸不会让她反复点头。轻戳上身时，她会短暂眨眼、扬眉和退让。开启「我困了」后，角色停止这些主动招呼，保留安静的触摸回应。
+
+有床面范围时，角色会根据透视亮度设置、头部活动和交互逐步放松。较亮时先阅读，目光沿书页移动，翻页时手指、书页和纸张声相互配合。昏暗且安静时侧躺并慢慢闭眼。对话和触碰会打断这段流程。指令气泡空闲 12 秒后收起，角色恢复自主活动。晚安时角色闭眼淡出。短暂丢失追踪后，角色在同一参考空间内恢复到原床位。 [模型署名](Content/CompanionCredits/ATTRIBUTION.txt)
 
 手部施压采用独立的颈部和躯干关节，按 5 毫秒固定步长积分。质量分布以 ReflexBody skill11b 为参考，在本角色上取约 3 公斤的头颈和 17 公斤的上身与手臂，力臂从当前 VRM 骨骼姿势计算。指尖和手掌的力来自虚拟碰撞深度，关节限位与阻尼按坐姿和床面支撑调整。 [ReflexBody 模型参数](https://github.com/sola1039/HAST-SEC/blob/9803808424481dda250b60ed963168981b5dd9a3/ReflexBody/model/body_torque.xml#L12-L80) · [仿真说明](https://github.com/sola1039/HAST-SEC/blob/main/ReflexBody/README.md)
 
@@ -188,6 +190,10 @@ gh release view "v$Version" --json url,isDraft,assets
 更新骨骼动画时，用 `blender -b --python Scripts/BakeCompanionMotion.py -- <VRM路径> Saved/VRMCompanion/Motion` 导出共享骨架和三段动画，然后用相同的 UE 命令行参数执行 `ImportCompanionMotion.py`。导入脚本检查材质、单位、朝向和片段接点。
 
 个人角色从拥有使用授权的 VRM 0 文件导入。先生成维多利亚的参考骨架和动画，再运行 `blender -b --python Scripts/PrepareAvatarRig.py -- <VRM路径> Saved/AvatarRoster/Eku`。其余角色使用 `Lime`、`Chiffon`、`Chocolat` 作为输出目录，之后执行 `ImportLocalAvatars.py`。个人角色位于 Git 忽略的 `Content/PillowStars/LocalAvatars`，可以在编辑器中选择。
+
+只更新表情时，给对应的 Blender 导出命令加 `--rig-only`。内置角色用 UE 执行 `Scripts/ImportCompanionExpressions.py`。个人角色在已有完整导入的前提下，将当前进程的环境变量 `PILLOW_RIG_ONLY` 设为 `1`，再执行 `Scripts/ImportLocalAvatars.py`，结束后移除该变量。脚本复用骨架、材质和动画，并比对四段动画的首尾关节位置。五个 VRM 的表情按眼、眉、口拆分，运行时单独混合眨眼、微笑、A 和 O 口型、笑眼、放松与扬眉。新增控制项缺失时会跳过，旧角色仍能使用眨眼与微笑。
+
+近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色，用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、手腕及头部位置。个人角色预览仅保留在本地。
 
 使用 `BuildPico4.ps1 -IncludeLocalAvatars` 或 `BuildSpacePro.ps1 -IncludeLocalAvatars` 构建个人测试包。输出在 `Artifacts/Personal`。默认构建使用公开版的资源范围，并输出到 `Artifacts/Android`。两个构建入口共用 [BuildAndroid.ps1](Scripts/BuildAndroid.ps1)，按机型和模型范围分别准备独立的构建目录，归档后校验包名、版本和 APK 哈希。
 

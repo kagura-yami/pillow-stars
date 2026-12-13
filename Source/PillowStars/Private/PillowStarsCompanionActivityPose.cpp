@@ -354,10 +354,15 @@ void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) cons
         const FVector Ahead = (Pose[HeadIndex].GetLocation() - Pose[ChestIndex].GetLocation()).GetSafeNormal2D(
             UE_SMALL_NUMBER, -FVector::ForwardVector);
         const FVector Across = FVector::CrossProduct(FVector::UpVector, Ahead);
+        // Keep the wrists low as the chest lifts off the mattress. The head joint
+        // sits roughly 10 cm behind the face in this pose. Leave room for the
+        // forehead, the near edge of the book and a page standing upright.
+        const double WristZ = (Pose[Arms[0].End].GetLocation().Z + Pose[Arms[1].End].GetLocation().Z) * 0.5;
+        RotateJoint(Pose, SpineIndex, FQuat(Across, FMath::DegreesToRadians(-10.0 * Activity.Reading)));
         RotateJoint(Pose, NeckIndex, FQuat(Across, FMath::DegreesToRadians(-16.0 * Activity.Reading)));
         const FVector Head = Pose[HeadIndex].GetLocation();
-        FVector Book = Head + Ahead * 10.5;
-        Book.Z = (Pose[Arms[0].End].GetLocation().Z + Pose[Arms[1].End].GetLocation().Z) * 0.5 + 2.6;
+        FVector Book = Head + Ahead * 27.5;
+        Book.Z = WristZ + 2.6;
         if (bHasPillow)
         {
             // Clear the open cover and its corners when the hands are near the sloped face.
@@ -371,22 +376,52 @@ void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) cons
             }
         }
         const FVector ReadDirection = Book + FVector::UpVector * 2.0 - Head;
-        const FQuat ReadRotation = FRotationMatrix::MakeFromXZ(ReadDirection, FVector::UpVector).ToQuat()
+        // Read in short fixations, return to the next line, then follow a turning page.
+        const double Line = FMath::Frac(Activity.ReadingTime / 1.48);
+        const double Sweep = 0.31 * FMath::SmoothStep(0.05, 0.16, Line)
+            + 0.36 * FMath::SmoothStep(0.30, 0.42, Line) + 0.33 * FMath::SmoothStep(0.58, 0.71, Line)
+            - FMath::SmoothStep(0.86, 1.0, Line);
+        const double Turn = Activity.PageTurn;
+        const double Follow = FMath::SmoothStep(0.0, 0.17, Turn) * (1.0 - FMath::SmoothStep(0.83, 1.0, Turn));
+        const double PageYaw = 5.5 - 11.0 * FMath::SmoothStep(0.12, 0.89, Turn);
+        const double GazeYaw = FMath::Lerp(5.0 * Sweep - 2.5, PageYaw, Follow);
+        const FQuat BookAxes = FRotationMatrix::MakeFromXZ(ReadDirection, FVector::UpVector).ToQuat();
+        const FQuat ReadRotation = BookAxes * FRotator(0.0, Follow * PageYaw * 0.35, 0.0).Quaternion()
             * ReferencePose[HeadIndex].GetRotation();
         RotateJoint(Pose, HeadIndex, FQuat::Slerp(FQuat::Identity,
             ReadRotation * Pose[HeadIndex].GetRotation().Inverse(), Activity.Reading));
+        const FQuat Tracking(BookAxes.GetAxisZ(), FMath::DegreesToRadians(GazeYaw * Activity.Reading));
+        for (const int32 Eye : EyeIndices)
+        {
+            if (Pose.IsValidIndex(Eye)) { RotateJoint(Pose, Eye, Tracking); }
+        }
 
         for (int32 Side = 0; Side < 2; ++Side)
         {
             const FLimb& Arm = Arms[Side];
             const double Sign = Side == 0 ? -1.0 : 1.0;
-            const double FingersShift = Side == 1 ? FMath::Sin(Activity.Clock * 0.89) * 1.15 : 0.0;
-            const FVector Grip = Book + Across * (Sign * 10.6) + Ahead * FingersShift;
+            // The prop is attached to the midpoint of the wrists. Keep both wrists
+            // planted, flick the right edge and catch the paper with the left hand.
+            const double Touch = Side == 1
+                ? FMath::SmoothStep(0.0, 0.18, Turn) * (1.0 - FMath::SmoothStep(0.23, 0.52, Turn))
+                : FMath::SmoothStep(0.56, 0.77, Turn) * (1.0 - FMath::SmoothStep(0.84, 1.0, Turn));
+            const FVector Grip = Book + Across * (Sign * (14.2 + 0.30 * CuffClearance));
             const FVector BentElbow = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
-            const FVector ElbowDirection = BentElbow.GetSafeNormal() + Across * (Sign * 0.26) - FVector::UpVector * 0.08;
-            SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), Grip, Activity.Reading), ElbowDirection);
-            AimActivityHand(Pose, Side, Ahead * 0.44 - Across * (Sign * 0.83) + FVector::UpVector * 0.14,
+            const FVector ElbowDirection = BentElbow.GetSafeNormal() + Across * (Sign * 0.26) - FVector::UpVector * 0.42;
+            const FVector Goal = FMath::Lerp(Pose[Arm.End].GetLocation(), Grip, Activity.Reading);
+            SolveLimb(Pose, Arm, Goal, ReachPole(Pose[Arm.Upper].GetLocation(), Pose[Arm.Lower].GetLocation(),
+                Pose[Arm.End].GetLocation(), Goal, ElbowDirection, Activity.Reading));
+            // Sweep around the outer edge before lifting the corner. Raising all
+            // four fingertips straight up would drive them through the paper.
+            const double Lift = FMath::SmoothStep(0.56, 1.0, Touch);
+            AimActivityHand(Pose, Side, Ahead * (0.30 + 0.66 * Touch) - Across * (Sign * (0.94 - 0.76 * Touch))
+                + FVector::UpVector * (0.10 + 0.19 * Lift),
                 FVector::UpVector + Across * (Sign * 0.23), Activity.Reading);
+            if (Touch > 0.0 && Pose.IsValidIndex(IndexFingerBones[Side]))
+            {
+                RotateJoint(Pose, IndexFingerBones[Side], FQuat(Ahead,
+                    FMath::DegreesToRadians(-Sign * 10.0 * Lift * Activity.Reading)));
+            }
         }
     }
 }

@@ -57,15 +57,24 @@ def load_avatar(source, output):
     face_index = extra_eyes[0]["mesh"]
     target_names = document["meshes"][face_index]["primitives"][0]["extras"]["targetNames"]
     happy_shapes = {"BRW_Joy": .25, "MTH_Fun": .86, "MTH_U": .14}
-    happy_binds = [
-        {"mesh": face_index, "index": next(i for i, name in enumerate(target_names) if name.endswith("_" + shape)),
-         "weight": weight * 100.0}
-        for shape, weight in happy_shapes.items()
-    ]
+    def facial_parts(**parts):
+        return [
+            {"mesh": face_index, "index": next(i for i, name in enumerate(target_names) if name.endswith("_" + shape)),
+             "weight": weight * 100.0}
+            for shape, weight in parts.items()
+        ]
+
+    # Keep the mouth, lids and brows independent. ALL_Fun/ALL_Joy include
+    # eyelids and a mouth, so mixing the full expressions with blinks distorts the face.
     expressions = {
         "Blink": by_preset["blink"]["binds"],
-        "CompanionSmile": by_preset["fun"]["binds"],
-        "CompanionExcited": extra_eyes + happy_binds,
+        "CompanionSmile": facial_parts(MTH_Fun=1.0),
+        "CompanionExcited": extra_eyes + facial_parts(**happy_shapes),
+        "CompanionMouthA": by_preset["a"]["binds"],
+        "CompanionMouthO": by_preset["o"]["binds"],
+        "CompanionJoy": facial_parts(EYE_Joy=1.0, BRW_Joy=.55),
+        "CompanionRelax": facial_parts(EYE_Close=.45, BRW_Fun=.26),
+        "CompanionBrow": facial_parts(BRW_Surprised=1.0),
     }
     for mesh in meshes:
         if not mesh.data.shape_keys:

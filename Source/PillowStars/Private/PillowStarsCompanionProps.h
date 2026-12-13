@@ -22,12 +22,14 @@ public:
         const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume, bool bQuiet);
     void PlayTouchSound(bool bHeadStroke, const FVector& Position, float Volume);
     void StopInteractionAudio();
+    float PageTurnPhase() const { return TurnProgress; }
     void Clear();
 
 private:
     void PlayInteractionSound(USoundWave* Sound, const FVector& Position, float Gain, float Volume);
 
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Book;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> TurningPage;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> BookMaterials;
     UPROPERTY() TObjectPtr<UWidgetComponent> SleepBubble;
     UPROPERTY() TObjectPtr<UAudioComponent> SleepBreath;
@@ -42,6 +44,7 @@ private:
     float SleepVolume = -1.0f;
     float TouchSoundCooldown = 0.0f;
     float NextPageTurnSeconds = 0.0f;
+    float TurnProgress = 0.0f;
     float InteractionGain = 0.0f;
     bool bSleepVoiceActive = false;
 };

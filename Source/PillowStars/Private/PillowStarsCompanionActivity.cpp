@@ -9,8 +9,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogPillowCompanionActivity, Log, All);
 
 namespace
 {
-const FName BlinkMorph(TEXT("Blink"));
-const FName SmileMorph(TEXT("CompanionSmile"));
 constexpr float MaxActivityStep = 1.0f / 15.0f;
 constexpr float MaxQuietSampleSeconds = 0.25f;
 constexpr float ReadingStartSeconds = 1.1f;
@@ -29,6 +27,8 @@ float GestureDuration(EPillowCompanionGesture Gesture)
     switch (Gesture)
     {
     case EPillowCompanionGesture::Invite: return 3.7f;
+    case EPillowCompanionGesture::Yawn: return 3.6f;
+    case EPillowCompanionGesture::Thanks: return 2.45f;
     default: return 2.2f;
     }
 }
@@ -109,6 +109,13 @@ void UPillowStarsCompanion::ResetActivity()
     bDrowsyPoseChosen = false;
     BedAction = EPillowCompanionBedAction::None;
     SmileWeight = SmileTarget = 0.0f;
+    RelaxWeight = BrowWeight = 0.0f;
+    ThanksCooldown = YawnCooldown = 0.0f;
+    BlinkAge = 1.0f;
+    NextBlink = ExpressionRandom.FRandRange(3.8f, 6.2f);
+    bSecondBlink = false;
+    ActiveGesture.Reset();
+    GestureTime = 0.0f;
     GestureCooldown = GestureRandom.FRandRange(14.0f, 22.0f);
     ApproachGlanceCooldown = InvitationCooldown = GlanceRemaining = 0.0f;
     GlanceTarget = FRotator::ZeroRotator;
@@ -117,6 +124,8 @@ void UPillowStarsCompanion::ResetActivity()
     if (MotionRig)
     {
         MotionRig->ActivityPose = {};
+        MotionRig->ClearMorphTargets();
+        for (FFaceControl& Control : FaceControls) { Control.Applied = -1.0f; }
     }
     if (ActivityProps)
     {
@@ -324,6 +333,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bSeated = bAvailable && !bStanding && CurrentPose == EPillowCompanionPose::Seated;
     const double WindDown = RoomBrightness <= DimBedtime ? FMath::SmoothStep(4.0f, 12.0f, QuietTime) : 0.0;
     const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuiet;
+    YawnCooldown = FMath::Max(0.0f, YawnCooldown - QuietStep);
+    ThanksCooldown = FMath::Max(0.0f, ThanksCooldown - QuietStep);
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
     const bool bCanAttend = bAvailable && bAutonomous && !bPettingNow && ((!bQuiet && !bUserInteracting) || bConversing);
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
@@ -365,7 +376,13 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     if (bIdle)
     {
         InvitationCooldown = FMath::Max(0.0f, InvitationCooldown - Step);
-        if (!ActiveGesture && !bPettingNow)
+        if (bSeated && !ActiveGesture && !bContact && GlanceRemaining <= 0.0f && YawnCooldown <= 0.0f
+            && QuietTime >= 13.0f && QuietTime < ReclineAt - 4.0f)
+        {
+            // Leave time to return the hand to the lap before the bed transfer.
+            RequestGesture(EPillowCompanionGesture::Yawn);
+        }
+        else if (!ActiveGesture && !bPettingNow)
         {
             GestureCooldown -= Step;
             if (GestureCooldown <= 0.0f)
@@ -406,7 +423,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
             }
         }
     }
-    else if (!bAvailable)
+    else if (!bAvailable || (bQuiet && (ActiveGesture == EPillowCompanionGesture::Thanks
+        || ActiveGesture == EPillowCompanionGesture::Yawn)))
     {
         ActiveGesture.Reset();
     }
@@ -426,15 +444,35 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         }
     }
     Activity.CueTime = GestureTime;
+    const bool bYawning = ActiveGesture == EPillowCompanionGesture::Yawn;
+    const bool bThanking = ActiveGesture == EPillowCompanionGesture::Thanks;
+    if (bYawning || bThanking)
+    {
+        const double Progress = GestureTime / GestureDuration(*ActiveGesture);
+        Activity.Yawn = bYawning ? Progress : 0.0;
+        Activity.Thanks = bThanking ? Progress : 0.0;
+        Activity.PresetBlend = 1.0;
+    }
+    else if (Activity.Yawn > 0.0 || Activity.Thanks > 0.0)
+    {
+        // Leave from the actual hand position if a command interrupts the gesture.
+        Activity.PresetBlend = FMath::FInterpConstantTo(Activity.PresetBlend, 0.0, Step, 2.8);
+        if (Activity.PresetBlend <= 0.0 || FMath::Max(Activity.Yawn, Activity.Thanks) >= 0.97)
+        {
+            Activity.Thanks = Activity.Yawn = 0.0;
+        }
+    }
     Activity.InvitePoint = InvitationPoint;
     Activity.Invite = bSeated && ActiveGesture == EPillowCompanionGesture::Invite
         ? Envelope : FMath::FInterpConstantTo(Activity.Invite, 0.0, Step, 3.1);
-    const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting && !bQuiet;
+    const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting && !bQuiet && !bYawning && !bThanking;
     Activity.Dangle = FMath::FInterpTo(Activity.Dangle, bCanDangle ? FMath::Lerp(0.68, 0.24, WindDown) : 0.0, Step, 3.5);
     Activity.Daydream = FMath::FInterpTo(Activity.Daydream, !bDrowsy && bAutonomous && BedAction == EPillowCompanionBedAction::Daydream ? 1.0 : 0.0, Step, 4.0);
     // Ease the hands down before rolling onto the pillow.
     Activity.Reading = bDrowsy && bProneOnBed ? FMath::FInterpConstantTo(Activity.Reading, 0.0, Step, 0.85)
         : FMath::FInterpTo(Activity.Reading, BedAction == EPillowCompanionBedAction::Read ? 1.0 : 0.0, Step, 6.0);
+    Activity.ReadingTime = FMath::Max(0.0f, BedActivityTime - ReadingStartSeconds);
+    Activity.PageTurn = 0.0;
     Activity.Sleeping = FMath::FInterpTo(Activity.Sleeping, bAutonomous && BedAction == EPillowCompanionBedAction::Sleep ? 1.0 : 0.0, Step, 4.0);
 
     const bool bGreetingPose = bAvailable && bGreeting;
@@ -464,6 +502,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
 
     SmileTarget = FMath::Max3(bGreetingPose ? Envelope * 0.50f : 0.0f,
         static_cast<float>(Activity.Invite) * 0.45f, bAutonomous && bPettingNow ? 0.52f : 0.0f);
+    if (bThanking) { SmileTarget = FMath::Max(SmileTarget, Envelope * 0.48f); }
 }
 
 void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink)
@@ -476,20 +515,7 @@ void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const
     const float CloseStep = bAutonomousClosure ? Step : FMath::Max(0.0f, DeltaSeconds);
     ClosedEyes = FMath::FInterpConstantTo(ClosedEyes, bSleepFace ? 1.0f : 0.0f, CloseStep,
         bAutonomousClosure ? 1.2f : 3.8f);
-    // Awake blinks already have their own timing curve. Ease the eyelids only for sustained closure.
-    const float Sustained = FMath::SmoothStep(0.0f, 1.0f, ClosedEyes);
-    const float LidClosure = bSleepFace ? Sustained : FMath::Max3(Sustained, Blink, TouchBlink);
-    const float Smile = SmileWeight * (1.0f - LidClosure);
-    if (AppliedSmile != Smile)
-    {
-        MotionRig->SetMorphTarget(SmileMorph, Smile);
-        AppliedSmile = Smile;
-    }
-    if (AppliedBlink != LidClosure)
-    {
-        MotionRig->SetMorphTarget(BlinkMorph, LidClosure);
-        AppliedBlink = LidClosure;
-    }
+    UpdateFaceControls(Step, bSleepFace, Blink, TouchBlink);
 
     if (!ActivityProps)
     {
@@ -508,4 +534,5 @@ void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const
     // Keep audio cooldowns and fades advancing even when no active prop needs a bone transform.
     ActivityProps->Update(Step, Viewer, Head, LeftHand, RightHand, bValidSleep, bValidReading, RoomBrightness, ActivityVolume,
         Routine != EPillowCompanionRoutine::Normal);
+    MotionRig->ActivityPose.PageTurn = ActivityProps->PageTurnPhase();
 }

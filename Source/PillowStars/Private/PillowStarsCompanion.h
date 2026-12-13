@@ -19,6 +19,8 @@ enum class EPillowCompanionGesture : uint8
     Greet,
     Stretch,
     Invite,
+    Yawn,
+    Thanks,
 };
 
 enum class EPillowCompanionBedAction : uint8
@@ -52,10 +54,15 @@ struct FPillowCompanionActivityPose
     FRotator Glance = FRotator::ZeroRotator;
     double Clock = 0.0;
     double CueTime = 0.0;
+    double Yawn = 0.0;
+    double Thanks = 0.0;
+    double PresetBlend = 1.0;
     double Dangle = 0.0;
     double Invite = 0.0;
     double Daydream = 0.0;
     double Reading = 0.0;
+    double PageTurn = 0.0;
+    double ReadingTime = 0.0;
     double Sleeping = 0.0;
     double BedSupport = 0.0;
     double SideSupport = 0.0;
@@ -149,6 +156,7 @@ private:
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyBedTransfer(TArray<FTransform>& Pose) const;
     void ApplyGesture(TArray<FTransform>& Pose) const;
+    void ApplyGesturePresets(TArray<FTransform>& Pose) const;
     void ApplyActivityPose(TArray<FTransform>& Pose) const;
     void ApplyPillowSupport(TArray<FTransform>& Pose) const;
     void AimActivityHand(TArray<FTransform>& Pose, int32 Side, const FVector& FingerDirection, const FVector& Dorsal,
@@ -157,6 +165,7 @@ private:
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
+    float CuffClearance = 0.0f;
     int32 EyeIndices[2]{INDEX_NONE, INDEX_NONE};
     int32 HipsIndex = INDEX_NONE;
     int32 NeckIndex = INDEX_NONE;
@@ -263,6 +272,9 @@ private:
     void AdvanceQuietTime(float DeltaSeconds, const FVector& Viewer, bool bInterrupted);
     void AdvanceBedActivity(float DeltaSeconds);
     void UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink);
+    void BindFaceControls();
+    void UpdateFaceControls(float Step, bool bSleepFace, float Blink, float TouchBlink);
+    float AdvanceBlink(float Step);
     void ResetActivity();
     TOptional<FVector> FindInvitationPoint(const FVector& Viewer) const;
     void SettleWalkFeet();
@@ -318,6 +330,12 @@ private:
     FQuat PlantedFootYaw[2]{FQuat::Identity, FQuat::Identity};
     FRandomStream GestureRandom{60219};
     FRandomStream SleepRandom{89621};
+    FRandomStream ExpressionRandom{31081};
+    float NextBlink = 4.6f;
+    float BlinkAge = 1.0f;
+    bool bSecondBlink = false;
+    float YawnCooldown = 0.0f;
+    float ThanksCooldown = 0.0f;
     float SleepStillTime = 0.0f;
     float NextSleepTurn = 0.0f;
     bool bSleepTurning = false;
@@ -337,8 +355,14 @@ private:
     FVector ActivityViewDirection = FVector::ZeroVector;
     float SmileWeight = 0.0f;
     float SmileTarget = 0.0f;
-    float AppliedSmile = -1.0f;
-    float AppliedBlink = -1.0f;
+    struct FFaceControl
+    {
+        float Applied = -1.0f;
+        bool bSupported = false;
+    };
+    FFaceControl FaceControls[7];
+    float RelaxWeight = 0.0f;
+    float BrowWeight = 0.0f;
     EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;

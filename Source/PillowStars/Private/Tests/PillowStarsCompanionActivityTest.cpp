@@ -228,14 +228,44 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Removing the pillow keeps the mattress mask active"), UsesPillowMask(Book, 0.0f) && UsesPillowMask(Rig, 0.0f));
 
     TestFalse(TEXT("The book stays quiet while the opening pose settles"), HasInteractionSound(TEXT("S_PageTurn")));
+    auto* Page = Cast<UStaticMeshComponent>(Book->GetChildComponent(0));
+    TestTrue(TEXT("The sheet starts hidden and shares the book's occlusion mask"),
+        Page && Page->GetStaticMesh() && !Page->IsVisible() && UsesPillowMask(Page, 0.0f));
     for (int32 Frame = 0; Frame < 155 && !HasInteractionSound(TEXT("S_PageTurn")); ++Frame) { Tick(); }
     TestTrue(TEXT("Sustained reading starts an individual page sound at the visible book"),
         HasInteractionSound(TEXT("S_PageTurn")) && Book->IsVisible()
+        && Props->PageTurnPhase() >= 0.15f && Props->PageTurnPhase() < 0.20f && Page && Page->IsVisible()
         && InteractionAudio->GetComponentLocation().Equals(Book->GetComponentLocation(), 0.01));
     Companion->SetActivityContext(Mattress, false, 0.0f);
     Tick();
     TestTrue(TEXT("Muting the page sound leaves the reading prop visible"), !InteractionAudio->IsPlaying() && Book->IsVisible());
     Companion->SetActivityContext(Mattress, false, 0.55f);
+    if (Page)
+    {
+        TestTrue(TEXT("The loose sheet uses the same paper and ink as the bound pages"),
+            Page->GetNumMaterials() == 2 && Page->GetMaterial(0) == Book->GetMaterial(2)
+            && Page->GetMaterial(1) == Book->GetMaterial(3));
+        const FVector Tip(0.0, 9.1, 0.0);
+        bool bRight = false, bRaised = false, bLeft = false;
+        double MinClearance = 1000.0;
+        for (int32 Frame = 0; Frame < 32 && Page->IsVisible(); ++Frame)
+        {
+            if (!Rig->GetActivityHead(Head)) { AddError(TEXT("Lost the reading head anchor")); break; }
+            const FTransform PageToWorld = Page->GetComponentTransform();
+            const FVector Local = PageToWorld.InverseTransformPosition(Head);
+            const FVector NearPage(FMath::Clamp(Local.X, -5.9, 5.9), FMath::Clamp(Local.Y, 0.0, 9.1), 0.0);
+            MinClearance = FMath::Min(MinClearance, FVector::Distance(Head, PageToWorld.TransformPosition(NearPage)));
+            const FVector Point = Page->GetRelativeTransform().TransformPosition(Tip);
+            bRight |= Point.Y > 8.0;
+            bRaised |= bRight && Point.Z > 8.8;
+            bLeft |= bRaised && Point.Y < -8.0;
+            Tick();
+        }
+        TestTrue(TEXT("The sheet lifts off the right page, passes the spine and settles on the left"),
+            bLeft && !Page->IsVisible() && Props->PageTurnPhase() == 0.0f && Book->IsVisible());
+        TestTrue(FString::Printf(TEXT("Turning page stays outside the reader's head (%.2f cm)"), MinClearance),
+            MinClearance > 11.0 && MinClearance < 1000.0);
+    }
 
     Companion->SetRoomBrightness(0.0f);
     Tick();

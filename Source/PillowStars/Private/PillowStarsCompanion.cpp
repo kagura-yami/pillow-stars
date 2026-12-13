@@ -311,6 +311,11 @@ UStaticMeshComponent* AddPart(AActor* Owner, USceneComponent* Parent, UStaticMes
 
 void UPillowStarsCompanionRig::FindContactBones()
 {
+    // Some personal outfits extend well past the knuckles. The cuff covers the
+    // mouth on these rigs, so the wrist needs to stop lower than a bare hand.
+    const FString RigPath = GetSkeletalMeshAsset()->GetPathName();
+    CuffClearance = RigPath.Contains(TEXT("/LocalAvatars/Chiffon/")) ? 5.5f
+        : (RigPath.Contains(TEXT("/LocalAvatars/Lime/")) ? 3.6f : 0.0f);
     HeadIndex = GetBoneIndex(HeadBone);
     EyeIndices[0] = GetBoneIndex(TEXT("J_Adj_L_FaceEye"));
     EyeIndices[1] = GetBoneIndex(TEXT("J_Adj_R_FaceEye"));
@@ -1063,6 +1068,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         ApplyBedTransfer(Pose);
         ApplyGesture(Pose);
         ApplyActivityPose(Pose);
+        ApplyGesturePresets(Pose);
         if (Pose.IsValidIndex(ChestIndex))
         {
             FTransform& Chest = Pose[ChestIndex];
@@ -1243,6 +1249,7 @@ void UPillowStarsCompanion::BuildMotionRig()
     MotionRig = NewObject<UPillowStarsCompanionRig>(GetOwner());
     MotionRig->SetupAttachment(AuthoredPivot);
     MotionRig->SetSkeletalMeshAsset(Assets.Mesh);
+    BindFaceControls();
     // Bed fit and render visibility both use the measured endpoint envelopes.
     SeatedBounds = FBox(FVector(-44.0, -32.0, -52.0), FVector(49.0, 32.0, 87.0));
     LyingBounds = FBox(FVector(-90.0, -51.0, 0.75), FVector(92.0, 51.0, 55.0));
@@ -1278,6 +1285,7 @@ bool UPillowStarsCompanion::SetAvatarRig(const FString& AssetFolder)
     PoseClips = MoveTemp(Assets.Clips);
     NaturalWalk = Assets.Walk;
     MotionRig->SetSkeletalMesh(Assets.Mesh, true);
+    BindFaceControls();
     MotionRig->FindContactBones();
     const FBox BodyEnvelope = SeatedBounds + LyingBounds;
     const FBox RenderEnvelope = bDefaultAvatar ? BodyEnvelope
@@ -1303,7 +1311,7 @@ void UPillowStarsCompanion::SetMotionFrame(UAnimSequence* Clip, float Time)
         ActiveClip = Clip;
         MotionRig->PlayAnimation(Clip, false);
         MotionRig->SetPlayRate(0.0f);
-        AppliedBlink = AppliedSmile = -1.0f;
+        for (FFaceControl& Control : FaceControls) { Control.Applied = -1.0f; }
     }
     MotionRig->SetPosition(Time, false);
 }
@@ -1337,7 +1345,6 @@ void UPillowStarsCompanion::Place(const FVector& SeatLocation, const FVector& Fa
         SetMotionFrame(Clip, bLieDown ? Clip->GetPlayLength() : 0.0f);
         ClosedEyes = bLieDown ? 1.0f : 0.0f;
         MotionRig->SetMorphTarget(BlinkMorph, ClosedEyes);
-        AppliedBlink = ClosedEyes;
         MotionRig->ResetBodyCollision();
     }
     ResetHandReaction();
@@ -1959,6 +1966,11 @@ void UPillowStarsCompanion::ReactToHandContact(bool bPetting, const FVector& Con
     InitialHeadReaction = MotionRig->HeadReaction;
     bPettingReaction = bPetting;
     HandReactionAge = 0.0f;
+    if (bPetting && bAutonomous && !bUserInteracting && !bConversing && !bStanding && !bEntering
+        && !ActiveGesture && Routine == EPillowCompanionRoutine::Normal && ThanksCooldown <= 0.0f)
+    {
+        RequestGesture(EPillowCompanionGesture::Thanks);
+    }
     const bool bClothContact = !bPetting
         && FVector::DistSquared(ContactWorldPosition, ChestCenter) < FVector::DistSquared(ContactWorldPosition, HeadCenter);
     if (ActivityProps && !bResting && (bPetting || bClothContact))
@@ -2016,9 +2028,19 @@ void UPillowStarsCompanion::SetAutonomous(bool bEnabled)
 
 void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
 {
-    if (!bPlaced || bEntering || bResting || !MotionRig)
+    if (!bPlaced || bEntering || bResting || !MotionRig || IsTransitioningPose()
+        || CurrentPose != EPillowCompanionPose::Seated)
     {
         return;
+    }
+    if (Gesture == EPillowCompanionGesture::Yawn || Gesture == EPillowCompanionGesture::Thanks)
+    {
+        if (bStanding || ActiveGesture || Routine != EPillowCompanionRoutine::Normal)
+        {
+            return;
+        }
+        if (Gesture == EPillowCompanionGesture::Yawn) { YawnCooldown = ExpressionRandom.FRandRange(92.0f, 156.0f); }
+        else { ThanksCooldown = 16.0f; }
     }
     if (Gesture == EPillowCompanionGesture::Greet && ActiveGesture == Gesture)
     {
@@ -2197,13 +2219,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         AdvancePoseTransition(DeltaSeconds);
     }
     ElapsedSeconds += DeltaSeconds;
-    const float BlinkTime = FMath::Fmod(ElapsedSeconds, 19.7f);
-    const auto BlinkAt = [BlinkTime](float Start)
-    {
-        return FMath::SmoothStep(Start, Start + 0.08f, BlinkTime)
-            * (1.0f - FMath::SmoothStep(Start + 0.12f, Start + 0.25f, BlinkTime));
-    };
-    const float Blink = FMath::Max3(BlinkAt(4.8f), FMath::Max(BlinkAt(10.6f), BlinkAt(10.89f) * 0.82f), BlinkAt(17.5f));
+    const float Blink = AdvanceBlink(FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds));
     const float Rest = 1.0f - FMath::SmoothStep(0.23f, 0.92f, SessionVisibility);
     const float AwakeBreath = FMath::Sin(ElapsedSeconds * (2.0f * PI / 5.4f));
     if (UsesAuthoredModel())

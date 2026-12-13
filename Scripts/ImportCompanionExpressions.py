@@ -34,7 +34,8 @@ def main():
     rig, skeleton, report = import_rig(materials, manifest.get("rig_bounds_cm"))
     if skeleton.get_path_name() != skeleton_path:
         raise RuntimeError("The facial morph import replaced the existing animation skeleton")
-    expected = original_morphs | {"Blink", "CompanionSmile", "CompanionExcited"}
+    expected = original_morphs | {"Blink", "CompanionSmile", "CompanionExcited", "CompanionMouthA",
+                                  "CompanionMouthO", "CompanionRelax", "CompanionJoy", "CompanionBrow"}
     if not expected.issubset(report["morph_targets"]):
         raise RuntimeError(f"The rig is missing facial morphs: {expected - set(report['morph_targets'])}")
     for endpoint, points in clip_endpoints(rig, clips).items():
