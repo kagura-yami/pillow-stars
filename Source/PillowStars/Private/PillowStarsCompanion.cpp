@@ -774,65 +774,8 @@ bool UPillowStarsCompanionRig::GetActivityAnchors(FVector& Head, FVector& LeftHa
     return !LeftHand.ContainsNaN() && !RightHand.ContainsNaN();
 }
 
-void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull)
-{
-    const FTransform& World = GetComponentTransform();
-    const FVector Eye = BodyProbes[0].Center;
-    const bool bSeated = !bBodyLying && !bProtectSupport && !Entrance;
-    const double Step = FMath::Clamp<double>(BodyStepSeconds, 0.0, 0.06);
-    // Measure over the thighs, not around the component origin. Keep the boundary stable as the legs settle.
-    bool bOverLap = false;
-    for (const FLimb& Leg : Legs)
-    {
-        if (!bSeated || !Leg.IsValid()) { continue; }
-        const FVector Hip = World.TransformPosition(Pose[Leg.Upper].GetLocation());
-        const FVector Knee = World.TransformPosition(Pose[Leg.Lower].GetLocation());
-        const FVector Thigh = Knee - Hip;
-        if (Thigh.SizeSquared2D() < 100.0) { continue; }
-        const double Along = FVector::DotProduct(Eye - Hip, FVector(Thigh.X, Thigh.Y, 0.0)) / Thigh.SizeSquared2D();
-        const FVector Offset = Eye - (Hip + Thigh * Along);
-        const double Margin = LapTime > 0.0 ? 3.5 : 0.0;
-        bOverLap |= Along > 0.18 - Margin * 0.02 && Along < 1.02 + Margin * 0.02
-            && Offset.SizeSquared2D() < FMath::Square(16.0 + Margin)
-            && Offset.Z > 7.0 - Margin && Offset.Z < 26.0 + Margin;
-    }
-    // Allow a short crossing without starting a new social action. Ease the wrists off the lap and back.
-    LapTime = FMath::Clamp(LapTime + Step * (bOverLap ? 2.1 : -1.6), 0.0, 1.0);
-    const FVector Offset = Eye - Skull;
-    const FVector HeadUp = (Pose[HeadIndex].GetLocation() - Pose[NeckIndex].GetLocation()).GetSafeNormal();
-    const FVector Local = World.InverseTransformVectorNoScale(Offset);
-    const bool bCheek = !bOverLap && !bProtectSupport && !Entrance
-        && Offset.SquaredLength() < FMath::Square(CheekTime > 0.0 ? 27.0 : 25.0)
-        && FMath::Abs(Local | HeadUp) < 13.5 && Local.X > -4.0;
-    CheekTime = FMath::Clamp(CheekTime + Step * (bCheek ? 2.5 : -1.9), 0.0, 1.0);
-}
-
-void UPillowStarsCompanionRig::MakeRoomOnLap(TArray<FTransform>& Pose) const
-{
-    const double Weight = GetLapSupport();
-    if (Weight <= 0.0 || Entrance || bBodyLying || bProtectSupport) { return; }
-    for (int32 Side = 0; Side < 2; ++Side)
-    {
-        const FLimb& Arm = Arms[Side];
-        const FLimb& Leg = Legs[Side];
-        if (!Arm.IsValid() || !Leg.IsValid()) { continue; }
-        const FVector Hip = Pose[Leg.Upper].GetLocation();
-        const FVector Thigh = Pose[Leg.Lower].GetLocation() - Hip;
-        const FVector Shoulder = Pose[Arm.Upper].GetLocation();
-        const FVector Elbow = Pose[Arm.Lower].GetLocation();
-        const FTransform Wrist = Pose[Arm.End];
-        const double SideSign = Shoulder.Y < 0.0 ? -1.0 : 1.0;
-        const FVector Outside = Hip + Thigh * 0.30 + FVector(0.0, SideSign * 18.0, 8.0);
-        // A shallow arc clears the knees. Preserve the resting wrist and finger orientation.
-        const FVector Target = FMath::Lerp(Wrist.GetLocation(), Outside, Weight)
-            + FVector::UpVector * (18.0 * Weight * (1.0 - Weight));
-        SolveLimb(Pose, Arm, Target, Elbow - Shoulder + FVector(0.0, SideSign * Weight * 6.0, 0.0));
-        RotateJoint(Pose, Arm.End, Wrist.GetRotation() * Pose[Arm.End].GetRotation().Inverse());
-    }
-}
-
 void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer,
-    TConstArrayView<FPillowBodyProbe> Hands, bool bTransitioning, bool bLying)
+    TConstArrayView<FPillowBodyProbe> Hands, bool bTransitioning, bool bLying, bool bAllowReply, const FVector& ViewerUp)
 {
     if (bProtectSupport != bTransitioning || bBodyLying != bLying)
     {
@@ -840,6 +783,9 @@ void UPillowStarsCompanionRig::SetBodyCollisionFrame(float DeltaSeconds, const F
     }
     bProtectSupport = bTransitioning;
     bBodyLying = bLying;
+    bAllowContactReply = bAllowReply && !bTransitioning && !bLying && !Entrance;
+    LocalViewerUp = GetComponentTransform().InverseTransformVectorNoScale(ViewerUp).GetSafeNormal(
+        UE_SMALL_NUMBER, FVector::UpVector);
     BodyProbes.Reset();
     BodyProbes.Add({Viewer, ViewerRadius});
     for (const FPillowBodyProbe& Hand : Hands)
@@ -860,7 +806,8 @@ void UPillowStarsCompanionRig::ResetBodyCollision()
     HandDeflection = {};
     BodyRotation = FQuat::Identity;
     NeckRotation = FQuat::Identity;
-    LapTime = CheekTime = 0.0;
+    LapTime = CheekTime = LapOffset = 0.0;
+    Reply = {};
     BodyProbes.Reset();
     bBodySolvePending = false;
 }
@@ -986,6 +933,8 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
     ApplyJoint(Combine(LocalNeckCorrection * HandDeflection.Neck, 8.0), Neck, HeadAndNeckBones);
     ApplyJoint(Combine(BodyRotation * HandDeflection.Spine, 6.0), Pivot, bHeadOnly ? HeadAndNeckBones : UpperBodyBones);
     MakeRoomOnLap(Pose);
+    ApplyCaress(Pose);
+    ApplyNuzzle(Pose);
 }
 
 void UPillowStarsCompanionRig::FinalizeBoneTransform()
@@ -2111,7 +2060,7 @@ void UPillowStarsCompanion::SetSessionFade(float Visibility)
     UpdateVisibility();
 }
 
-void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid)
+void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid, const FVector& ViewUp)
 {
     const FPillowBodyProbe Hands[] = {HandCollisionProbes[0][0], HandCollisionProbes[0][1],
         HandCollisionProbes[1][0], HandCollisionProbes[1][1]};
@@ -2229,7 +2178,10 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
             const bool bTransitioning = IsTransitioningPose() || bEntering;
             const bool bBedSupported = !bEntering && !bStanding
                 && (IsTransitioningPose() || CurrentPose != EPillowCompanionPose::Seated);
-            MotionRig->SetBodyCollisionFrame(DeltaSeconds, ViewOrigin, Hands, bTransitioning, bBedSupported);
+            const bool bReply = !bStanding && !bResting && !bShowPreview && !ActiveGesture && !bConversing
+                && Routine == EPillowCompanionRoutine::Normal && !ViewUp.ContainsNaN();
+            MotionRig->SetBodyCollisionFrame(DeltaSeconds, ViewOrigin, Hands, bTransitioning, bBedSupported, bReply,
+                bReply ? ViewUp : FVector::UpVector);
             const float TouchBlink = AdvanceHandReaction(DeltaSeconds);
             UpdateActivityPresentation(DeltaSeconds, ViewOrigin, Blink, TouchBlink);
         }

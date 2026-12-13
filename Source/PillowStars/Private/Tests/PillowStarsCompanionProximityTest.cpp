@@ -399,6 +399,57 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             TestTrue(TEXT("Cheek contact releases and the head settles over the original seat"),
                 MotionRig->GetCheekContact() < 0.02 && SupportIsFixed() && Companion->GetHandContactTargets(RelaxedHead, Torso)
                 && RelaxedHead.Equals(Skull, 0.5));
+
+            // Hold the input still after the approach. Motion during this interval must come from the rig,
+            // not from following a moving target or from the initial collision impulse.
+            for (const double Sign : {-1.0, 1.0})
+            {
+                Companion->Place(Seat, FVector::RightVector);
+                ApplyView(Viewer);
+                const FVector Cheek = Skull + Forward * 20.0 + Side * (10.0 * Sign);
+                double Peak = 0.0, HeadTurn = 0.0, MaxStep = 0.0, NeutralGap = 0.0, TowardViewer = 0.0;
+                bool bPaused = false, bStillSeated = true;
+                FQuat Neutral = BoneRotation(HeadBone);
+                for (int32 Frame = 0; Frame < 324; ++Frame)
+                {
+                    const FQuat Before = BoneRotation(HeadBone);
+                    ApplyView(Cheek);
+                    const FQuat Now = BoneRotation(HeadBone);
+                    const double Weight = MotionRig->GetNuzzleWeight();
+                    FVector Center;
+                    if (!MotionRig->GetActivityHead(Center)) { bStillSeated = false; break; }
+                    const double Gap = FVector::Distance(Cheek, Center);
+                    if (Frame < 26)
+                    {
+                        bStillSeated &= Weight < 0.01;
+                        Neutral = Now;
+                        NeutralGap = Gap;
+                    }
+                    if (Weight > 0.50)
+                    {
+                        HeadTurn = FMath::Max(HeadTurn, FMath::RadiansToDegrees(Neutral.AngularDistance(Now)));
+                        TowardViewer = FMath::Max(TowardViewer, NeutralGap - Gap);
+                    }
+                    Peak = FMath::Max(Peak, Weight);
+                    MaxStep = FMath::Max(MaxStep, FMath::RadiansToDegrees(Before.AngularDistance(Now)));
+                    bPaused |= Peak > 0.5 && Weight < 0.01 && MotionRig->GetCheekContact() > 0.9;
+                    bStillSeated &= SupportIsFixed() && MotionRig->GetCaressWeight() < 0.01;
+                }
+                TestTrue(FString::Printf(TEXT("Stationary cheek %.0f gets a delayed nuzzle then a pause (closer %.2f cm, head %.2f deg, step %.2f deg)"),
+                    Sign, TowardViewer, HeadTurn, MaxStep),
+                    bStillSeated && bPaused && TowardViewer > 0.35 && HeadTurn > 0.6 && MaxStep < 1.5);
+                for (int32 Frame = 0; Frame < 120; ++Frame) { ApplyView(Viewer); }
+                TestTrue(TEXT("Leaving the cheek clears both contact and the response"),
+                    MotionRig->GetNuzzleWeight() < 0.01 && MotionRig->GetCheekContact() < 0.01);
+            }
+            Companion->Place(Seat, FVector::RightVector);
+            double GlancingResponse = 0.0;
+            for (int32 Frame = 0; Frame < 108; ++Frame)
+            {
+                ApplyView(Frame < 12 ? Skull + Forward * 20.0 + Side * 10.0 : Viewer);
+                GlancingResponse = FMath::Max(GlancingResponse, MotionRig->GetNuzzleWeight());
+            }
+            TestTrue(TEXT("A passing cheek never starts a delayed nuzzle"), GlancingResponse < 0.01);
         };
         const auto VerifyReaction = [&](const FVector& Head, bool bPetting, bool bLying)
         {
@@ -495,6 +546,15 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             {
                 const FVector MattressSide = FVector::UpVector.Cross((RestHead - RestChest).GetSafeNormal2D());
                 VerifyViewContact(RestHead, MattressSide, true);
+                bool bStillAsleep = true;
+                for (int32 Frame = 0; Frame < 216; ++Frame)
+                {
+                    ApplyView(RestHead + MattressSide * 21.0);
+                    bStillAsleep &= MotionRig->GetNuzzleWeight() < 0.01 && MotionRig->GetCaressWeight() < 0.01
+                        && MotionRig->GetMorphTarget(TEXT("Blink")) > 0.98f;
+                }
+                TestTrue(TEXT("Close contact on the pillow does not start either seated response"), bStillAsleep);
+                for (int32 Frame = 0; Frame < 120; ++Frame) { ApplyView(Viewer); }
             }
         }
 
@@ -616,6 +676,12 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         const FVector LapEye = (LeftThigh + RightThigh) * 0.5 + FVector::UpVector * 16.0;
         const FVector Across = (RightThigh - LeftThigh).GetSafeNormal2D();
         const FName LeftHandBone(TEXT("J_Bip_L_Hand")), RightHandBone(TEXT("J_Bip_R_Hand"));
+        const FName LeftKnuckle(TEXT("J_Bip_L_Middle1")), RightKnuckle(TEXT("J_Bip_R_Middle1"));
+        const auto Palm = [&](bool bLeft)
+        {
+            return FMath::Lerp(MotionRig->GetBoneLocation(bLeft ? LeftHandBone : RightHandBone),
+                MotionRig->GetBoneLocation(bLeft ? LeftKnuckle : RightKnuckle), 0.65);
+        };
         const FVector LeftHand = MotionRig->GetBoneLocation(LeftHandBone);
         const FVector RightHand = MotionRig->GetBoneLocation(RightHandBone);
         const auto TickActivity = [&](const FVector& Eye)
@@ -628,34 +694,75 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         bool bLapBlended = false;
         double MinimumSupport = 1.0;
         double MinimumWristTravel = TNumericLimits<double>::Max();
+        int32 Bouts = 0, PausedFrames = 0, ContactFrames = 0, FirstStroke = 0, SecondStroke = 0;
+        bool bReaching = false, bPausedBetween = false, bTrackingHeld = false;
+        double MaxWristStep = 0.0;
         for (int32 Frame = 0; Frame < 600; ++Frame)
         {
+            const FVector BeforeLeft = MotionRig->GetBoneLocation(LeftHandBone);
+            const FVector BeforeRight = MotionRig->GetBoneLocation(RightHandBone);
             TickActivity(LapEye);
             const double Weight = MotionRig->GetLapSupport();
+            const double Reach = MotionRig->GetCaressWeight();
+            const FVector Left = MotionRig->GetBoneLocation(LeftHandBone);
+            const FVector Right = MotionRig->GetBoneLocation(RightHandBone);
+            MaxWristStep = FMath::Max3(MaxWristStep, FVector::Dist(BeforeLeft, Left), FVector::Dist(BeforeRight, Right));
+            if (Frame < 10) { bLapSettled &= Reach < 0.01; }
+            if (Reach > 0.8)
+            {
+                if (!bReaching)
+                {
+                    bPausedBetween |= Bouts > 0 && PausedFrames >= 16;
+                    ++Bouts;
+                    PausedFrames = 0;
+                    bReaching = true;
+                }
+                const FVector L = Palm(true) - LapEye, R = Palm(false) - LapEye;
+                const FVector Nearest = L.SquaredLength() < R.SquaredLength() ? L : R;
+                if (Bouts == 1) { ++FirstStroke; }
+                if (Bouts == 2) { ++SecondStroke; }
+                ContactFrames += Nearest.Z > 6.0 && Nearest.Length() < 16.0;
+                if (!bTrackingHeld)
+                {
+                    for (int32 Lost = 0; Lost < 3; ++Lost) { ApplyView(OffLap, false); }
+                    bTrackingHeld = Left.Equals(MotionRig->GetBoneLocation(LeftHandBone), 0.02)
+                        && Right.Equals(MotionRig->GetBoneLocation(RightHandBone), 0.02)
+                        && FMath::IsNearlyEqual(Reach, MotionRig->GetCaressWeight(), 1.e-5);
+                    TestTrue(TEXT("Tracking loss freezes the active stroke through repeated rig updates"), bTrackingHeld);
+                    if (!bTrackingHeld) { break; }
+                }
+            }
+            else if (Reach < 0.01)
+            {
+                bReaching = false;
+                ++PausedFrames;
+            }
             bLapBlended |= Weight > 0.01 && Weight < 0.95;
             bNoInterruption &= Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::None
                 && !Companion->ConsumeSeatInvitation() && !Companion->IsTransitioningPose() && !Companion->IsLyingDown();
             if (Frame >= 24)
             {
                 MinimumSupport = FMath::Min(MinimumSupport, Weight);
-                const double LeftOut = (LeftHand - MotionRig->GetBoneLocation(LeftHandBone)) | Across;
-                const double RightOut = (MotionRig->GetBoneLocation(RightHandBone) - RightHand) | Across;
-                MinimumWristTravel = FMath::Min(MinimumWristTravel, FMath::Min(LeftOut, RightOut));
+                const double LeftOut = (LeftHand - Left) | Across;
+                const double RightOut = (Right - RightHand) | Across;
+                // Both wrists rest clear between bouts. Only the stroking hand may leave the outside of the thigh.
+                const double Outside = Reach < 0.01 ? FMath::Min(LeftOut, RightOut) : FMath::Max(LeftOut, RightOut);
+                MinimumWristTravel = FMath::Min(MinimumWristTravel, Outside);
                 bLapSettled &= LapIsFixed() && MotionRig->GetCheekContact() < 0.01 && MotionRig->ActivityPose.Dangle < 0.01
-                    && MotionRig->ActivityPose.Invite < 0.01 && MotionRig->GestureStretch < 0.01 && MotionRig->GestureWave < 0.01;
+                    && MotionRig->ActivityPose.Invite < 0.01 && MotionRig->GestureStretch < 0.01 && MotionRig->GestureWave < 0.01
+                    && MotionRig->GetNuzzleWeight() < 0.01;
             }
         }
-        TestTrue(FString::Printf(TEXT("Lap support blends in and both wrists clear the head (weight %.2f, outward %.2f cm)"),
+        TestTrue(FString::Printf(TEXT("One hand strokes the crown in spaced bouts (%d bouts, %d contact frames, %.2f cm/step at 20 Hz)"),
+            Bouts, ContactFrames, MaxWristStep), bTrackingHeld && Bouts >= 2 && Bouts <= 5 && bPausedBetween
+            && ContactFrames >= 16 && MaxWristStep < 6.0);
+        TestTrue(TEXT("A shorter second stroke follows the longer greeting"), SecondStroke > 8 && FirstStroke > SecondStroke + 8);
+        TestTrue(FString::Printf(TEXT("Lap support blends in and resting wrists clear the head (weight %.2f, outward %.2f cm)"),
             MinimumSupport, MinimumWristTravel), bLapBlended && MinimumSupport > 0.55 && MinimumWristTravel > 1.0);
         TestTrue(TEXT("Thirty seconds on the lap keep legs still and suspend gestures and autonomous bed transfers"),
             bLapSettled && bNoInterruption);
-        const FVector SupportedWrist = MotionRig->GetBoneLocation(LeftHandBone);
-        ApplyView(OffLap, false);
-        TestTrue(TEXT("Tracking loss keeps the wrist in the supported pose"),
-            SupportedWrist.Equals(MotionRig->GetBoneLocation(LeftHandBone), 0.02) && LapIsFixed());
         ApplyView(OffLap);
-        TestTrue(TEXT("The wrists ease back after the viewer lifts their head"),
-            MotionRig->GetLapSupport() > 0.01 && SupportedWrist.Equals(MotionRig->GetBoneLocation(LeftHandBone), 0.5));
+        TestTrue(TEXT("Lap support eases out after the viewer lifts their head"), MotionRig->GetLapSupport() > 0.01);
         EPillowCompanionRestCue AfterLap = EPillowCompanionRestCue::None;
         int32 QuietFrames = 0;
         while (QuietFrames < 540 && AfterLap == EPillowCompanionRestCue::None)
@@ -665,8 +772,95 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             AfterLap = Companion->ConsumeRestCue(true);
         }
         TestTrue(TEXT("Leaving the lap starts a fresh quiet interval before autonomous rest"),
-            MotionRig->GetLapSupport() < 0.01 && QuietFrames >= 470 && AfterLap == EPillowCompanionRestCue::ReadInBed);
+            MotionRig->GetLapSupport() < 0.01 && MotionRig->GetCaressWeight() < 0.01
+            && QuietFrames >= 470 && AfterLap == EPillowCompanionRestCue::ReadInBed);
         Companion->SetAutonomous(false);
+
+        // Test each thigh separately at headset rate. On the right the viewer also rolls their head.
+        // Interrupt in mid-stroke, while the hand would otherwise still follow its target.
+        for (const bool bLeft : {true, false})
+        {
+            Companion->Place(Seat, Forward);
+            Companion->SetActivityContext(Bed, false, 0.0f, false, Forward);
+            ApplyView(OffLap);
+            const auto Fixed = CaptureSupport();
+            const FVector Eye = (bLeft ? LeftThigh : RightThigh) + FVector::UpVector * 16.0;
+            const FVector Up = bLeft ? FVector::UpVector : (FVector::UpVector + Across * 0.50).GetSafeNormal();
+            const FName Wrist = bLeft ? LeftHandBone : RightHandBone;
+            const auto Step = [&](const FVector& Position)
+            {
+                const FVector Before = MotionRig->GetBoneLocation(Wrist);
+                Companion->Advance(1.0f / 72.0f, Position, true, Up);
+                MotionRig->RefreshBoneTransforms();
+                return FVector::Dist(Before, MotionRig->GetBoneLocation(Wrist));
+            };
+            FBox Stroke(ForceInit);
+            int32 AtCrown = 0;
+            double LargestStep = 0.0, Closest = 100.0, FarthestLift = 0.0;
+            bool bOtherHandClear = true;
+            for (int32 Frame = 0; Frame < 190; ++Frame)
+            {
+                LargestStep = FMath::Max(LargestStep, Step(Eye));
+                if (MotionRig->GetCaressWeight() < 0.95) { continue; }
+                const FVector Contact = Palm(bLeft) - Eye;
+                Closest = FMath::Min(Closest, Contact.Length());
+                bOtherHandClear &= FVector::Dist(Palm(!bLeft), Eye) > 17.0;
+                if ((Contact | Up) > 6.0 && Contact.Length() < 16.0)
+                {
+                    Stroke += Contact;
+                    ++AtCrown;
+                }
+            }
+            const double Travel = AtCrown > 0 ? Stroke.GetSize().Length() : 0.0;
+            TestTrue(FString::Printf(TEXT("Thigh %d uses the near palm to stroke the crown (%d frames, closest %.2f cm, excursion %.2f cm)"),
+                bLeft ? 0 : 1, AtCrown, Closest, Travel), Fixed() && bOtherHandClear && AtCrown >= 18 && Travel > 0.8
+                && Closest > 7.5 && MotionRig->GetCaressWeight() > 0.5);
+            const FVector AtLift = Palm(bLeft);
+            for (int32 Frame = 1; Frame <= 108; ++Frame)
+            {
+                const double Lift = FMath::SmoothStep(0.0, 18.0, double(Frame));
+                LargestStep = FMath::Max(LargestStep, Step(Eye + (Forward * 26.0 + FVector::UpVector * 38.0) * Lift));
+                FarthestLift = FMath::Max(FarthestLift, Palm(bLeft).Z - AtLift.Z);
+            }
+            TestTrue(FString::Printf(TEXT("Withdrawal releases the stroke instead of following the head (rise %.2f cm, wrist %.2f cm/frame)"),
+                FarthestLift, LargestStep), FarthestLift < 10.0 && LargestStep < 2.5 && Fixed()
+                && MotionRig->GetCaressWeight() < 0.01 && MotionRig->GetLapSupport() < 0.01);
+        }
+        // A reclined viewer can roll either way. Inspect the entire rise and return, not only the hold.
+        for (const FVector& Up : {Across, -Across, Forward, -Forward, FVector::UpVector})
+        {
+            Companion->Place(Seat, Forward);
+            Companion->SetActivityContext(Bed, false, 0.0f, false, FVector::UpVector);
+            ApplyView(OffLap);
+            const bool bOuterEdge = Up.Z > 0.99;
+            const FVector Eye = LeftThigh + FVector::UpVector * 16.0 - Across * (bOuterEdge ? 8.0 : 0.0);
+            double MinPalm = 100.0, MinDigit = 100.0, TowardCrown = 0.0;
+            for (int32 Frame = 0; Frame < 380; ++Frame)
+            {
+                Companion->Advance(1.0f / 72.0f, Eye, true, Up);
+                MotionRig->RefreshBoneTransforms();
+                if (MotionRig->GetCaressWeight() <= 0.0) { continue; }
+                const FVector Offset = Palm(true) - Eye;
+                MinPalm = FMath::Min(MinPalm, Offset.Length());
+                if (MotionRig->GetCaressWeight() > 0.95) { TowardCrown = FMath::Max(TowardCrown, Offset | Up); }
+                for (const FName Bone : {FName(TEXT("J_Bip_L_Index3")), FName(TEXT("J_Bip_L_Middle3")), LeftKnuckle})
+                {
+                    MinDigit = FMath::Min(MinDigit, FVector::Dist(MotionRig->GetBoneLocation(Bone), Eye));
+                }
+            }
+            TestTrue(FString::Printf(TEXT("Reclined head %s: palm %.2f cm, fingers %.2f cm, toward crown %.2f cm"),
+                *Up.ToString(), MinPalm, MinDigit, TowardCrown), MinPalm > 10.0 && MinDigit > 8.0 && TowardCrown > 3.0);
+        }
+        Companion->Place(Seat, Forward);
+        Companion->SetActivityContext(Bed, false, 0.0f, false, Forward, EPillowCompanionRoutine::Quiet);
+        bool bQuietLap = true;
+        for (int32 Frame = 0; Frame < 100; ++Frame)
+        {
+            TickActivity(LapEye);
+            bQuietLap &= MotionRig->GetCaressWeight() <= 0.0;
+        }
+        TestTrue(TEXT("Wind-down keeps lap support without starting a stroke"), bQuietLap && MotionRig->GetLapSupport() > 0.95);
+
         Companion->SetActivityContext({}, false, 0.0f);
         Companion->Place(Seat, FVector::RightVector);
         if (TestTrue(TEXT("The motion rig can enter through a doorway"), Companion->BeginDoorEntrance(FTransform::Identity)))

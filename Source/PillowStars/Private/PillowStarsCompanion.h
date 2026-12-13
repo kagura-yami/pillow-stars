@@ -111,10 +111,13 @@ public:
     bool GetActivityHead(FVector& Head) const;
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
-        bool bTransitioning, bool bLying);
+        bool bTransitioning, bool bLying, bool bAllowReply, const FVector& ViewerUp);
     double GetLapSupport() const { return FMath::SmoothStep(0.0, 1.0, LapTime); }
     double GetCheekContact() const { return FMath::SmoothStep(0.12, 1.0, CheekTime); }
-    bool HasCloseContact() const { return LapTime > 0.0 || CheekTime > 0.0; }
+    double GetCaressWeight() const { return Reply.Kind == EReply::Caress ? Reply.Weight() : 0.0; }
+    double GetCaressBearing() const { return FMath::Clamp(Reply.Anchor.Y / 14.0, -1.0, 1.0); }
+    double GetNuzzleWeight() const { return Reply.Kind == EReply::Nuzzle ? Reply.Weight() : 0.0; }
+    bool HasCloseContact() const { return LapTime > 0.0 || CheekTime > 0.0 || Reply.Blend > 0.0; }
     void HoldBodyCollision();
     void ResetBodyCollision();
     void RebaseWorldContacts(const FTransform& Delta);
@@ -177,6 +180,9 @@ private:
         double Weight) const;
     void UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull);
     void MakeRoomOnLap(TArray<FTransform>& Pose) const;
+    void AdvanceContactReply(double Step, bool bOnLap, bool bAtCheek, const FVector& LocalEye, const FVector& ToViewer);
+    void ApplyCaress(TArray<FTransform>& Pose) const;
+    void ApplyNuzzle(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     int32 HeadIndex = INDEX_NONE;
@@ -208,7 +214,27 @@ private:
     FPillowHandDeflection HandDeflection;
     FQuat BodyRotation = FQuat::Identity;
     FQuat NeckRotation = FQuat::Identity;
+    enum class EReply : uint8 { None, Caress, Nuzzle };
+    struct FContactReply
+    {
+        EReply Kind = EReply::None;
+        FVector Anchor = FVector::ZeroVector;
+        FVector Eye = FVector::ZeroVector;
+        FVector Crown = FVector::UpVector;
+        double Blend = 0.0;
+        double Age = 0.0;
+        double Wait = 0.0;
+        int32 Side = 0;
+        bool bReleasing = false;
+        bool bShort = false;
+
+        double Weight() const { return FMath::SmoothStep(0.0, 1.0, Blend); }
+    };
+    FContactReply Reply;
+    bool bAllowContactReply = false;
+    FVector LocalViewerUp = FVector::UpVector;
     double LapTime = 0.0;
+    double LapOffset = 0.0;
     double CheekTime = 0.0;
     float BodyStepSeconds = 0.0f;
     bool bBodySolvePending = false;
@@ -279,7 +305,8 @@ public:
     void ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition);
     void SetRoomBrightness(float Brightness);
     void SetSessionFade(float Visibility);
-    void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true);
+    void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true,
+        const FVector& ViewUp = FVector::UpVector);
 
 private:
     friend struct FPillowStarsPanelTestAccess;

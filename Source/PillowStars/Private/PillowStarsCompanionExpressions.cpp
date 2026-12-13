@@ -194,10 +194,14 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Close = Blend * FacePulse(Yawn, 0.25f, 0.40f, 0.60f, 0.79f);
     const float Cheek = static_cast<float>(MotionRig->GetCheekContact());
     const float Lap = static_cast<float>(MotionRig->GetLapSupport());
-    const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, FMath::Max(Close, 0.66f * Cheek)));
+    const float Nuzzle = static_cast<float>(MotionRig->GetNuzzleWeight());
+    const float Stroke = static_cast<float>(MotionRig->GetCaressWeight());
+    const float Contentment = FMath::Max(0.66f * Cheek, Nuzzle);
+    const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, FMath::Max(Close, Contentment)));
     const float MouthA = Social * FMath::Max(0.58f * Inhale, DialogueFace.MouthA);
     const float MouthO = Social * FMath::Max(0.22f * Exhale + 0.13f * Poke, DialogueFace.MouthO);
-    const float Smile = FMath::Max3(SmileWeight, DialogueFace.Smile, 0.22f * Cheek + 0.13f * Lap)
+    const float ContactSmile = 0.20f * Cheek + 0.16f * Nuzzle + 0.13f * Lap + 0.14f * Stroke;
+    const float Smile = FMath::Max3(SmileWeight, DialogueFace.Smile, ContactSmile)
         * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
 
     // Only one set of lids may close at once. The VRMs have different amounts of

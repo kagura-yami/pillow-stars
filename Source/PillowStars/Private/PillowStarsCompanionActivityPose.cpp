@@ -502,3 +502,42 @@ void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) cons
         }
     }
 }
+
+void UPillowStarsCompanionRig::ApplyCaress(TArray<FTransform>& Pose) const
+{
+    const double Reach = GetCaressWeight();
+    if (Reach <= 0.0 || bBodyLying || Entrance || bProtectSupport) { return; }
+    const int32 Side = Reply.Side;
+    const FLimb& Arm = Arms[Side];
+    if (!Arm.IsValid() || !Pose.IsValidIndex(Arm.Extension)) { return; }
+
+    const double Sign = Side == 0 ? -1.0 : 1.0;
+    const FTransform Rest = Pose[Arm.End];
+    const FVector Wrist = Rest.GetLocation();
+    const FVector Shoulder = Pose[Arm.Upper].GetLocation();
+    const FVector Elbow = Pose[Arm.Lower].GetLocation();
+    const double PalmLength = FVector::Dist(Wrist, Pose[Arm.Extension].GetLocation());
+    const double Time = Reply.Age;
+    // Trace the crown in two unequal passes, lifting slightly to reset for the second one.
+    const double Pass = FMath::SmoothStep(0.87, 1.98, Time);
+    const double Reset = Reply.bShort ? 0.0 : FMath::SmoothStep(1.98, 2.50, Time);
+    const double Finish = Reply.bShort ? 0.0 : FMath::SmoothStep(2.50, 3.50, Time);
+    const double Sweep = 3.1 - 6.2 * Pass + 5.3 * Reset - 4.6 * Finish;
+    const double Lift = 1.45 * 4.0 * Reset * (1.0 - Reset);
+
+    // Use the actual HMD up vector. Bias toward the exposed upper side of the head when lying down.
+    const FVector Out(0.0, Sign, 0.0);
+    const FVector Top = (FVector::UpVector + Reply.Crown * 0.53 + Out * 0.07).GetSafeNormal();
+    const FVector Along = FVector::VectorPlaneProject(FVector::ForwardVector - Out * 0.78, Top)
+        .GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+    const FVector Normal = (Top + Along * (Sweep / 11.65)).GetSafeNormal();
+    const FVector Fingers = FVector::VectorPlaneProject(Along, Normal).GetSafeNormal();
+    const FVector Contact = Reply.Eye + Normal * (11.65 + Lift);
+    const FVector WristTarget = Contact - Fingers * (0.65 * PalmLength);
+    const double Arc = 4.0 * Reach * (1.0 - Reach);
+    const FVector Goal = FMath::Lerp(Wrist, WristTarget, Reach) + Arc * (Out * 8.0 + FVector::UpVector * 10.5);
+    const FVector Pole = ReachPole(Shoulder, Elbow, Wrist, Goal, Out + FVector(0.03, 0.0, -0.55), Reach);
+    SolveLimb(Pose, Arm, Goal, Pole);
+    RotateJoint(Pose, Arm.End, Rest.GetRotation() * Pose[Arm.End].GetRotation().Inverse());
+    AimActivityHand(Pose, Side, Fingers, Normal, Reach - 0.13 * Arc);
+}

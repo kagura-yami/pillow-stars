@@ -542,7 +542,7 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing,
         View->GetForwardVector(), Routine, bAllowSleepTurn);
     Companion->SetDialogueExpression(bViewValid && !bEnding && !bPlacing ? CompanionDialogue.Get() : nullptr);
-    Companion->Advance(DeltaSeconds, Viewer, bViewValid);
+    Companion->Advance(DeltaSeconds, Viewer, bViewValid, View->GetUpVector());
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);
     const bool bInvited = Companion->ConsumeSeatInvitation();

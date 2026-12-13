@@ -3,7 +3,8 @@ param(
     [string]$ProjectRoot = (Join-Path $PSScriptRoot '..'),
     [string]$EngineRoot = 'C:\Apps\UE\UE_5.6',
     [ValidateSet('Victoria','Eku','Chiffon','Lime','Chocolat')][string]$Avatar = 'Victoria',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$Care
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +20,7 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = "Contact-$Avatar"
+$name = if ($Care) { "Care-$Avatar" } else { "Contact-$Avatar" }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -29,6 +30,7 @@ $arguments = @(
     '-ExecCmds="Automation RunTests PillowCapture.Contact"', '-TestExit="Automation Test Queue Empty"',
     ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
 )
+if ($Care) { $arguments += '-PillowContactCare' }
 $start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
 $index = Join-Path $report 'index.json'

@@ -145,9 +145,14 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
             Slide[I] += FMath::Clamp(-0.28 * Ribs.Pitch + (I ? -0.12 : 0.12) * Ribs.Roll, -0.9, 1.5);
         }
     }
+    const double Stroke = bSeated ? MotionRig->GetCaressWeight() : 0.0;
+    const double Bearing = Stroke * MotionRig->GetCaressBearing();
     if (bSeated)
     {
-        Accent.Pitch -= 6.0 * MotionRig->GetLapSupport();
+        // Briefly watch the hand, using the bearing at the start of the stroke instead of tracking every twitch.
+        Accent.Pitch -= 6.0 * MotionRig->GetLapSupport() + 13.0 * Stroke;
+        Accent.Yaw += 9.0 * Bearing;
+        Accent.Roll -= 2.8 * Bearing;
     }
     // Eyes acquire the bearing first, then give up the excess angle as the head
     // arrives. Preserve independent blink, reading and pillow controls.
@@ -155,7 +160,8 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     const FRotator Eyes = bEyes ? FRotator(
         FMath::Clamp(Aim.Pitch - 0.78 * Pose.Glance.Pitch - 2.5 * Reply.LookDown, -2.6, 2.6),
         FMath::Clamp(Aim.Yaw - 0.78 * Pose.Glance.Yaw, -5.0, 5.0), 0.0) : FRotator::ZeroRotator;
-    Pose.EyeAim = FMath::Lerp(Pose.EyeAim, Eyes, Follow(32.0));
+    const FRotator WatchHand(-2.6 * Stroke, 3.1 * Bearing, 0.0);
+    Pose.EyeAim = FMath::Lerp(Pose.EyeAim, Eyes + WatchHand, Follow(32.0));
     Pose.HeadAccent = FMath::Lerp(Pose.HeadAccent, Accent, Follow(13.0));
     Pose.Ribcage = FMath::Lerp(Pose.Ribcage, Ribs, Follow(bSeated ? 6.8 : 15.0));
     for (int32 I = 0; I < 2; ++I)
