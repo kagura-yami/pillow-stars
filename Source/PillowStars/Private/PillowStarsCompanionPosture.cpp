@@ -112,11 +112,14 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     const auto Reply = ReplyAt(Line, DialogueTime * ResponsePace, Side);
     double Slide[2]{}, Shoulder[2]{}, Elbow[2]{}, Wrist[2]{};
     double Transfer = 0.0;
+    FRotator RestEyes = FRotator::ZeroRotator;
+    const bool bBetween = bFree && bAwake && bUpright && !bLook && Line == EPillowCompanionLine::None;
+    AdvanceMannerisms(Step, bSeated, bBetween, Ribs, Accent, RestEyes);
     if (bUpright && bAutonomous)
     {
         // Change support once after sitting down, then leave real pauses. An
         // interruption cancels the weight shift instead of resuming mid-move.
-        const bool bRest = bFree && bAwake && !bLook && Line == EPillowCompanionLine::None;
+        const bool bRest = bBetween && !HasMannerism() && IdlePause <= 0.0f;
         if (!bRest && ShiftClock > 0.0f) { ShiftClock = -IdleRandom.FRandRange(1.8f, 4.2f); }
         if (bRest)
         {
@@ -161,7 +164,9 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
         }
         for (int32 I = 0; I < 2; ++I)
         {
-            if (bRest) { Shoulder[I] += 0.11 * MotionRig->ChestBreath; }
+            // Let the collarbones settle after the chest, including during
+            // pauses. Hands busy with another person keep priority.
+            if (bCanAttend && !ActiveGesture) { Shoulder[I] += 0.19 * Breath.Shoulder; }
             if (bSeated) { Slide[I] += FMath::Clamp(-0.28 * Ribs.Pitch + (I ? -0.12 : 0.12) * Ribs.Roll, -0.9, 1.5); }
         }
     }
@@ -178,8 +183,8 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     // arrives. Preserve independent blink, reading and pillow controls.
     const bool bEyes = bAwake && (bStanding || bSeated) && bCanAttend && ClosedEyes < 0.1f;
     const FRotator Eyes = bEyes ? FRotator(
-        FMath::Clamp(Aim.Pitch - 0.78 * Pose.Glance.Pitch - 2.5 * Reply.LookDown, -2.6, 2.6),
-        FMath::Clamp(Aim.Yaw - 0.78 * Pose.Glance.Yaw, -5.0, 5.0), 0.0) : FRotator::ZeroRotator;
+        FMath::Clamp(Aim.Pitch - 0.78 * Pose.Glance.Pitch - 2.5 * Reply.LookDown + RestEyes.Pitch, -2.6, 2.6),
+        FMath::Clamp(Aim.Yaw - 0.78 * Pose.Glance.Yaw + RestEyes.Yaw, -5.0, 5.0), 0.0) : FRotator::ZeroRotator;
     const FRotator WatchHand(-2.6 * Stroke, 3.1 * Bearing, 0.0);
     Pose.EyeAim = FMath::Lerp(Pose.EyeAim, Eyes + WatchHand, Follow(32.0));
     Pose.HeadAccent = FMath::Lerp(Pose.HeadAccent, Accent, Follow(13.0));

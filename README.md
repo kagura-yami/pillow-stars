@@ -214,6 +214,12 @@ gh release view "v$Version" --json url,isDraft,assets
 
 重建曲线时，从[来源说明](Content/CompanionCredits/ATTRIBUTION.txt)指定的版本取出 `16_33.bvh`、`86_09.bvh`、`143_18.bvh`、`111_12.bvh`、`111_21.bvh` 放入同一目录，运行 `blender --factory-startup -b -t 2 --python-exit-code 1 --python Scripts/BuildCompanionLibrary.py -- <目录>` 并重新编译。仓库已包含生成的曲线，普通构建无需下载 BVH。
 
+待机时，角色会在晃腿、调整坐姿和[小动作](Source/PillowStars/Private/PillowStarsCompanionMannerisms.cpp)之间留出停顿。她可能先把目光移向房间一侧，随后才稍微转头，也可能松松手指，或抬起一侧手腕，用另一只手抚平袖口。整理袖口只在坐着、有一定光线时发生。玩家打招呼、触碰或进入安静模式时，手会从当前姿态收回。自动动作的停顿不会延迟直接指令或重置睡眠计时。
+
+[呼吸](Source/PillowStars/Private/PillowStarsCompanionBreath.cpp)以一整个周期为单位改变吸气、呼气、停顿和深度。肩膀略晚于胸口起伏，打哈欠会接管当前吸气。入睡后播放呼吸声时，以音效开始播放的时间和音轨中的两次呼吸为准，静音时用较慢的自然节奏。声音同步基于程序时钟，未读取硬件播放位置。
+
+用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot -Avatar Victoria -Life` 录制 36 秒的连续动作。第 0.5 秒触发一次挥手，此后不再发送指令。可加 `-LifeSeed 9312` 更换小动作的随机序列。录制文件与 CSV 位于 `Saved/DesktopReports`，可查看 `idle_pause` 的剩余秒数、胸肩呼吸曲线、手指相对手掌的运动和眼睛朝向。固定种子仅用于回放。用例 `PillowStars.Companion.Breath` 比较 30、60、90 Hz 下的节奏，`PillowStars.Companion.Mannerisms` 检查双侧手臂、指节独立运动与动作中断。
+
 [角色动作](Source/PillowStars/Private/PillowStarsCompanionDynamics.cpp) 从实际步幅计算摆臂相位，肩膀先动，手肘屈伸后手腕再跟上。落座时支撑手先探床，再沿弧线收回。上床和翻身共用原动画的播放进度，坐起时反向经过同一组支点。侧躺时按上臂和前臂的实际长度计算肘腕轨迹，床的另一侧使用镜像。接触反应和枕头高度修正在这之后生效。
 
 `PillowStars.Companion.Entrance` 同时检查落脚、手腕前后摆幅和手肘屈伸。翻身回归在每一帧检查下侧腕部转角与肘部位移。复查动作时，录制表中的 `UpperArm`、`LowerArm`、`Hand` 和 `Middle1` 分别对应肩、肘、腕和中指根部，可以区分整条手臂的摆动和手腕自身的扭转。

@@ -1686,7 +1686,10 @@ struct FPillowStarsPanelTestAccess
         const bool bDialogue = FParse::Param(FCommandLine::Get(), TEXT("PillowDialogue"));
         const bool bIdle = FParse::Param(FCommandLine::Get(), TEXT("PillowIdle"));
         const bool bFaces = FParse::Param(FCommandLine::Get(), TEXT("PillowFaces"));
-        const bool bTouch = !bReading && !bDialogue && !bIdle && !bFaces;
+        const bool bLife = FParse::Param(FCommandLine::Get(), TEXT("PillowLife"));
+        if (bLife && !Test.TestTrue(TEXT("Record the life sequence separately from the short portraits"),
+            !bReading && !bDialogue && !bIdle && !bFaces)) { return; }
+        const bool bTouch = !bReading && !bDialogue && !bIdle && !bLife && !bFaces;
         if (bReading && !Test.TestTrue(TEXT("The reading fixture uses Victoria"), Avatar == TEXT("Victoria"))) { return; }
         static const TMap<FString, EPillowControl> Choices{
             {TEXT("Victoria"), EPillowControl::AvatarVictoria}, {TEXT("Eku"), EPillowControl::AvatarEku},
@@ -1713,21 +1716,37 @@ struct FPillowStarsPanelTestAccess
         if (!Test.TestTrue(TEXT("The requested portrait rig loaded"), Pawn.SelectedAvatar == *Selected
             && Rig && Rig->GetSkeletalMeshAsset() && Pawn.Companion->IsPlaced())) { return; }
 
-        constexpr int32 Width = 960, Height = 640, Rate = 20, FrameCount = 14 * Rate;
+        constexpr int32 Width = 960, Height = 640, Rate = 20, PortraitSeconds = 14;
+        const int32 FrameCount = (bLife ? 36 : PortraitSeconds) * Rate;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
         const FString Path = Directory / (FString(bFaces ? TEXT("Faces-") : bReading ? TEXT("Reading-") :
-            (bDialogue ? TEXT("Dialogue-") : bIdle ? TEXT("Idle-") : TEXT("Expressions-"))) + Avatar);
+            (bDialogue ? TEXT("Dialogue-") : bLife ? TEXT("Life-") : bIdle ? TEXT("Idle-") : TEXT("Expressions-"))) + Avatar);
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!Test.TestTrue(TEXT("Open portrait stream"), Frames.IsValid())) { return; }
 
         // Reset only the simulated character after material warm-up. No settings are saved.
         UPillowStarsCompanion* Actor = Pawn.Companion;
+        if (bLife)
+        {
+            // Ignore the number of live ticks elapsed while loading the mesh.
+            // Only the greeting is prompted. The remaining time belongs to the
+            // regular activity scheduler, including its quiet intervals.
+            Actor->IdleRandom.Initialize(4721);
+            int32 MannerSeed = 9307;
+            FParse::Value(FCommandLine::Get(), TEXT("PillowLifeSeed="), MannerSeed);
+            Actor->MannerRandom.Initialize(MannerSeed);
+            Actor->GestureRandom.Initialize(60219);
+            Actor->SleepRandom.Initialize(89621);
+            Actor->ExpressionRandom.Initialize(31081);
+            Actor->Breath = FPillowCompanionBreath(7731);
+            Rig->ChestBreath = 0.0f;
+        }
         Actor->Place(Seat, Facing, false, bReading);
         const FTransform Seated = Actor->GetComponentTransform();
         Actor->SetAutonomous(!bFaces);
         Actor->SetActivityContext({}, false, 0.5f, false, (Seat - Eye).GetSafeNormal());
-        FVector Focus = Seated.TransformPosition(FVector(8, 0, bDialogue ? 64 : bIdle ? 46 : 52));
+        FVector Focus = Seated.TransformPosition(FVector(8, 0, bDialogue ? 64 : bLife ? 49 : bIdle ? 46 : 52));
         if (bFaces)
         {
             // Align once to the imported eyes. Keep the camera fixed through all the swaps.
@@ -1797,7 +1816,7 @@ struct FPillowStarsPanelTestAccess
         Capture->TextureTarget->InitCustomFormat(Width, Height, PF_B8G8R8A8, false);
         Capture->TextureTarget->UpdateResourceImmediate(true);
         Capture->SetWorldLocationAndRotation(Eye, (Focus - Eye).Rotation());
-        Capture->FOVAngle = bReading ? 35.0f : (bDialogue ? 36.0f : bIdle ? 51.0f : 56.0f);
+        Capture->FOVAngle = bReading ? 35.0f : (bDialogue ? 36.0f : bLife ? 53.0f : bIdle ? 51.0f : 56.0f);
         if (bDialogue) { Capture->HiddenComponents.Add(Pawn.CompanionDialogue.Get()); }
         if (bFaces)
         {
@@ -1816,7 +1835,7 @@ struct FPillowStarsPanelTestAccess
             TEXT("CompanionWink"), TEXT("CompanionPuff"), TEXT("CompanionShy"), TEXT("CompanionSparkle"),
             TEXT("CompanionTear"), TEXT("CompanionTease"), TEXT("CompanionSmug"), TEXT("CompanionHeart"),
             TEXT("CompanionDizzy"), TEXT("CompanionSweat"), TEXT("CompanionCat")};
-        static_assert(UE_ARRAY_COUNT(Faces) * Rate == FrameCount);
+        static_assert(UE_ARRAY_COUNT(Faces) == PortraitSeconds);
         FString Trace = TEXT("seconds");
         for (const FName& Key : Expressions) { Trace += TEXT(",") + Key.ToString(); }
         if (bFaces) { Trace += TEXT(",requested_face,strength"); }
@@ -1824,7 +1843,25 @@ struct FPillowStarsPanelTestAccess
         Trace += TEXT(",ActivityPose.Thanks,ActivityPose.Yawn");
         if (bReading) { Trace += TEXT(",ActivityPose.PageTurn,BookVisible"); }
         Trace += TEXT(",head_x,head_y,head_z,left_x,left_y,left_z,right_x,right_y,right_z");
-        Trace += TEXT(",rib_pitch,rib_yaw,rib_roll,eye_pitch,eye_yaw,glance_yaw\n");
+        Trace += TEXT(",rib_pitch,rib_yaw,rib_roll,eye_pitch,eye_yaw,glance_yaw");
+        const FName Shoulders[] = {TEXT("J_Bip_L_UpperArm"), TEXT("J_Bip_R_UpperArm")};
+        const FName Hands[] = {TEXT("J_Bip_L_Hand"), TEXT("J_Bip_R_Hand")};
+        const FName Fingers[] = {TEXT("J_Bip_L_Index3"), TEXT("J_Bip_R_Index3")};
+        if (bLife)
+        {
+            Trace += TEXT(",chest_breath,shoulder_breath,idle_pause,wave,stretch,dangle,invite,rest_look");
+            for (const FString& Side : {FString(TEXT("left")), FString(TEXT("right"))})
+            {
+                for (const TCHAR* Metric : {TEXT("finger_roll"), TEXT("cuff"), TEXT("shoulder_z"),
+                    TEXT("index_x"), TEXT("index_y"), TEXT("index_z")})
+                {
+                    Trace += TEXT(",") + Side + TEXT("_") + Metric;
+                }
+            }
+        }
+        Trace += TEXT("\n");
+        double BreathLow = 1.0, BreathHigh = -1.0;
+        int32 QuietFrames = 0;
         FBox IdleHead(ForceInit);
         double Wave = 0.0;
         bool bThanks = false;
@@ -1850,7 +1887,7 @@ struct FPillowStarsPanelTestAccess
                 if (Frame == 101 * Rate / 10) { Speech.Say(FText::FromString(TEXT("慢慢放松，我陪你")), EPillowCompanionLine::WindDown); }
                 Actor->SetActivityContext({}, false, 0.5f, Speech.IsConversing(), (Seat - Eye).GetSafeNormal());
             }
-            if (bTouch && Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
+            if ((bTouch || bLife) && Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
             if (bTouch && Frame == 3 * Rate)
             {
                 FVector Head, Chest;
@@ -1942,6 +1979,28 @@ struct FPillowStarsPanelTestAccess
             if (bIdle && Frame < 5 * Rate) { IdleHead += Head; }
             Trace += FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"), Pose.Ribcage.Pitch,
                 Pose.Ribcage.Yaw, Pose.Ribcage.Roll, Pose.EyeAim.Pitch, Pose.EyeAim.Yaw, Pose.Glance.Yaw);
+            if (bLife)
+            {
+                BreathLow = FMath::Min(BreathLow, static_cast<double>(Rig->ChestBreath));
+                BreathHigh = FMath::Max(BreathHigh, static_cast<double>(Rig->ChestBreath));
+                if (Frame >= 3 * Rate && Frame < 5 * Rate && !Actor->ActiveGesture && Actor->IdlePause > 0.0f)
+                {
+                    ++QuietFrames;
+                }
+                Trace += FString::Printf(TEXT(",%.5f,%.5f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f"),
+                    Rig->ChestBreath, Actor->Breath.Shoulder, Actor->IdlePause, Rig->GestureWave,
+                    Rig->GestureStretch, Pose.Dangle, Pose.Invite, Pose.RestLook);
+                for (int32 Side = 0; Side < 2; ++Side)
+                {
+                    // Separate finger flexion from arm motion by measuring the
+                    // distal index joint in the moving hand frame, in centimetres.
+                    const FVector Shoulder = Seated.InverseTransformPosition(Rig->GetBoneLocation(Shoulders[Side]));
+                    const FTransform Hand = Rig->GetSocketTransform(Hands[Side]);
+                    const FVector Finger = Hand.InverseTransformPositionNoScale(Rig->GetBoneLocation(Fingers[Side]));
+                    Trace += FString::Printf(TEXT(",%.4f,%.4f,%.4f,%.4f,%.4f,%.4f"),
+                        Pose.FingerRoll[Side], Pose.Cuff[Side], Shoulder.Z, Finger.X, Finger.Y, Finger.Z);
+                }
+            }
             Trace += TEXT("\n");
             Capture->CaptureScene();
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
@@ -1965,6 +2024,12 @@ struct FPillowStarsPanelTestAccess
         {
             Test.TestTrue(TEXT("The greeting and quiet reply appear before the lips release"), Wave > 0.5
                 && bReplied && bSettled && Rig->GetMorphTarget(TEXT("CompanionMouthA")) < 0.01f);
+        }
+        else if (bLife)
+        {
+            Test.TestTrue(TEXT("The greeting releases into a pause at the original seat"),
+                Wave > 0.5 && QuietFrames >= Rate / 4 && Actor->GetComponentLocation().Equals(Seat, 0.01));
+            Test.TestTrue(TEXT("The chest expands and settles during the continuous take"), BreathHigh - BreathLow > 0.6);
         }
         else if (bIdle)
         {

@@ -256,6 +256,7 @@ void UPillowStarsCompanionRig::FindContactBones()
     IndexFingerBones[1] = GetBoneIndex(TEXT("J_Bip_R_Index1"));
     LittleFingerBones[0] = GetBoneIndex(TEXT("J_Bip_L_Little1"));
     LittleFingerBones[1] = GetBoneIndex(TEXT("J_Bip_R_Little1"));
+    LeftRingIndex = GetBoneIndex(TEXT("J_Bip_L_Ring1"));
     RightRingIndex = GetBoneIndex(TEXT("J_Bip_R_Ring1"));
     for (int32 Index = 0; Index < Skeleton.GetNum(); ++Index)
     {
@@ -979,6 +980,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         }
         ApplyBedTransfer(Pose);
         ApplyPosture(Pose);
+        ApplyMannerisms(Pose);
         ApplyGesture(Pose);
         ApplyActivityPose(Pose);
         ApplyGesturePresets(Pose);
@@ -1963,16 +1965,6 @@ void UPillowStarsCompanion::SetAutonomous(bool bEnabled)
 {
     bAutonomous = bEnabled;
     ResetActivity();
-    if (!bEnabled)
-    {
-        ActiveGesture.Reset();
-        if (MotionRig)
-        {
-            MotionRig->GestureHead = FQuat::Identity;
-            MotionRig->GestureWave = 0.0;
-            MotionRig->GestureStretch = 0.0;
-        }
-    }
 }
 
 void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
@@ -2134,6 +2126,8 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (ActivityProps)
         {
             ActivityProps->StopInteractionAudio();
+            // Head tracking may briefly stall while the looping sound continues.
+            if (ActivityProps->HasSleepVoice()) { Breath.Advance(DeltaSeconds, 1.0f, 0.0f, 0.0f, true); }
         }
         UpdateVisibility();
         return;
@@ -2184,13 +2178,6 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         if (MotionRig)
         {
             AdvanceGestures(DeltaSeconds, ViewOrigin);
-            // One continuous respiratory cycle. A blink never changes the breathing rate.
-            const float Sleep = FMath::Max(Rest, static_cast<float>(MotionRig->ActivityPose.Sleeping));
-            const float Period = FMath::Lerp(5.4f, 7.6f, Sleep) + 0.23f * FMath::Sin(ElapsedSeconds * 0.21f);
-            BreathPhase = FMath::Frac(BreathPhase + FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds) / Period);
-            const float Breath = FMath::SmoothStep(0.0f, 0.39f, BreathPhase)
-                - FMath::SmoothStep(0.39f, 0.96f, BreathPhase);
-            MotionRig->ChestBreath = (Breath * 2.0f - 1.0f) * FMath::Lerp(1.0f, 0.73f, Sleep);
             const bool bTransitioning = IsTransitioningPose() || bEntering;
             const bool bBedSupported = !bEntering && !bStanding
                 && (IsTransitioningPose() || CurrentPose != EPillowCompanionPose::Seated);
@@ -2200,6 +2187,15 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
                 bReply ? ViewUp : FVector::UpVector);
             const float TouchBlink = AdvanceHandReaction(DeltaSeconds);
             UpdateActivityPresentation(DeltaSeconds, ViewOrigin, Blink, TouchBlink);
+
+            // Audio can start or stop in UpdateActivityPresentation. Sample its
+            // state here so both clocks see the same edge, even during a roll.
+            const auto& Activity = MotionRig->ActivityPose;
+            const float Dim = RoomBrightness < 0.30f ? 0.65f * FMath::SmoothStep(4.0f, 14.0f, QuietTime) : 0.0f;
+            const float Calm = FMath::Max3(Rest, static_cast<float>(Activity.Sleeping),
+                Routine == EPillowCompanionRoutine::Drowsy ? 0.9f : Dim);
+            Breath.Advance(DeltaSeconds, Calm, Activity.Yawn, Activity.PresetBlend, ActivityProps && ActivityProps->HasSleepVoice());
+            MotionRig->ChestBreath = Breath.Chest;
         }
         else
         {

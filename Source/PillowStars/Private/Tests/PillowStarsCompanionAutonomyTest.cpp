@@ -63,19 +63,40 @@ bool FPillowStarsCompanionAutonomyTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Listening settles the legs even when the panel is hidden"),
         PeakMotion > 0.32 && PeakMotion <= 0.68 + UE_KINDA_SMALL_NUMBER && Rig->ActivityPose.Dangle < 0.002);
 
+    // Let the wave settle without immediately shifting the hands or
+    // swinging the feet. A request in that pause must bypass idle pacing.
+    Sit();
+    Companion->SetActivityContext(Bed, false, 0.0f);
+    const FVector Far = Seat + FVector(310.0, 20.0, 70.0);
+    Companion->RequestGesture(EPillowCompanionGesture::Greet);
+    for (int32 Frame = 0; Frame < 45; ++Frame) { Tick(Far); }
+    bool bReleased = true;
+    for (int32 Frame = 0; Frame < 12; ++Frame)
+    {
+        Tick(Far);
+        const auto& Pose = Rig->ActivityPose;
+        bReleased &= Rig->GestureWave < 0.01 && Pose.ElbowSet[0] + Pose.ElbowSet[1] < 0.01 && Pose.Dangle < 0.01;
+    }
+    Companion->RequestGesture(EPillowCompanionGesture::Stretch);
+    for (int32 Frame = 0; Frame < 5; ++Frame) { Tick(Far); }
+    TestTrue(TEXT("A wave leaves a quiet beat which a direct request immediately interrupts"),
+        bReleased && Rig->GestureStretch > 0.25);
+
     // Without an audience in reach, a stretch and a look around the room
     // should be separated by real stillness. Check ranges rather than a random seed.
     Sit();
     Companion->SetActivityContext(Bed, false, 0.0f);
-    const FVector Far = Seat + FVector(310.0, 20.0, 70.0);
     int32 LastAction = 0, Previous = 0, Count = 0, StillFrames = 0;
-    bool bAlternated = true, bNoAttentionSeeking = true;
+    bool bAlternated = true, bNoAttentionSeeking = true, bSeparate = true;
     for (int32 Frame = 0; Frame < 1500 && Count < 3; ++Frame)
     {
         Tick(Far);
         bNoAttentionSeeking &= !Companion->ConsumeSeatInvitation() && Rig->GestureWave < 0.01
             && Rig->ActivityPose.Invite < 0.01 && Rig->ActivityPose.Yawn == 0.0;
         const int32 Action = Rig->GestureStretch > 0.1 ? 1 : (FMath::Abs(Rig->ActivityPose.Glance.Yaw) > 4.0 ? 2 : 0);
+        const auto& Pose = Rig->ActivityPose;
+        const bool bSettling = Pose.ElbowSet[0] + Pose.ElbowSet[1] > 0.1;
+        bSeparate &= Pose.Dangle < 0.05 || (!bSettling && Action == 0);
         if (Action != 0 && Previous == 0)
         {
             bAlternated &= LastAction != Action && StillFrames >= 100;
@@ -87,6 +108,8 @@ bool FPillowStarsCompanionAutonomyTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("Distant idle actions have pauses and do not repeat back to back"),
         Count == 3 && bAlternated && bNoAttentionSeeking && Companion->GetComponentLocation().Equals(Seat, 0.01));
+
+    TestTrue(TEXT("The legs settle before changing support, stretching or scanning the room"), bSeparate);
 
     // Entering quiet mode mid-action should not make her inert to a direct command.
     Companion->SetActivityContext(Bed, false, 0.0f, false, FVector::ForwardVector, EPillowCompanionRoutine::Quiet);

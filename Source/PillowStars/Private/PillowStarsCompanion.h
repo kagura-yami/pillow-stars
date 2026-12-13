@@ -51,6 +51,19 @@ enum class EPillowCompanionRoutine : uint8
     Drowsy,  // The user explicitly asked to settle.
 };
 
+struct FPillowCompanionBreath
+{
+    explicit FPillowCompanionBreath(int32 Seed = 0) : Random(Seed) {}
+    void Advance(float DeltaSeconds, float Calm, float Yawn, float YawnBlend, bool bVoice);
+    float Chest = 0.0f;
+    float Shoulder = 0.0f;
+
+private:
+    FRandomStream Random;
+    float Phase = 0.0f, Period = 0.0f, Inhale = 0.0f, ExhaleEnd = 0.0f, Depth = 0.0f;
+    float Ease = 0.0f, VoiceSeconds = 0.0f, VoiceBlend = 0.0f, YawnWeight = 0.0f;
+};
+
 struct FPillowCompanionActivityPose
 {
     FVector InvitePoint = FVector::ZeroVector;
@@ -64,6 +77,12 @@ struct FPillowCompanionActivityPose
     double ElbowSet[2]{};
     double WristSet[2]{};
     double StandingShift = 0.0;
+    double FingerRoll[2]{};
+    double Cuff[2]{};
+    double Brush = 0.0;
+    double OfferWrist[2]{};
+    double RestLook = 0.0;
+    double FingerPhase = 0.0;
     double Clock = 0.0;
     double CueTime = 0.0;
     double Yawn = 0.0;
@@ -183,6 +202,7 @@ private:
     void ApplyArmSwing(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step) const;
     void ApplyTransferFollowThrough(TArray<FTransform>& Pose) const;
     void ApplyBedTransfer(TArray<FTransform>& Pose) const;
+    void ApplyMannerisms(TArray<FTransform>& Pose) const;
     void ApplyPosture(TArray<FTransform>& Pose) const;
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyGesturePresets(TArray<FTransform>& Pose) const;
@@ -222,6 +242,7 @@ private:
     int32 IndexFingerBones[2]{INDEX_NONE, INDEX_NONE};
     int32 LittleFingerBones[2]{INDEX_NONE, INDEX_NONE};
     int32 RightRingIndex = INDEX_NONE;
+    int32 LeftRingIndex = INDEX_NONE;
     FVector ShoeOffsets[2][2]{};
     FWalkFootPlant WalkPlants[2];
     double WalkHipDrop = 0.0;
@@ -328,6 +349,7 @@ public:
 
 private:
     friend struct FPillowStarsPanelTestAccess;
+    friend class FPillowStarsMannerismsTest;
     void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
     void BuildMotionRig();
     void RebuildAuthoredMaterials();
@@ -335,6 +357,9 @@ private:
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    void ResetMannerisms();
+    bool HasMannerism() const { return Manner != EMannerism::None; }
+    void AdvanceMannerisms(float Step, bool bSeated, bool bAvailable, FRotator& Ribs, FRotator& Head, FRotator& Eyes);
     void AdvancePosture(float Step, bool bSeated, bool bFree, bool bCanAttend);
     double AdvanceLegMotion(float Step, bool bCanDangle);
     void ChooseIdleAction(const FVector& Viewer, const FVector& ToViewer, double ViewerDistance, double Facing);
@@ -421,6 +446,18 @@ private:
     TOptional<EPillowCompanionGesture> ActiveGesture;
     float GestureTime = 0.0f;
     float GestureCooldown = 14.0f;
+    float IdlePause = 0.0f;
+    bool bIdleOccupied = false;
+
+    enum class EMannerism : uint8 { None, Fingers, Cuff, FarLook };
+    EMannerism Manner = EMannerism::None;
+    EMannerism LastManner = EMannerism::None;
+    FRandomStream MannerRandom{0};
+    float MannerDelay = 0.0f;
+    float MannerPhase = 0.0f;
+    float MannerDuration = 1.0f;
+    float MannerRelease = 0.0f;
+    int32 MannerHand = 0;
     float ApproachGlanceCooldown = 0.0f;
     float InvitationCooldown = 0.0f;
     float GlanceRemaining = 0.0f;
@@ -518,7 +555,7 @@ private:
     float RoomBrightness = 1.0f;
     float AppliedAuthoredOpacity = 1.0f;
     float ElapsedSeconds = 0.0f;
-    float BreathPhase = 0.0f;
+    FPillowCompanionBreath Breath;
     bool bPettingReaction = false;
     float HandReactionAge = 1.0f;
     FVector HandReactionAxis = FVector::UpVector;

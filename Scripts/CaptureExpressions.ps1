@@ -7,14 +7,16 @@ param(
     [switch]$Reading,
     [switch]$Dialogue,
     [switch]$Idle,
+    [switch]$Life,
+    [ValidateRange(1,2147483647)][int]$LifeSeed = 9307,
     [switch]$Faces,
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Reading -and $Avatar -ne 'Victoria') { throw 'The reading capture uses Victoria only.' }
-if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Idle.IsPresent + [int]$Faces.IsPresent -gt 1) {
-    throw 'Choose only one of reading, dialogue, idle or faces.'
+if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Idle.IsPresent + [int]$Life.IsPresent + [int]$Faces.IsPresent -gt 1) {
+    throw 'Choose only one of reading, dialogue, idle, life or faces.'
 }
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
@@ -28,7 +30,7 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = if ($Faces) { "Faces-$Avatar" } elseif ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } else { "Expressions-$Avatar" }
+$name = if ($Faces) { "Faces-$Avatar" } elseif ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } elseif ($Life) { "Life-$Avatar" } else { "Expressions-$Avatar" }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -41,6 +43,7 @@ $arguments = @(
 if ($Reading) { $arguments += '-PillowReading' }
 if ($Dialogue) { $arguments += '-PillowDialogue' }
 if ($Idle) { $arguments += '-PillowIdle' }
+if ($Life) { $arguments += @('-PillowLife', "-PillowLifeSeed=$LifeSeed") }
 if ($Faces) { $arguments += '-PillowFaces' }
 $start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
@@ -51,9 +54,10 @@ $checks = Join-Path $root 'Saved\DesktopChecks'
 $raw = Join-Path $checks "$name.bgra"
 $trace = Join-Path $checks "$name.csv"
 $stream = Get-Item -LiteralPath $raw -ErrorAction SilentlyContinue
+$expectedFrames = if ($Life) { 720 } else { 280 }
 $samples = Get-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 if (!$stream -or !$samples -or $stream.LastWriteTime -lt $start -or $samples.LastWriteTime -lt $start -or
-    $stream.Length -ne (280L * 960 * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne 280) {
+    $stream.Length -ne ($expectedFrames * 960L * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne $expectedFrames) {
     throw "Incomplete portrait capture. See $index."
 }
 
@@ -63,7 +67,7 @@ Copy-Item -LiteralPath $trace -Destination $report
 & ffmpeg -nostdin -v error -f rawvideo -pixel_format bgra -video_size 960x640 -framerate 20 -i $raw -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart $video
 if ($LASTEXITCODE -ne 0) { throw "Encoding failed. Raw frames retained at $raw." }
 $frames = & ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 $video
-if ($LASTEXITCODE -ne 0 -or $frames -ne '280') { throw "Incomplete video. Raw frames retained at $raw." }
+if ($LASTEXITCODE -ne 0 -or $frames -ne [string]$expectedFrames) { throw "Incomplete video. Raw frames retained at $raw." }
 Remove-Item -LiteralPath $raw
 Write-Output $video
 if ($process.ExitCode -ne 0 -or $result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains 'PillowCapture.Expressions') {

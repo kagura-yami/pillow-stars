@@ -22,6 +22,7 @@ public:
         const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume, bool bQuiet);
     void PlayTouchSound(bool bHeadStroke, const FVector& Position, float Volume);
     void StopInteractionAudio();
+    bool HasSleepVoice() const { return bSleepVoiceActive; }
     float PageTurnPhase() const { return TurnProgress; }
     void Clear();
 

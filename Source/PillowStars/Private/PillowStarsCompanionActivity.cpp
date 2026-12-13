@@ -116,6 +116,9 @@ void UPillowStarsCompanion::ResetActivity()
         ExpressionRandom.GenerateNewSeed();
     }
     LastIdleAction = EIdleAction::None;
+    IdlePause = 0.0f;
+    bIdleOccupied = false;
+    ResetMannerisms();
     RoomLookDuration = 0.0f;
     GazeLeadTime = 0.0f;
     ShiftClock = 0.0f;
@@ -155,6 +158,10 @@ void UPillowStarsCompanion::ResetActivity()
     if (MotionRig)
     {
         MotionRig->ActivityPose = {};
+        // Replacing or moving a companion cancels the old gesture. Its last
+        // held arm pose must not fade through the first beat at the new seat.
+        MotionRig->GestureHead = FQuat::Identity;
+        MotionRig->GestureWave = MotionRig->GestureStretch = MotionRig->GesturePhase = 0.0;
         MotionRig->ClearMorphTargets();
         for (FFaceControl& Control : FaceControls) { Control.Applied = -1.0f; }
     }
@@ -493,6 +500,23 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         ApproachGlanceCooldown = 10.0f;
     }
 
+    // Share a short recovery interval across independent idle clocks. Only
+    // spontaneous movements wait here. A new greeting, approach or touch can
+    // still elicit an immediate response, and the sleep timer keeps running.
+    const bool bOccupied = !bIdle || ActiveGesture.IsSet() || GlanceRemaining > 0.0f;
+    IdlePause = FMath::Max(0.0f, IdlePause - Step);
+    if (!bOccupied && bIdleOccupied)
+    {
+        IdlePause = FMath::Max(IdlePause, IdleRandom.FRandRange(0.72f, 1.22f));
+    }
+    if (bSeated && (bUserInteracting || bConversing || bContact) && ShiftClock <= 0.0f)
+    {
+        // Keep the hands at rest a little longer after an interaction.
+        ShiftClock = FMath::Min(ShiftClock, -2.4f);
+    }
+    const bool bCanResume = !bOccupied && IdlePause <= 0.0f;
+    bool bAboutToYawn = false;
+    bool bShortGap = false;
     if (bIdle && !bPreparingForBed)
     {
         InvitationCooldown = FMath::Max(0.0f, InvitationCooldown - Step);
@@ -503,9 +527,16 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         // instead of yawning in their face as soon as the bubble fades.
         const bool bAwaitingGuest = LastIdleAction == EIdleAction::Invite && InvitationCooldown > 40.0f
             && RoomBrightness > DimBedtime;
-        const bool bYawnPending = bSeated && !bAwaitingGuest && YawnCooldown <= 0.0f && QuietTime >= YawnAt - 4.25f
+        const bool bDue = bSeated && !bAwaitingGuest && YawnCooldown <= 0.0f
             && QuietTime < ReclineAt - SettleBeforeTransfer;
-        if (bYawnPending && !ActiveGesture && GlanceRemaining <= 0.0f && QuietTime >= YawnAt)
+        const bool bYawnPending = bDue && QuietTime >= YawnAt - 4.25f;
+        // The slowest cuff stroke takes 4.16 s plus up to 1.18 s to settle.
+        // Do not queue another idle movement if it would run into the yawn.
+        // Let an existing hand movement finish, and give legs a second to stop.
+        const bool bAtRest = ShiftClock <= 0.0f && LegMotionTime < 0.0f;
+        bAboutToYawn = bDue && !HasMannerism()
+            && QuietTime >= YawnAt - (bAtRest ? 5.55f : 1.0f);
+        if (bAboutToYawn && bCanResume && QuietTime >= YawnAt)
         {
             RequestGesture(EPillowCompanionGesture::Yawn);
             YawnAfter = IdleRandom.FRandRange(13.3f, 14.2f);
@@ -513,7 +544,11 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         else if (!bYawnPending && !ActiveGesture && bHasHead && WindDown < 0.45 && RoomBrightness > 0.05f)
         {
             GestureCooldown -= Step;
-            if (GestureCooldown <= 0.0f && GlanceRemaining <= 0.0f)
+            // Do not begin a several-second swing or weight shift in the
+            // last few seconds before a cue. Finish any underway naturally.
+            bShortGap = GestureCooldown < 3.8f;
+            if (GestureCooldown <= 0.0f && bCanResume && !HasMannerism()
+                && ShiftClock <= 0.0f && LegMotionTime < 0.0f && Activity.Dangle < 0.02)
             {
                 ChooseIdleAction(Viewer, ToViewer, ViewerDistance, Facing);
             }
@@ -562,7 +597,13 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.InvitePoint = InvitationPoint;
     Activity.Invite = bSeated && ActiveGesture == EPillowCompanionGesture::Invite
         ? Envelope : FMath::FInterpConstantTo(Activity.Invite, 0.0, Step, 3.1);
-    const bool bCanDangle = bSeated && bIdle && !ActiveGesture && !bPreparingForBed && WindDown < 0.9;
+    // A settling shoulder, a swing of the feet and a small hand movement
+    // each get a turn. Keep integrating the release when a command arrives.
+    const bool bFree = bCanResume && !ActiveGesture && GlanceRemaining <= 0.0f
+        && !bPreparingForBed && !bAboutToYawn;
+    const bool bWasDangling = LegMotionTime >= 0.0f;
+    const bool bCanDangle = bSeated && bFree && ShiftClock < 0.0f && !HasMannerism() && WindDown < 0.9
+        && (!bShortGap || bWasDangling);
     const double LegStrength = AdvanceLegMotion(Step, bCanDangle) * (1.0 - WindDown);
     Activity.Dangle = FMath::FInterpTo(Activity.Dangle, LegStrength, Step, 4.5);
     // Integrate the speed instead of rescaling elapsed time when the mood changes.
@@ -586,7 +627,12 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bGreetingPose = bAvailable && bGreeting;
     const bool bWave = bGreetingPose && (bSeated || bStanding);
     const bool bStretch = bSeated && ActiveGesture == EPillowCompanionGesture::Stretch;
-    AdvancePosture(Step, bSeated, bIdle && !bPreparingForBed && !ActiveGesture && WindDown < 0.5, bCanAttend);
+    const bool bWasShifting = ShiftClock > 0.0f;
+    const bool bCanSettle = bFree && !bWasDangling && LegMotionTime < 0.0f && Activity.Dangle < 0.02 && WindDown < 0.5
+        && (!bShortGap || bWasShifting || ShiftClock < -Step || HasMannerism());
+    AdvancePosture(Step, bSeated, bCanSettle, bCanAttend);
+    bIdleOccupied = bOccupied || (bCanSettle && bWasShifting && ShiftClock <= 0.0f)
+        || (bCanDangle && bWasDangling && LegMotionTime < 0.0f);
     MotionRig->GesturePhase = GestureTime;
     MotionRig->GestureWave = bWave ? Envelope : FMath::FInterpConstantTo(MotionRig->GestureWave, 0.0, Step, 3.1);
     MotionRig->GestureStretch = bStretch ? Envelope * 0.76 : FMath::FInterpConstantTo(MotionRig->GestureStretch, 0.0, Step, 2.4);
