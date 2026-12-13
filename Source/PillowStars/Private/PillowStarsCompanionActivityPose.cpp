@@ -4,6 +4,17 @@
 
 namespace
 {
+// A greeting has a broad first sweep, a shorter return and a little release.
+// Sample this same path at successive delays along the arm.
+double GreetingBeat(double Time)
+{
+    return FMath::SmoothStep(0.31, 0.60, Time)
+        - 1.77 * FMath::SmoothStep(0.60, 0.89, Time)
+        + 1.42 * FMath::SmoothStep(0.89, 1.14, Time)
+        - 0.91 * FMath::SmoothStep(1.14, 1.37, Time)
+        + 0.26 * FMath::SmoothStep(1.37, 1.62, Time);
+}
+
 // Transport the original elbow plane as the wrist leaves the lap. Using the final
 // pole at the first IK sample makes the elbow jump, even when the hand barely moves.
 FVector ReachPole(const FVector& Shoulder, const FVector& Elbow, const FVector& Wrist,
@@ -139,33 +150,68 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
             return;
         }
 
-        // Open the shoulder first. This keeps the sleeve out beside the cheek
-        // while the hand turns up, and lets the elbow settle last on the way down.
+        // Lead with the elbow on the way up. The hand folds back toward the
+        // lap on a different arc, with the elbow still out beside the ribs.
         const double Lift = GestureWave;
         const double Arc = Lift * (1.0 - Lift);
-        const double ShoulderWeight = Lift + 0.38 * Arc;
-        const double ForearmWeight = Lift - 0.15 * Arc;
+        const double Lowering = FMath::SmoothStep(1.27, 1.62, GesturePhase);
+        const double ShoulderWeight = Lift + (0.42 + 0.20 * Lowering) * Arc;
+        const double ForearmWeight = Lift - (0.16 + 0.21 * Lowering) * Arc;
+        const double Cuff = CuffClearance / 5.5;
+        const double Energy = 0.89 + 0.11 * FMath::Sin(ActivityPose.Clock * 0.52);
+        const double Beat = GesturePhase + 0.08 * (Energy - 0.89);
+        const double Lead = Energy * GreetingBeat(Beat + 0.07);
+        const double Swing = Energy * GreetingBeat(Beat);
+        const double Flick = Energy * GreetingBeat(Beat - 0.07);
         const FVector Upper = (Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation()).GetSafeNormal();
         const FVector Forearm = (Pose[Arm.End].GetLocation() - Pose[Arm.Lower].GetLocation()).GetSafeNormal();
-        const FVector RaisedUpper = FVector(0.28, 0.47 + 0.27 * Arc, -0.85).GetSafeNormal();
+        const FVector RaisedUpper = FVector(0.30 + 0.075 * Lead - 0.045 * Lowering,
+            0.47 + (0.17 + 0.28 * Lowering) * Arc, -0.88 - 0.03 * Lowering).GetSafeNormal();
         const FQuat ShoulderTurn = FQuat::Slerp(FQuat::Identity,
             FQuat::FindBetweenNormals(Upper, RaisedUpper), ShoulderWeight);
         RotateJoint(Pose, Arm.Upper, ShoulderTurn);
 
-        // Two soft beats. A small forearm turn leads a looser wrist and eases
-        // away before the hand returns to the lap.
-        const double Beat = (GesturePhase - 0.44) * 7.6;
-        const double Swing = FMath::SmoothStep(0.27, 0.58, GesturePhase)
-            * (1.0 - FMath::SmoothStep(1.23, 1.73, GesturePhase));
-        const double Turn = 3.2 * Swing * FMath::Sin(Beat + 0.45);
-        const FVector RaisedForearm = FVector(0.30, 0.39, 0.87).GetSafeNormal().RotateAngleAxis(Turn, FVector::ForwardVector);
+        // Keep the wrist over the elbow rather than extending a straight arm.
+        // On long sleeves bring the fingers closer to vertical to clear the cuff.
+        const FVector RaisedForearm = FVector(0.32 + 0.03 * Swing + 0.07 * Lowering,
+            0.302 - 0.022 * Cuff, 0.91).GetSafeNormal().RotateAngleAxis(3.9 * Swing, FVector::ForwardVector);
         const FQuat ForearmLift = FQuat::Slerp(FQuat::Identity,
             FQuat::FindBetweenNormals(Forearm, RaisedForearm), ForearmWeight);
         const FVector LiftedForearm = ForearmLift.RotateVector(Forearm);
         AimJoint(Pose, Arm.Lower, Arm.End, LiftedForearm);
-        const double WaveAngle = 12.0 * Swing * FMath::Sin(Beat);
+        const double WaveAngle = 3.0 + Cuff + (12.0 - Cuff) * Flick;
         const FVector Fingers = LiftedForearm.RotateAngleAxis(WaveAngle, FVector::ForwardVector);
-        AimActivityHand(Pose, 1, Fingers, -FVector::ForwardVector, Lift - 0.27 * Arc);
+        const FVector Dorsal(-1.0, 0.16 * Swing + 0.06, -0.11 * Flick);
+        AimActivityHand(Pose, 1, Fingers, Dorsal, Lift - 0.36 * Arc);
+
+        // The little and ring fingers uncurl last and soften first. Work in the
+        // actual hand plane so the curl follows the wrist as the palm turns over.
+        if (!Pose.IsValidIndex(Arm.Extension) || !Pose.IsValidIndex(IndexFingerBones[1])
+            || !Pose.IsValidIndex(LittleFingerBones[1])) { return; }
+        const int32 Bases[] = {IndexFingerBones[1], Arm.Extension, RightRingIndex, LittleFingerBones[1]};
+        const FVector RestForward = ReferencePose[Arm.Extension].GetLocation() - ReferencePose[Arm.End].GetLocation();
+        const FVector RestAcross = ReferencePose[Bases[0]].GetLocation() - ReferencePose[Bases[3]].GetLocation();
+        const double CurlSign = RestForward.Cross(RestAcross).Z < 0.0 ? -1.0 : 1.0;
+        const FVector Across = (Pose[Bases[0]].GetLocation() - Pose[Bases[3]].GetLocation()).GetSafeNormal() * CurlSign;
+        if (Across.IsNearlyZero()) { return; }
+        const double Follow = FMath::Abs(Flick - Energy * GreetingBeat(Beat - 0.14));
+        for (int32 Digit = 0; Digit < 4; ++Digit)
+        {
+            const int32 Base = Bases[Digit];
+            if (!Pose.IsValidIndex(Base)) { continue; }
+            const double Open = FMath::SmoothStep(0.24 + 0.032 * Digit, 0.53 + 0.032 * Digit, Beat)
+                * (1.0 - FMath::SmoothStep(1.54 - 0.032 * Digit, 1.91 - 0.032 * Digit, Beat));
+            const double Curl = Lift * (1.0 + Digit * 1.3 + (1.0 - Open) * (8.0 + Digit * 2.5) + 4.5 * Follow);
+            RotateJoint(Pose, Base, FQuat(Across, FMath::DegreesToRadians(Curl)));
+            for (const int32 Joint : Subtrees[Base])
+            {
+                if (Parents[Joint] == Base)
+                {
+                    RotateJoint(Pose, Joint, FQuat(Across, FMath::DegreesToRadians(Curl * 0.74)));
+                    break;
+                }
+            }
+        }
         return;
     }
 
@@ -242,19 +288,19 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
             RotateJoint(Pose, NeckIndex, (Activity.Glance * 0.22).Quaternion());
         }
         RotateJoint(Pose, HeadIndex, (Activity.Glance * 0.56).Quaternion());
-        for (const int32 EyeIndex : EyeIndices)
-        {
-            if (Pose.IsValidIndex(EyeIndex))
-            {
-                RotateJoint(Pose, EyeIndex, (Activity.Glance * 0.22).Quaternion());
-            }
-        }
+    }
+    if (!Activity.EyeAim.IsNearlyZero(0.02) && Activity.Reading <= 0.0 && Activity.BedSupport <= 0.0
+        && ReferencePose.IsValidIndex(HeadIndex))
+    {
+        const FQuat Frame = Pose[HeadIndex].GetRotation() * ReferencePose[HeadIndex].GetRotation().Inverse();
+        const FQuat Look = Frame * Activity.EyeAim.Quaternion() * Frame.Inverse();
+        for (const int32 Eye : EyeIndices) { RotateJoint(Pose, Eye, Look); }
     }
 
-    if (Activity.Daydream > UE_KINDA_SMALL_NUMBER)
+    if (FMath::Abs(Activity.RestTurn) > 0.01 && Pose.IsValidIndex(NeckIndex))
     {
-        const double RestYaw = Activity.Daydream * FMath::Sin(Activity.Clock * 0.54) * 7.0;
-        RotateJoint(Pose, HeadIndex, FRotator(0.0, RestYaw, 0.0).Quaternion());
+        const FVector Axis = (Pose[HeadIndex].GetLocation() - Pose[NeckIndex].GetLocation()).GetSafeNormal();
+        if (!Axis.IsNearlyZero()) { RotateJoint(Pose, HeadIndex, FQuat(Axis, FMath::DegreesToRadians(Activity.RestTurn))); }
     }
 
     if (Activity.Invite <= UE_KINDA_SMALL_NUMBER)
@@ -303,15 +349,18 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
         : 4.0;
     // The approach lands the first pat. Lift once for the second, then leave
     // the palm on the seat briefly before bringing the arm back over the skirt.
-    const double Lift = FMath::SmoothStep(0.96, 1.22, Time) * (1.0 - FMath::SmoothStep(1.22, 1.47, Time));
-    const FVector PalmGoal = Contact + FVector::UpVector * (1.5 + 5.6 * Lift);
+    const double Lift = FMath::SmoothStep(0.96, 1.21, Time) * (1.0 - FMath::SmoothStep(1.21, 1.43, Time));
+    const double Drift = FMath::SmoothStep(1.04, 1.44, Time);
+    const FVector PalmGoal = Contact + FVector(0.85 * Drift, -Sign * 0.75 * Drift, 1.5 + 5.6 * Lift);
     const FVector Wrist = Pose[Arm.End].GetLocation();
     const FVector Goal = FMath::Lerp(Wrist, PalmGoal - Direction * PalmReach, Reach)
         + FVector(0.0, Sign * 3.0, 8.0) * (4.0 * Reach * (1.0 - Reach));
     const FVector Pole = ReachPole(Pose[Arm.Upper].GetLocation(), Pose[Arm.Lower].GetLocation(), Wrist, Goal,
         FVector(-0.17, Sign, -0.47), Reach);
     SolveLimb(Pose, Arm, Goal, Pole);
-    AimActivityHand(Pose, Side, Direction, FVector::UpVector, Reach);
+    // A loose wrist lets the fingertips leave the cushion after the palm.
+    const double Lag = FMath::SmoothStep(1.04, 1.19, Time) * (1.0 - FMath::SmoothStep(1.19, 1.37, Time));
+    AimActivityHand(Pose, Side, Direction - FVector::UpVector * (0.18 * Lag), FVector::UpVector, Reach);
 }
 
 void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) const

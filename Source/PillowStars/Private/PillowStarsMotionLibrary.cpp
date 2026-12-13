@@ -22,6 +22,26 @@ double Sample(const float (&Values)[N], double Phase)
 }
 }
 
+FSeatedSample LookAround(double Phase, double Side)
+{
+    // Keep the different peak times of head and chest. The recorded subject
+    // looks over a shoulder, so attenuate the turn for a casual glance.
+    return {
+        FRotator(Sample(SurveyChestPitch, Phase), Side * Sample(SurveyChestYaw, Phase),
+            Side * Sample(SurveyChestRoll, Phase)) * 0.32,
+        FRotator(Sample(SurveyHeadPitch, Phase), Side * Sample(SurveyHeadYaw, Phase),
+            Side * Sample(SurveyHeadRoll, Phase)) * 0.55};
+}
+
+FSeatedSample Settle(double Phase, double Side)
+{
+    return {
+        FRotator(Sample(SettleChestPitch, Phase), Side * Sample(SettleChestYaw, Phase),
+            Side * Sample(SettleChestRoll, Phase)),
+        FRotator(Sample(SettleHeadPitch, Phase), Side * Sample(SettleHeadYaw, Phase),
+            Side * Sample(SettleHeadRoll, Phase))};
+}
+
 double BrakingSpeed(double RemainingCm, double CruiseSpeed)
 {
     // CMU 16_33. The last measured sample still moves, ease onto the exact

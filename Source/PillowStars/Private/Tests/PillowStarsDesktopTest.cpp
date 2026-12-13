@@ -1684,7 +1684,8 @@ struct FPillowStarsPanelTestAccess
         FParse::Value(FCommandLine::Get(), TEXT("PillowExpressionAvatar="), Avatar);
         const bool bReading = FParse::Param(FCommandLine::Get(), TEXT("PillowReading"));
         const bool bDialogue = FParse::Param(FCommandLine::Get(), TEXT("PillowDialogue"));
-        const bool bTouch = !bReading && !bDialogue;
+        const bool bIdle = FParse::Param(FCommandLine::Get(), TEXT("PillowIdle"));
+        const bool bTouch = !bReading && !bDialogue && !bIdle;
         if (bReading && !Test.TestTrue(TEXT("The reading fixture uses Victoria"), Avatar == TEXT("Victoria"))) { return; }
         static const TMap<FString, EPillowControl> Choices{
             {TEXT("Victoria"), EPillowControl::AvatarVictoria}, {TEXT("Eku"), EPillowControl::AvatarEku},
@@ -1715,7 +1716,7 @@ struct FPillowStarsPanelTestAccess
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
         const FString Path = Directory / (FString(bReading ? TEXT("Reading-") :
-            (bDialogue ? TEXT("Dialogue-") : TEXT("Expressions-"))) + Avatar);
+            (bDialogue ? TEXT("Dialogue-") : bIdle ? TEXT("Idle-") : TEXT("Expressions-"))) + Avatar);
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!Test.TestTrue(TEXT("Open portrait stream"), Frames.IsValid())) { return; }
 
@@ -1725,7 +1726,7 @@ struct FPillowStarsPanelTestAccess
         const FTransform Seated = Actor->GetComponentTransform();
         Actor->SetAutonomous(true);
         Actor->SetActivityContext({}, false, 0.5f, false, (Seat - Eye).GetSafeNormal());
-        FVector Focus = Seated.TransformPosition(FVector(8, 0, bDialogue ? 64 : 52));
+        FVector Focus = Seated.TransformPosition(FVector(8, 0, bDialogue ? 64 : bIdle ? 46 : 52));
         UStaticMeshComponent* Book = nullptr;
         UStaticMeshComponent* Mattress = nullptr;
         if (bReading)
@@ -1784,7 +1785,7 @@ struct FPillowStarsPanelTestAccess
         Capture->TextureTarget->InitCustomFormat(Width, Height, PF_B8G8R8A8, false);
         Capture->TextureTarget->UpdateResourceImmediate(true);
         Capture->SetWorldLocationAndRotation(Eye, (Focus - Eye).Rotation());
-        Capture->FOVAngle = bReading ? 35.0f : (bDialogue ? 36.0f : 56.0f);
+        Capture->FOVAngle = bReading ? 35.0f : (bDialogue ? 36.0f : bIdle ? 51.0f : 56.0f);
         if (bDialogue) { Capture->HiddenComponents.Add(Pawn.CompanionDialogue.Get()); }
         Capture->RegisterComponentWithWorld(Player.GetWorld());
         auto* Target = Capture->TextureTarget->GameThread_GetRenderTargetResource();
@@ -1797,7 +1798,9 @@ struct FPillowStarsPanelTestAccess
         for (const FName& Key : Expressions) { Trace += TEXT(",") + Key.ToString(); }
         Trace += TEXT(",ActivityPose.Thanks,ActivityPose.Yawn");
         if (bReading) { Trace += TEXT(",ActivityPose.PageTurn,BookVisible"); }
-        Trace += TEXT(",head_x,head_y,head_z,left_x,left_y,left_z,right_x,right_y,right_z\n");
+        Trace += TEXT(",head_x,head_y,head_z,left_x,left_y,left_z,right_x,right_y,right_z");
+        Trace += TEXT(",rib_pitch,rib_yaw,rib_roll,eye_pitch,eye_yaw,glance_yaw\n");
+        FBox IdleHead(ForceInit);
         double Wave = 0.0;
         bool bThanks = false;
         bool bYawn = false;
@@ -1876,6 +1879,9 @@ struct FPillowStarsPanelTestAccess
                 const FVector Position = Seated.InverseTransformPosition(WorldPosition);
                 Trace += FString::Printf(TEXT(",%.3f,%.3f,%.3f"), Position.X, Position.Y, Position.Z);
             }
+            if (bIdle && Frame < 5 * Rate) { IdleHead += Head; }
+            Trace += FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"), Pose.Ribcage.Pitch,
+                Pose.Ribcage.Yaw, Pose.Ribcage.Roll, Pose.EyeAim.Pitch, Pose.EyeAim.Yaw, Pose.Glance.Yaw);
             Trace += TEXT("\n");
             Capture->CaptureScene();
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
@@ -1899,6 +1905,12 @@ struct FPillowStarsPanelTestAccess
         {
             Test.TestTrue(TEXT("The greeting and quiet reply appear before the lips release"), Wave > 0.5
                 && bReplied && bSettled && Rig->GetMorphTarget(TEXT("CompanionMouthA")) < 0.01f);
+        }
+        else if (bIdle)
+        {
+            Test.TestTrue(TEXT("Settling into the seat moves the head without a prompt or greeting"),
+                IdleHead.IsValid && IdleHead.GetSize().Size() > 1.0 && Wave < 0.01
+                && Actor->GetComponentLocation().Equals(Seat, 0.01));
         }
         else
         {

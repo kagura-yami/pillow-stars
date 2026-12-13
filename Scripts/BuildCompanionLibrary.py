@@ -17,6 +17,7 @@ from BakeCompanionWalk import Capture
 
 CHECKSUMS = {
     "16_33": "e4600cd3ab9bc61ce24d15fd40d07bcd1e8782c0bccc5899a4e8bdc12c97d240",
+    "86_09": "9c4138c29a481dd3ac87eeaf827c5c8e403351a16a0c2644cca367f8847df4b4",
     "143_18": "1b55e3b6fe9254c14acc5cc53cd6e8ede16d21682029c4ccf56d374d612f508f",
     "111_12": "6aff7f1e59757f8aae63f07e9a94bed9305779fdd4e521f90d27363a457f6a1e",
     "111_21": "42ac493ebb79b66a1952ff6282bf6f4059c84a630500fa0d9f6ddbdd117cd158",
@@ -24,7 +25,7 @@ CHECKSUMS = {
 COUNT = 33
 
 
-def samples(directory, name, first, last):
+def windows(directory, name, first, last):
     path = directory / (name + ".bvh")
     if hashlib.sha256(path.read_bytes()).hexdigest() != CHECKSUMS[name]:
         raise ValueError(f"Unexpected capture {path}")
@@ -36,7 +37,12 @@ def samples(directory, name, first, last):
         center = 10 + (last - first) * i / (COUNT - 1)
         window = range(round(center) - 10, round(center) + 11)
         weights = [math.exp(-.5 * ((k - center) / 4.5) ** 2) for k in window]
-        yield {joint: sum((frames[k][joint].translation * w for k, w in zip(window, weights)), Vector())
+        yield [frames[k] for k in window], weights
+
+
+def samples(directory, name, first, last):
+    for frames, weights in windows(directory, name, first, last):
+        yield {joint: sum((frame[joint].translation * w for frame, w in zip(frames, weights)), Vector())
                / sum(weights) for joint in ("Hips", "LeftArm", "RightArm", "LeftUpLeg", "RightUpLeg",
                                             "LeftHand", "RightHand", "Neck", "Head")}
 
@@ -90,6 +96,24 @@ def bake(directory):
     hips = [elevation(p["RightUpLeg"] - p["LeftUpLeg"]) for p in roll]
     yield "Roll", normalized([.35 * a + .65 * b for a, b in zip(shoulders, hips)])
     yield "RibLead", residual([a - b for a, b in zip(shoulders, hips)])
+
+    # In this seated section the subject faces -X, with +Y up and -Z right.
+    # Average the world axes before computing small relative rotations. These
+    # are two independent gestures, not a looping scan of the whole room.
+    for name, first, last in (("Survey", 1370, 1578), ("Settle", 2100, 2780)):
+        poses = list(windows(directory, "86_09", first, last))
+        for bone, label in (("Spine1", "Chest"), ("Head", "Head")):
+            rotations = []
+            for frames, weights in poses:
+                matrix = sum((frame[bone].to_3x3() * w for frame, w in zip(frames, weights)),
+                             frames[0][bone].to_3x3() * 0.0)
+                rotations.append(matrix.normalized().to_quaternion())
+            ref = rotations[0].inverted()
+            turns = [(q @ ref).to_euler('XYZ') for q in rotations]
+            for axis, suffix in enumerate(("Roll", "Yaw", "Pitch")):
+                curve = [-math.degrees(turn[axis]) for turn in turns]
+                curve[0] = 0.0
+                yield name + label + suffix, residual(curve) if name == "Survey" else curve
 
 
 def main():

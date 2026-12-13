@@ -21,6 +21,7 @@ The data used in this project was obtained from mocap.cs.cmu.edu.
 The database was created with funding from NSF EIA-0196217.
 Additional CMU Graphics Lab takes, 120 Hz, zero-based inclusive frame indices:
 16_33 (134–244) slow walk to stop, speed by remaining distance
+86_09 (1370–1578, 2100–2780) seated glance and weight shift, head and ribcage orientation
 143_18 (52–212) sit down, pelvis travel and descent, torso and head inclination, bilateral reach
 111_12 (660–1128) lie down, reclining progress and upper body support
 111_21 (957–1220) roll, shoulder and pelvis timing

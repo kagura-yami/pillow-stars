@@ -189,7 +189,11 @@ gh release view "v$Version" --json url,isDraft,assets
 
 更新骨骼动画时，用 `blender -b --python Scripts/BakeCompanionMotion.py -- <VRM路径> Saved/VRMCompanion/Motion` 导出共享骨架和三段动画，然后用相同的 UE 命令行参数执行 `ImportCompanionMotion.py`。导入脚本检查材质、单位、朝向和片段接点。
 
-走路循环使用 [CMU 动捕库](https://mocap.cs.cmu.edu/) 的 `37_01`。走到床边后，角色按剩余距离减速，先转向再收步。落座时，髋部后移与下沉分别计时，头和两臂参与平衡。上床和翻身保留原有床沿支点、撑床手和左右床侧镜像，用真人躺下和翻身的节奏调整动画进度与肩胯转动。为重建这些曲线，从[来源说明](Content/CompanionCredits/ATTRIBUTION.txt)指定的版本取出 `16_33.bvh`、`143_18.bvh`、`111_12.bvh`、`111_21.bvh` 放入同一目录，运行 `blender -b -t 2 --python-exit-code 1 --python Scripts/BuildCompanionLibrary.py -- <目录>` 并重新编译。仓库已包含生成的曲线，普通构建无需下载 BVH。
+走路循环使用 [CMU 动捕库](https://mocap.cs.cmu.edu/) 的 `37_01`。走到床边后，角色按剩余距离减速，最后一步开始转向。双脚交替换步时身体连续转动。落座时，髋部后移与下沉分别计时，一手探向床边，另一手向前平衡。上床和翻身保留床沿支点、撑床手和左右床侧镜像，用真人躺下和翻身的节奏调整动画进度与肩胯转动。
+
+坐稳后，`86_09` 中两段真人动作分别控制放松和环顾时的胸腔、头部角度。腰部参与呼吸，手腕沿腿面移动。近处有人时先短暂转动眼睛，头颈随后跟进一次，视线会主动移开。对话中的侧耳、点头或轻摇头随回应内容变化。招手由肘带动，前臂和手腕依次跟进，收手时手指放松。进入睡前安静阶段后收住主动动作。实际接触由骨架和床面约束求解。
+
+重建曲线时，从[来源说明](Content/CompanionCredits/ATTRIBUTION.txt)指定的版本取出 `16_33.bvh`、`86_09.bvh`、`143_18.bvh`、`111_12.bvh`、`111_21.bvh` 放入同一目录，运行 `blender --factory-startup -b -t 2 --python-exit-code 1 --python Scripts/BuildCompanionLibrary.py -- <目录>` 并重新编译。仓库已包含生成的曲线，普通构建无需下载 BVH。
 
 用 `.\Scripts\CaptureApproach.ps1 -EngineRoot $EngineRoot` 录制走近、转身和坐下，用 `-ProfileView` 检查侧面支撑。用 `.\Scripts\CaptureCompanion.ps1 -EngineRoot $EngineRoot` 和 `-OppositeSide` 分别检查两侧上床、翻身和入睡。
 
@@ -199,7 +203,7 @@ gh release view "v$Version" --json url,isDraft,assets
 
 对话气泡按倾听、招呼、坐起、躺下、换姿、暂时做不到、邀请和睡前安抚八种情境驱动眉眼与口型。表情由气泡的显示时间控制，保持无声，不使用麦克风。空闲时角色间歇晃腿、环顾和短暂看向玩家。邀请前会检查旁边是否有空位，以及玩家能否看到动作。对话、触碰和准备入睡时会收住闲暇动作。
 
-近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色，用 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、手腕及头部位置。个人角色预览仅保留在本地。
+近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色。加 `-Idle` 观察无指令时的坐姿，加 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、视线与胸腔角度、手腕及头部位置。个人角色预览仅保留在本地。
 
 使用 `BuildPico4.ps1 -IncludeLocalAvatars` 或 `BuildSpacePro.ps1 -IncludeLocalAvatars` 构建个人测试包。输出在 `Artifacts/Personal`。默认构建使用公开版的资源范围，并输出到 `Artifacts/Android`。两个构建入口共用 [BuildAndroid.ps1](Scripts/BuildAndroid.ps1)，按机型和模型范围分别准备独立的构建目录，归档后校验包名、版本和 APK 哈希。
 

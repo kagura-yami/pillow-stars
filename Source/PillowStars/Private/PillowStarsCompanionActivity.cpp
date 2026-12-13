@@ -112,8 +112,18 @@ void UPillowStarsCompanion::ResetActivity()
     {
         IdleRandom.GenerateNewSeed();
         SleepRandom.GenerateNewSeed();
+        ExpressionRandom.GenerateNewSeed();
     }
     LastIdleAction = EIdleAction::None;
+    RoomLookDuration = 0.0f;
+    GazeLeadTime = 0.0f;
+    ShiftClock = 0.0f;
+    ShiftDuration = IdleRandom.FRandRange(5.3f, 7.1f);
+    ShiftSide = IdleRandom.GetFraction() < 0.5f ? 1.0 : -1.0;
+    ResponseSide = ShiftSide;
+    ResponseScale = IdleRandom.FRandRange(0.85f, 1.07f);
+    DialogueLine = PreviousLine = {};
+    DialogueTime = 0.0f;
     YawnAfter = IdleRandom.FRandRange(13.3f, 14.2f);
     LegMotionTime = -IdleRandom.FRandRange(0.85f, 1.85f);
     LegMotionLength = LegMotionStrength = 0.0f;
@@ -366,6 +376,7 @@ void UPillowStarsCompanion::ChooseIdleAction(const FVector& Viewer, const FVecto
     {
         GlanceTarget = GlanceDirection(GetComponentTransform(), ToViewer);
         GlanceRemaining = IdleRandom.FRandRange(0.62f, 1.0f);
+        GazeLeadTime = 0.085f;
         bLookingAtRoom = false;
         LastIdleAction = EIdleAction::Peek;
     }
@@ -374,7 +385,8 @@ void UPillowStarsCompanion::ChooseIdleAction(const FVector& Viewer, const FVecto
     {
         const double Side = IdleRandom.GetFraction() < 0.5f ? -1.0 : 1.0;
         GlanceTarget = FRotator(IdleRandom.FRandRange(-4.0f, 5.0f), Side * IdleRandom.FRandRange(10.0f, 18.0f), Side);
-        GlanceRemaining = IdleRandom.FRandRange(1.0f, 1.65f);
+        RoomLookDuration = IdleRandom.FRandRange(2.05f, 2.7f);
+        GlanceRemaining = RoomLookDuration;
         bLookingAtRoom = true;
         LastIdleAction = EIdleAction::LookAround;
     }
@@ -454,6 +466,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     {
         GlanceTarget = GlanceDirection(GetComponentTransform(), ToViewer);
         GlanceRemaining = Seconds;
+        GazeLeadTime = 0.085f;
         bLookingAtRoom = false;
     };
     const bool bCanHoldGlance = bLookingAtRoom ? bIdle && !ActiveGesture : bCanGlanceAtViewer;
@@ -505,8 +518,6 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         bAnnounceSeatInvitation = false;
     }
 
-    Activity.Glance = FMath::RInterpTo(Activity.Glance, GlanceRemaining > 0.0f ? GlanceTarget : FRotator::ZeroRotator,
-        Step, bLookingAtRoom ? 4.6f : 7.4f);
     float Envelope = 0.0f;
     if (ActiveGesture)
     {
@@ -519,7 +530,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
             ActiveGesture.Reset();
         }
     }
-    Activity.CueTime = GestureTime;
+    // A new gesture starts its own clock while the reaching hand is still returning.
+    if (ActiveGesture == EPillowCompanionGesture::Invite || Activity.Invite <= 0.0) { Activity.CueTime = GestureTime; }
     const bool bYawning = ActiveGesture == EPillowCompanionGesture::Yawn;
     const bool bThanking = ActiveGesture == EPillowCompanionGesture::Thanks;
     if (bYawning || bThanking)
@@ -550,6 +562,11 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         && BedAction == EPillowCompanionBedAction::Daydream;
     const double Daydream = bDaydreaming ? 1.0 - 0.85 * FMath::SmoothStep(3.0f, SleepAfterQuietSeconds, QuietTime) : 0.0;
     Activity.Daydream = FMath::FInterpTo(Activity.Daydream, Daydream, Step, 4.0);
+    // Rest the cheek at one bearing instead of sweeping back and forth on the pillow.
+    const double Settle = FMath::SmoothStep(0.35f, 1.95f, BedActivityTime)
+        * (1.0f - FMath::SmoothStep(4.7f, 7.9f, BedActivityTime));
+    const double Turn = CurrentPose == EPillowCompanionPose::Supine ? 6.5 * ShiftSide : 0.0;
+    Activity.RestTurn = FMath::FInterpTo(Activity.RestTurn, Turn * Settle * Daydream, Step, 4.0);
     // Ease the hands down before rolling onto the pillow.
     Activity.Reading = bDrowsy && bProneOnBed ? FMath::FInterpConstantTo(Activity.Reading, 0.0, Step, 0.85)
         : FMath::FInterpTo(Activity.Reading, BedAction == EPillowCompanionBedAction::Read ? 1.0 : 0.0, Step, 6.0);
@@ -560,12 +577,13 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bGreetingPose = bAvailable && bGreeting;
     const bool bWave = bGreetingPose && (bSeated || bStanding);
     const bool bStretch = bSeated && ActiveGesture == EPillowCompanionGesture::Stretch;
+    AdvancePosture(Step, bSeated, bIdle && !bPreparingForBed && !ActiveGesture && WindDown < 0.5, bCanAttend);
     MotionRig->GesturePhase = GestureTime;
     MotionRig->GestureWave = bWave ? Envelope : FMath::FInterpConstantTo(MotionRig->GestureWave, 0.0, Step, 3.1);
     MotionRig->GestureStretch = bStretch ? Envelope * 0.76 : FMath::FInterpConstantTo(MotionRig->GestureStretch, 0.0, Step, 2.4);
     if (bGreetingPose || bStretch)
     {
-        MotionRig->GestureHead = FRotator(Envelope * (bGreetingPose ? 2.0 : -5.0), 0.0, -1.5 * Envelope).Quaternion();
+        MotionRig->GestureHead = FRotator(Envelope * (bGreetingPose ? 1.0 : -5.0), 0.0, -1.5 * Envelope).Quaternion();
     }
     else
     {

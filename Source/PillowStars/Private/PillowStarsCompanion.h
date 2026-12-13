@@ -54,6 +54,10 @@ struct FPillowCompanionActivityPose
     FVector InvitePoint = FVector::ZeroVector;
     FPillowStarsBedOccluder Pillow;
     FRotator Glance = FRotator::ZeroRotator;
+    FRotator Ribcage = FRotator::ZeroRotator;
+    FRotator HeadAccent = FRotator::ZeroRotator;
+    FRotator EyeAim = FRotator::ZeroRotator;
+    double LapShift[2]{};
     double Clock = 0.0;
     double CueTime = 0.0;
     double Yawn = 0.0;
@@ -62,6 +66,7 @@ struct FPillowCompanionActivityPose
     double Dangle = 0.0;
     double Invite = 0.0;
     double Daydream = 0.0;
+    double RestTurn = 0.0;
     double Reading = 0.0;
     double PageTurn = 0.0;
     double ReadingTime = 0.0;
@@ -85,6 +90,7 @@ struct FPillowCompanionEntrancePose
     double WalkBlend = 0.0;
     double WalkCycle = 0.0;
     double TurnLead = 0.0;
+    int32 BraceSide = 0;
     double Peek = 0.0;
     double Wave = 0.0;
     double Sit = 0.0;
@@ -159,6 +165,7 @@ private:
     void ApplyEntrance(TArray<FTransform>& Pose);
     void ApplyWalkContacts(TArray<FTransform>& Pose, const FPillowCompanionEntrancePose& Step);
     void ApplyBedTransfer(TArray<FTransform>& Pose) const;
+    void ApplyPosture(TArray<FTransform>& Pose) const;
     void ApplyGesture(TArray<FTransform>& Pose) const;
     void ApplyGesturePresets(TArray<FTransform>& Pose) const;
     void ApplyActivityPose(TArray<FTransform>& Pose) const;
@@ -186,6 +193,7 @@ private:
     FLimb Arms[2];
     int32 IndexFingerBones[2]{INDEX_NONE, INDEX_NONE};
     int32 LittleFingerBones[2]{INDEX_NONE, INDEX_NONE};
+    int32 RightRingIndex = INDEX_NONE;
     FVector ShoeOffsets[2][2]{};
     FWalkFootPlant WalkPlants[2];
     double WalkHipDrop = 0.0;
@@ -221,7 +229,7 @@ public:
     bool BeginDoorEntrance(const FTransform& FloorPose, const FPillowStarsBedOccluder& Bed = {});
     TOptional<FVector> SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
         double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
-        const TOptional<FTransform>& AnticipatedFloor = {}, bool bClosingDoor = false);
+        const TOptional<FTransform>& AnticipatedFloor = {}, bool bClosingDoor = false, double RemainingTurn = 0.0);
     TOptional<FVector> SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction,
         double UpcomingTurn = 0.0);
     void BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed);
@@ -275,6 +283,7 @@ private:
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    void AdvancePosture(float Step, bool bSeated, bool bFree, bool bCanAttend);
     double AdvanceLegMotion(float Step, bool bCanDangle);
     void ChooseIdleAction(const FVector& Viewer, const FVector& ToViewer, double ViewerDistance, double Facing);
     void AdvanceQuietTime(float DeltaSeconds, const FVector& Viewer, bool bInterrupted);
@@ -363,6 +372,15 @@ private:
     float ApproachGlanceCooldown = 0.0f;
     float InvitationCooldown = 0.0f;
     float GlanceRemaining = 0.0f;
+    float RoomLookDuration = 0.0f;
+    float GazeLeadTime = 0.0f;
+    float ShiftClock = 0.0f;
+    float ShiftDuration = 5.8f;
+    double ShiftSide = 1.0;
+    double ResponseSide = 1.0;
+    double ResponseScale = 1.0;
+    double ResponsePace = 1.0;
+    EPillowCompanionLine PreviousLine{};
     FRotator GlanceTarget = FRotator::ZeroRotator;
     float ActivityVolume = 1.0f;
     float BedActivityTime = 0.0f;

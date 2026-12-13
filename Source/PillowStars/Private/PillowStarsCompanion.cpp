@@ -347,6 +347,7 @@ void UPillowStarsCompanionRig::FindContactBones()
     IndexFingerBones[1] = GetBoneIndex(TEXT("J_Bip_R_Index1"));
     LittleFingerBones[0] = GetBoneIndex(TEXT("J_Bip_L_Little1"));
     LittleFingerBones[1] = GetBoneIndex(TEXT("J_Bip_R_Little1"));
+    RightRingIndex = GetBoneIndex(TEXT("J_Bip_R_Ring1"));
     for (int32 Index = 0; Index < Skeleton.GetNum(); ++Index)
     {
         const int32 Parent = Skeleton.GetParentIndex(Index);
@@ -666,10 +667,13 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     }
     TArray<FTransform> Standing = ReferencePose;
     const double Sway = FMath::Sin(Step.StepPhase);
-    const double Stride = Step.TurnWeight * 0.42;
-    RotateJoint(Standing, HipsIndex, FRotator(0.0, 3.6 * Sway * Stride, -1.7 * Sway * Stride).Quaternion());
+    const double Stride = FMath::Clamp(Step.TurnWeight / 0.42, 0.0, 1.0);
+    const double WeightShift = Sway * Stride;
+    RotateJoint(Standing, HipsIndex, FRotator(0.0, 2.1 * WeightShift, -1.8 * WeightShift).Quaternion());
     FVector Ankles[2];
-    FVector HipOffset(0.0, 2.35 * Sway * Step.TurnWeight, -4.5 + 1.4 * Stride * FMath::Square(Sway));
+    // Rise slightly over the supporting leg and return to the standing
+    // height at double support, so the start of the sit cannot rebound.
+    FVector HipOffset(0.0, 3.8 * WeightShift, -4.5 + 0.45 * FMath::Square(WeightShift));
     for (int32 Side = 0; Side < 2; ++Side)
     {
         const FLimb& Leg = Legs[Side];
@@ -702,10 +706,10 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     }
 
     const double ReachLean = Step.bClosingDoor ? 14.0 : 6.0;
-    RotateJoint(Standing, ChestIndex, FRotator(-ReachLean * Step.Peek - 1.7 * Stride, -8.0 * Sway * Stride,
-        2.5 * Step.Peek + 2.8 * Sway * Stride).Quaternion());
-    RotateJoint(Standing, HeadIndex, FRotator(3.6 * Step.Peek + 1.0 * Stride,
-        -7.0 * Step.Peek + 3.3 * Sway * Stride, -7.0 * Step.Peek - 0.8 * Sway * Stride).Quaternion());
+    RotateJoint(Standing, ChestIndex, FRotator(-ReachLean * Step.Peek - 2.4 * Stride, -4.3 * WeightShift,
+        2.5 * Step.Peek + 3.2 * WeightShift).Quaternion());
+    RotateJoint(Standing, HeadIndex, FRotator(3.6 * Step.Peek + 0.7 * Stride,
+        -7.0 * Step.Peek + 1.6 * WeightShift, -7.0 * Step.Peek - 1.0 * WeightShift).Quaternion());
 
     const FVector Handle = Step.DoorHandle.IsSet() ? Step.Floor.InverseTransformPosition(*Step.DoorHandle) : FVector::ZeroVector;
     for (int32 Side = 0; Side < 2; ++Side)
@@ -713,8 +717,12 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         const FLimb& Arm = Arms[Side];
         const double Sign = Side == 0 ? -1.0 : 1.0;
         const FVector Shoulder = Standing[Arm.Upper].GetLocation();
-        const double Swing = 13.5 * FMath::Sin(Step.StepPhase + 0.13) * Stride * Sign;
-        FVector Target = Shoulder + FVector(3.8 + Swing, Sign * 3.5, -47.0 + FMath::Max(0.0, Swing) * 0.16);
+        const double Swing = 6.2 * FMath::Sin(Step.StepPhase - 0.26) * Stride * Sign;
+        // Keep the wrists clear of the skirt as the gait releases. The
+        // outside hand trails the shoulders through the change of direction.
+        const double ReachForward = 5.2 + Swing + Sign * 0.18 * Step.TurnLead;
+        FVector Target = Shoulder + FVector(ReachForward, Sign * (10.7 + 1.35 * Stride),
+            -45.8 + FMath::Max(0.0, ReachForward) * 0.18);
         FVector HandFacing(0.17 + Swing * 0.013, 0.05 * Sign, -1.0);
         if (Side == Step.DoorHand && Step.DoorHandle.IsSet())
         {
@@ -766,15 +774,18 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
     // Transfer weight back over the heels before the pelvis descends. Vertical
     // travel depends on the calibrated mattress, not the performer's chair.
     const auto Sit = PillowMotion::SitDown(Step.Sit);
+    const double BraceSign = Step.BraceSide == 0 ? -1.0 : 1.0;
+    const double Load = FMath::SmoothStep(0.10, 0.57, Step.Sit) * (1.0 - FMath::SmoothStep(0.66, 1.0, Step.Sit));
     const FVector FromHip = Standing[HipsIndex].GetLocation();
     const FVector ToHip = Animated[HipsIndex].GetLocation();
     FVector Hip = FMath::Lerp(FromHip, ToHip, Sit.Travel);
+    Hip.Y += 1.65 * Load * BraceSign;
     Hip.Z = FMath::Lerp(FromHip.Z, ToHip.Z, Sit.Drop);
     const FVector Correction = Hip - Pose[HipsIndex].GetLocation();
     for (FTransform& Bone : Pose) { Bone.AddToTranslation(Correction); }
-    RotateJoint(Pose, SpineIndex, FRotator(-Sit.Lean * 0.72, 0, 0).Quaternion());
+    RotateJoint(Pose, SpineIndex, FRotator(-Sit.Lean * 0.72, 7.5 * BraceSign * Load, 3.5 * BraceSign * Load).Quaternion());
     RotateJoint(Pose, ChestIndex, FRotator(-Sit.Lean * 0.28, 0, 0).Quaternion());
-    RotateJoint(Pose, NeckIndex, FRotator(Sit.Lean - Sit.Gaze, 0, 0).Quaternion());
+    RotateJoint(Pose, NeckIndex, FRotator(Sit.Lean - Sit.Gaze, 5.0 * BraceSign * Load, -1.2 * BraceSign * Load).Quaternion());
     for (int32 Side = 0; Side < 2; ++Side)
     {
         // Leave the soles loaded until the seat has taken most of the weight.
@@ -789,11 +800,30 @@ void UPillowStarsCompanionRig::ApplyEntrance(TArray<FTransform>& Pose)
         SolveLimb(Pose, Leg, FMath::Lerp(From.GetLocation(), To.GetLocation(), StepAdjust), Pole);
         RotateJoint(Pose, Leg.End, FQuat::Slerp(From.GetRotation(), To.GetRotation(), StepAdjust)
             * Pose[Leg.End].GetRotation().Inverse());
-        // Both hands counterbalance independently before returning to the lap.
+        // The free hand reaches forward for balance. The other checks the
+        // mattress beside her hip and returns over the skirt after contact.
         const FLimb& Arm = Arms[Side];
         const double Reach = Sit.Reach[Side];
         RotateJoint(Pose, Arm.Upper, FRotator(Sit.Lean * 0.72 + 9.0 * Reach, 0.0,
             (Side ? 1.0 : -1.0) * 6.0 * Reach).Quaternion());
+        if (Side == Step.BraceSide)
+        {
+            const double ReachBack = FMath::SmoothStep(0.04, 0.46, Step.Sit);
+            const double Release = FMath::SmoothStep(0.70, 1.0, Step.Sit);
+            const double Contact = FMath::SmoothStep(0.42, 0.68, Step.Sit);
+            const FVector Rest(5.5, BraceSign * 27.0, 7.0);
+            const FVector Aim = FMath::Lerp(Hip + FVector(-7.0, BraceSign * 27.0, -5.0), Rest, Contact);
+            const double Weight = ReachBack * (1.0 - Release);
+            const FVector Wrist = FMath::Lerp(Pose[Arm.End].GetLocation(), Aim, Weight)
+                + FVector(0, 0, 6.5 * FMath::Sin(PI * Release));
+            const FVector Elbow = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
+            SolveLimb(Pose, Arm, Wrist, FMath::Lerp(Elbow.GetSafeNormal(), FVector(-0.84, BraceSign * 0.58, 0.0), Weight));
+            if (Pose.IsValidIndex(Arm.Extension))
+            {
+                const FVector Fingers = (Pose[Arm.Extension].GetLocation() - Pose[Arm.End].GetLocation()).GetSafeNormal();
+                AimJoint(Pose, Arm.End, Arm.Extension, FMath::Lerp(Fingers, FVector(0.82, 0.41 * BraceSign, -0.37), Weight));
+            }
+        }
     }
 }
 
@@ -1087,16 +1117,30 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         if (Entrance && Pose.Num() == ReferencePose.Num())
         {
             ApplyWalkContacts(Pose, *Entrance);
-            // Look into a bend, with the ribcage following more slowly. The
-            // lower body continues to follow the path and its planted feet.
-            const double Lead = Entrance->TurnLead * Entrance->WalkBlend;
+            // Recover some of the shoulder travel lost in retargeting. Use
+            // the recorded wrist separation as the phase source so a short
+            // or interrupted stride cannot swing the arms on a separate clock.
+            const double Walking = Entrance->WalkBlend;
+            if (Walking > UE_KINDA_SMALL_NUMBER)
+            {
+                const double Swing = FMath::Clamp((Pose[Arms[0].End].GetLocation().X
+                    - Pose[Arms[1].End].GetLocation().X) * 0.5, -8.5, 8.5) * Walking;
+                RotateJoint(Pose, SpineIndex, FRotator(-3.9 * Walking, 0.36 * Swing, -0.18 * Swing).Quaternion());
+                RotateJoint(Pose, NeckIndex, FRotator(2.6 * Walking, -0.25 * Swing, 0.14 * Swing).Quaternion());
+                RotateJoint(Pose, Arms[0].Upper, FRotator(3.0 * Walking + 0.59 * Swing, 0, 0).Quaternion());
+                RotateJoint(Pose, Arms[1].Upper, FRotator(3.0 * Walking - 0.59 * Swing, 0, 0).Quaternion());
+            }
+            // Continue the look through braking and the pivot, even when
+            // the walking pose has already blended out.
+            const double Lead = Entrance->TurnLead;
             if (FMath::Abs(Lead) > 0.01)
             {
-                RotateJoint(Pose, ChestIndex, FRotator(0, 0.34 * Lead, -0.09 * Lead).Quaternion());
-                RotateJoint(Pose, NeckIndex, FRotator(0, 0.66 * Lead, 0).Quaternion());
+                RotateJoint(Pose, ChestIndex, FRotator(-0.10 * FMath::Abs(Lead), 0.33 * Lead, 0.08 * Lead).Quaternion());
+                RotateJoint(Pose, NeckIndex, FRotator(-0.22 * FMath::Abs(Lead), 0.67 * Lead, -0.045 * Lead).Quaternion());
             }
         }
         ApplyBedTransfer(Pose);
+        ApplyPosture(Pose);
         ApplyGesture(Pose);
         ApplyActivityPose(Pose);
         ApplyGesturePresets(Pose);
@@ -1429,7 +1473,7 @@ TOptional<FVector> UPillowStarsCompanion::SetDoorWalkFrame(const FTransform& Flo
     EntrancePose.bWalking = true;
     SetMotionFrame(NaturalWalk, static_cast<float>(FMath::Frac(Cycle) * NaturalWalk->GetPlayLength()));
     TargetWalkWeight = FMath::SmoothStep(0.04, 0.62, SpeedFraction);
-    TargetTurnLead = FMath::Clamp(UpcomingTurn * 0.55, -19.0, 19.0);
+    TargetTurnLead = FMath::Clamp(UpcomingTurn * 0.55, -24.0, 24.0);
     TargetTurnWeight = 0.0;
     EntranceStep = INDEX_NONE;
     EntrancePose.Floor = Floor;
@@ -1474,7 +1518,7 @@ void UPillowStarsCompanion::SettleWalkFeet()
 
 TOptional<FVector> UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight,
     double PeekAlpha, double WaveAlpha, const TOptional<FVector>& DoorHandle, bool bTurningInPlace,
-    const TOptional<FTransform>& AnticipatedFloor, bool bClosingDoor)
+    const TOptional<FTransform>& AnticipatedFloor, bool bClosingDoor, double RemainingTurn)
 {
     if ((!bEntering && !bStanding) || bArrivalSitting || !FloorPose.IsValid() || !FMath::IsFinite(TurnStep))
     {
@@ -1524,6 +1568,15 @@ TOptional<FVector> UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform&
         {
             const double Turn = FMath::FindDeltaAngleDegrees(EntrancePose.Floor.Rotator().Yaw, AnticipatedFloor->Rotator().Yaw);
             SwingFoot = bWasWalking && FMath::Abs(Turn) < 1.0 ? MotionRig->GetUnloadedWalkFoot(Floor) : (Turn < 0.0 ? 0 : 1);
+            if (!bClosingDoor && FMath::Abs(Turn) >= 1.0)
+            {
+                EntrancePose.BraceSide = Turn < 0.0 ? 0 : 1;
+                const double FootGap = (PlantedFeet[1] - PlantedFeet[0]) | Floor.GetUnitAxis(EAxis::X);
+                // A long final stride leaves one shoe behind the pelvis.
+                // Return that foot first instead of pivoting around a leg
+                // stretched across the back of the body.
+                if (bWasWalking && FMath::Abs(FootGap) > 13.0) { SwingFoot = FootGap < 0.0 ? 1 : 0; }
+            }
         }
         else if (!bFirst)
         {
@@ -1572,7 +1625,8 @@ TOptional<FVector> UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform&
     const double AirPhase = FMath::Clamp((Phase - LiftOff) / (TouchDown - LiftOff), 0.0, 1.0);
     const double Lift = FMath::Sin(PI * AirPhase);
     const double Moving = bTurningInPlace ? FMath::SmoothStep(0.0, 0.26, MotionWeight) : 0.0;
-    TargetFootLift[SwingFoot] = 3.9 * Lift * Moving;
+    const double StepLength = FVector::Dist2D(FootSwingStart, FootSwingEnd);
+    TargetFootLift[SwingFoot] = FMath::Lerp(1.5, 4.4, FMath::SmoothStep(1.5, 22.0, StepLength)) * Lift * Moving;
     TargetFootLift[Support] = 0.0;
     // A newly planted shoe must start its support phase fully on the floor.
     if (bNewStep && !bChangedMode)
@@ -1580,6 +1634,7 @@ TOptional<FVector> UPillowStarsCompanion::SetDoorEntranceFrame(const FTransform&
         EntrancePose.FootLift[Support] = 0.0;
     }
     TargetWalkWeight = 0.0;
+    TargetTurnLead = bTurningInPlace ? FMath::Clamp(RemainingTurn * 0.72, -25.0, 25.0) : 0.0;
     TargetTurnWeight = bTurningInPlace ? FMath::Clamp(MotionWeight, 0.0, 1.0) : 0.0;
     EntrancePose.Floor = Floor;
     EntrancePose.bTurning = bTurningInPlace;
@@ -1612,6 +1667,7 @@ void UPillowStarsCompanion::BeginArrivalSit(const FTransform& Seat, const FPillo
     bEntering = true;
     bStanding = false;
     bArrivalSitting = true;
+    TargetTurnLead = 0.0;
     EntrancePose.WalkBlend = TargetWalkWeight = 0.0;
     SegmentElapsed = 0.0f;
     SeatedPlacement = Seat;
@@ -1630,6 +1686,7 @@ void UPillowStarsCompanion::FinishEntranceStanding()
     SettleWalkFeet();
     bStanding = true;
     bEntering = false;
+    TargetTurnLead = 0.0;
     EntrancePose.DoorHandle.Reset();
     TargetWalkWeight = 0.0;
     TargetTurnWeight = 0.0;
@@ -1647,6 +1704,7 @@ void UPillowStarsCompanion::ResetEntrance()
     bStanding = false;
     EntranceStep = INDEX_NONE;
     SwingFoot = 0;
+    TargetTurnLead = 0.0;
     TargetWalkWeight = 0.0;
     TargetTurnWeight = 0.0;
     for (int32 Side = 0; Side < 2; ++Side)
@@ -2232,8 +2290,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds);
         EntrancePose.Elapsed += Step;
         EntrancePose.TurnWeight = FMath::FInterpConstantTo(EntrancePose.TurnWeight, TargetTurnWeight, Step, 4.4);
-        EntrancePose.TurnLead = FMath::FInterpTo(EntrancePose.TurnLead,
-            EntrancePose.bWalking ? TargetTurnLead : 0.0, Step, 6.5);
+        EntrancePose.TurnLead = FMath::FInterpTo(EntrancePose.TurnLead, TargetTurnLead, Step, 9.0);
         EntrancePose.WalkBlend = FMath::FInterpConstantTo(EntrancePose.WalkBlend, TargetWalkWeight, Step, 4.4);
         for (int32 Side = 0; Side < 2; ++Side)
         {

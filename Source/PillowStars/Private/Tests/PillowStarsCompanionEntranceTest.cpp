@@ -199,6 +199,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     double MinimumWidth = TNumericLimits<double>::Max();
     double MaximumHeadingJump = 0.0;
     double PriorHeading = Companion->GetComponentRotation().Yaw;
+    const FQuat FacingAtRest = Rig->GetBoneQuaternion(HeadBone);
+    double MaxHeadLead = 0.0;
     int32 TurnContacts = 0;
     for (int32 Frame = 0; Frame <= 126; ++Frame)
     {
@@ -208,7 +210,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         const auto HeadingAt = [](double Fraction) { return 104.0 * FMath::SmoothStep(0.0, 1.0, Fraction); };
         const FTransform Floor(FRotator(0.0, HeadingAt(Progress), 0.0), TurnCenter);
         const FTransform Plant(FRotator(0.0, HeadingAt(PlantProgress), 0.0), TurnCenter);
-        if (const TOptional<FVector> Contact = Companion->SetDoorEntranceFrame(Floor, LogicalStep, 0.42, 0.0, 0.0, {}, true, Plant))
+        if (const TOptional<FVector> Contact = Companion->SetDoorEntranceFrame(Floor, LogicalStep, 0.42, 0.0, 0.0,
+            {}, true, Plant, false, 104.0 - HeadingAt(Progress)))
         {
             TurnContacts += FMath::IsNearlyZero(Contact->Z);
         }
@@ -216,6 +219,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
         const FVector Between = Rig->GetBoneLocation(RightFoot) - Rig->GetBoneLocation(LeftFoot);
         MinimumWidth = FMath::Min(MinimumWidth, Between | Companion->GetRightVector());
         const double Heading = Companion->GetComponentRotation().Yaw;
+        const FQuat HeadDelta = Rig->GetBoneQuaternion(HeadBone) * FacingAtRest.Inverse();
+        MaxHeadLead = FMath::Max(MaxHeadLead, FMath::FindDeltaAngleDegrees(Heading, HeadDelta.Rotator().Yaw));
         MaximumHeadingJump = FMath::Max(MaximumHeadingJump, FMath::Abs(FMath::FindDeltaAngleDegrees(PriorHeading, Heading)));
         PriorHeading = Heading;
     }
@@ -224,6 +229,8 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     TestTrue(FString::Printf(TEXT("The turn has no heading snap (%.1f degrees max per frame)"), MaximumHeadingJump),
         MaximumHeadingJump < 4.5 && FMath::Abs(FMath::FindDeltaAngleDegrees(PriorHeading, 104.0)) < 4.0);
     TestEqual(TEXT("Each of the three turning steps emits one floor contact for audio"), TurnContacts, 3);
+    TestTrue(FString::Printf(TEXT("The gaze anticipates the pivot without twisting behind her (%.1f degrees)"), MaxHeadLead),
+        MaxHeadLead > 12.0 && MaxHeadLead < 34.0);
     TestTrue(TEXT("The standing rig keeps the bed mask through the walk and turn"), HasBedMask());
 
     Companion->FinishEntranceStanding();
@@ -242,7 +249,21 @@ bool FPillowStarsCompanionEntranceTest::RunTest(const FString& Parameters)
     Tick();
     TestTrue(TEXT("Beginning to sit preserves the displayed hips on the first frame"),
         Companion->IsEntering() && Rig->GetBoneLocation(Hips).Equals(BeforeSitHips, 1.5));
-    for (int32 Frame = 0; Frame < 84; ++Frame) { Tick(); }
+    bool bCheckedSeat = false;
+    double LargestRebound = 0.0;
+    double PreviousHip = Rig->GetBoneLocation(Hips).Z;
+    for (int32 Frame = 0; Frame < 84; ++Frame)
+    {
+        Tick();
+        const FVector Brace = Seat.InverseTransformPosition(Rig->GetBoneLocation(RightHand));
+        const FVector Balance = Seat.InverseTransformPosition(Rig->GetBoneLocation(LeftHand));
+        bCheckedSeat |= Brace.Y > 21.0 && Brace.Z > 2.0 && Brace.Z < 14.0 && Balance.X > Brace.X + 10.0;
+        const double Height = Rig->GetBoneLocation(Hips).Z;
+        LargestRebound = FMath::Max(LargestRebound, Height - PreviousHip);
+        PreviousHip = Height;
+    }
+    TestTrue(TEXT("One hand checks the bed edge while the other balances in front"), bCheckedSeat);
+    TestTrue(TEXT("Loading the seat does not bounce the hips back up"), LargestRebound < 0.1);
     TestTrue(TEXT("The arrival lands at the original seated anchor"), !Companion->IsEntering() && !Companion->IsStanding()
         && Companion->GetComponentLocation().Equals(Seat.GetLocation(), 0.01));
 

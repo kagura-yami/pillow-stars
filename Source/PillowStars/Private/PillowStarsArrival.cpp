@@ -33,7 +33,7 @@ constexpr double CloseCuePhase = PlantSeconds + ClosingReachSeconds + CloseSecon
 constexpr double WalkSpeed = 84.0;
 constexpr double WalkAcceleration = 150.0;
 constexpr double GreetingSeconds = 0.92;
-constexpr double TurnStepSeconds = 0.55;
+constexpr double TurnStepSeconds = 0.47;
 constexpr double MaxTurnStepDegrees = 38.0;
 constexpr double GreetingReach = 150.0;
 constexpr double GreetingHeadHeight = 150.0;
@@ -425,8 +425,16 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
             const FRotator Heading = FMath::RInterpConstantTo(Arrival.FloorPose.Rotator(), HeadingDirection.Rotation(), Step, 115.0);
             Arrival.FloorPose = FTransform(Heading, Next);
         }
+        double LookTurn = FMath::FindDeltaAngleDegrees(Arrival.FloorPose.Rotator().Yaw, Look.Rotation().Yaw);
+        if (!bCrossing && Arrival.Seat.IsSet() && !bBlocked)
+        {
+            // Find the seat on the last stride, before the shoes change heading.
+            const double ToSeat = FMath::FindDeltaAngleDegrees(Arrival.FloorPose.Rotator().Yaw, Arrival.Seat->Rotator().Yaw);
+            const double Anticipate = 1.0 - FMath::SmoothStep(4.0, 37.0, Remaining / Unit);
+            LookTurn = FMath::Lerp(LookTurn, FMath::Clamp(ToSeat, -46.0, 46.0), Anticipate);
+        }
         PlayArrivalFootstep(Companion->SetDoorWalkFrame(Arrival.FloorPose, (Arrival.Travel - Arrival.WalkStartTravel) / Unit,
-            Arrival.Speed / CornerSpeed, FMath::FindDeltaAngleDegrees(Arrival.FloorPose.Rotator().Yaw, Look.Rotation().Yaw)));
+            Arrival.Speed / CornerSpeed, LookTurn));
 
         if (Arrival.Travel >= StopAt - UE_SMALL_NUMBER)
         {
@@ -472,10 +480,16 @@ bool APillowStarsPawn::AdvanceGroundedTurn(double DeltaSeconds, double TargetYaw
     {
         return FRotator(0.0, Turn.StartYaw + Turn.Angle * StepPosition / Turn.Steps, 0.0);
     };
-    const double BodyStep = WholeStep + FMath::SmoothStep(0.0, 1.0, FMath::Clamp(Progress - WholeStep, 0.0, 1.0));
+    // Carry angular velocity across the intermediate foot plants. Only the
+    // first lift and last landing come to a full stop.
+    const double BodyStep = WholeStep + FMath::CubicInterp(0.0, WholeStep > 0.0 ? 0.94 : 0.0,
+        1.0, WholeStep + 1.0 < EndStep ? 0.94 : 0.0, FMath::Clamp(Progress - WholeStep, 0.0, 1.0));
     Arrival.FloorPose.SetRotation(RotationAt(BodyStep).Quaternion());
-    const FTransform FootTarget(RotationAt(WholeStep + 1.0), Arrival.FloorPose.GetLocation());
-    PlayArrivalFootstep(Companion->SetDoorEntranceFrame(Arrival.FloorPose, Step, 0.42, 0.0, 0.0, {}, true, FootTarget));
+    // Each landing slightly anticipates the next weight transfer.
+    const FTransform FootTarget(RotationAt(FMath::Min(WholeStep + 1.32, EndStep)), Arrival.FloorPose.GetLocation());
+    const double RemainingTurn = Turn.Angle * (EndStep - BodyStep) / Turn.Steps;
+    PlayArrivalFootstep(Companion->SetDoorEntranceFrame(Arrival.FloorPose, Step, 0.42, 0.0, 0.0, {}, true,
+        FootTarget, false, RemainingTurn));
     if (Turn.Time < EndTime)
     {
         return false;
