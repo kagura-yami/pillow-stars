@@ -894,6 +894,9 @@ def main():
     shoe_indices["right"] = shoes - shoe_indices["left"]
     reset(rig)
     rig_bounds = bounds_cm(probe_pose(rig, meshes, humanoid, 1, "Bind")["forward_lateral_height_m"])
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from BindCompanionDrape import bind_drape
+    bind_drape(rig, meshes)
     export_fbx(rig, meshes, output / "CompanionRig.fbx", False)
     if args.rig_only:
         return

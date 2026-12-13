@@ -2,6 +2,7 @@
 
 #include "PillowStarsGameMode.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsClothTrace.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
@@ -69,6 +70,13 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
         const FString Path = Directory / (FString(bProfile ? TEXT("ApproachProfile-") : TEXT("Approach-")) + Avatar);
+        FString Trace = TEXT("seconds,phase,travel_cm,yaw_deg,sit,floor_z,left_ankle_x,left_ankle_y,left_ankle_z,")
+            TEXT("right_ankle_x,right_ankle_y,right_ankle_z,hips_x,hips_y,hips_z,chest_x,chest_y,chest_z,head_x,head_y,head_z,")
+            TEXT("left_wrist_x,left_wrist_y,left_wrist_z,right_wrist_x,right_wrist_y,right_wrist_z,")
+            TEXT("left_knee_x,left_knee_y,left_knee_z,right_knee_x,right_knee_y,right_knee_z,")
+            TEXT("left_support,left_slip_cm,right_support,right_slip_cm,bed_z");
+        FPillowStarsClothTrace Cloth(*Rig);
+        if (!TestTrue(TEXT("Recorded approach bind transforms"), Cloth.Begin(Trace, Path, FrameCount))) { return true; }
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!TestTrue(TEXT("Open approach frame stream"), Frames.IsValid())) { return true; }
 
@@ -130,11 +138,6 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
         FReadSurfaceDataFlags Flags(RCM_UNorm);
         Flags.SetLinearToGamma(false);
         TArray<FColor> Pixels;
-        FString Trace = TEXT("seconds,phase,travel_cm,yaw_deg,sit,floor_z,left_ankle_x,left_ankle_y,left_ankle_z,")
-            TEXT("right_ankle_x,right_ankle_y,right_ankle_z,hips_x,hips_y,hips_z,chest_x,chest_y,chest_z,head_x,head_y,head_z,")
-            TEXT("left_wrist_x,left_wrist_y,left_wrist_z,right_wrist_x,right_wrist_y,right_wrist_z,")
-            TEXT("left_knee_x,left_knee_y,left_knee_z,right_knee_x,right_knee_y,right_knee_z,")
-            TEXT("left_support,left_slip_cm,right_support,right_slip_cm\n");
         bool bSawTurn = false, bSawSit = false, bInFrame = true;
         int32 StableFrames = 0;
         int32 Contacts[2]{};
@@ -189,7 +192,8 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
                 }
                 Trace += FString::Printf(TEXT(",%.4f,%.3f"), Weight, Slip);
             }
-            Trace += TEXT("\n");
+            Trace += FString::Printf(TEXT(",%.3f"), Seat.Z);
+            Cloth.AppendFrame(Trace);
             Capture->CaptureScene();
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
             if (Frame == Rate || Frame == FrameCount - 1)

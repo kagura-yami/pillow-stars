@@ -469,6 +469,9 @@ def main():
     rig, meshes, materials = import_avatar(args.avatar, args.output, canonical, bind, rig_only=args.rig_only)
     for bone in rig.pose.bones:
         bone.rotation_mode = "QUATERNION"
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from BindCompanionDrape import bind_drape
+    bind_drape(rig, meshes)
     export_fbx(rig, meshes, args.output / "CompanionRig.fbx", False)
     if args.rig_only:
         return

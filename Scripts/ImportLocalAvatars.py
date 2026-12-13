@@ -112,6 +112,7 @@ def import_avatar(avatar, *, rig_only=False):
         for key, points in clip_endpoints(mesh, clips).items():
             if any(math.dist(points[bone], previous) > .1 for bone, previous in endpoints[key].items()):
                 raise RuntimeError(f"{avatar} moved a motion endpoint at {key}")
+        save(skeleton)
         save(mesh)
         report_path = source / "ue-import.json"
         if report_path.exists():

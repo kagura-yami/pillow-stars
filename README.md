@@ -226,7 +226,17 @@ gh release view "v$Version" --json url,isDraft,assets
 
 接触验证用 `.\Scripts\CaptureContact.ps1 -EngineRoot $EngineRoot`，可加 `-Avatar Lime` 等参数切换角色。固定侧视机位依次回放贴脸、掌心从脸侧移到头顶、膝枕、快速靠近和撤离。蓝点为头显中心，橙点为掌心。测试直接输入碰撞位置，手势识别另由 `HandContact` 用例覆盖。额外加 `-Care` 可录制主动回蹭和膝枕抚摸，青色圆圈标出玩家头部的估计范围，中心点是头显位置。播放器中从第 2 秒看玩家停下后的回蹭，从第 6 秒看落手、轻抚和收手。14 秒视频与逐帧骨骼数据保存在 `Saved/DesktopReports`。
 
-裙摆验证用 `.\Scripts\CaptureCloth.ps1 -EngineRoot $EngineRoot`，加 `-Side` 可切到床侧机位，加 `-Avatar Chocolat` 可检查本地角色。16 秒回放依次覆盖床沿坐姿、膝枕、抬腿上床、仰卧和侧躺。`Saved/DesktopReports` 中的 MP4、逐帧世界空间骨骼变换和参考姿势 CSV 可用于对比衣料与腿、床面的间隙。运行时只调整有对应骨骼的衣摆，按骨段近似布料受力，极端姿势仍可能有细小穿插。
+维多利亚、Lime 和 Chocolat 的裙装由 [BindCompanionDrape.py](Scripts/BindCompanionDrape.py) 绑定到四圈共 64 根 `PS_Drape_*` 骨骼，顶部腰线随骨盆移动。旧版自用模型需要按上面的 `--rig-only` 步骤重新导出和导入，缺少完整布料骨骼时会跳过解算。Lime 的四条长飘带保留原骨骼，根部跟随裙侧的蝴蝶结。Eku 和 Chiffon 沿用各自的配饰处理。
+
+[布料解算器](Source/PillowStars/Private/PillowStarsDrape.cpp) 读取腿部最终姿态，在世界坐标中按最长 1/120 秒的子步推进重力和惯性。XPBD 约束控制经纬向拉伸、剪切和弯折。髋部与腿用渐缩胶囊体，床垫用带边界的碰撞盒。翻身时受压的褶皱会压平，离床后恢复。采用低分辨率布面驱动原网格，未做逐三角形自碰撞。快速动作或布料夹在身体和床沿之间时仍可能局部重叠。
+
+用 `.\Scripts\CaptureCloth.ps1 -EngineRoot $EngineRoot` 回放床沿坐姿、膝枕、抬腿上床、仰卧和翻身侧躺。加 `-Side` 可切换床侧机位，加 `-Avatar Chocolat` 可检查本地角色。用 `.\Scripts\CaptureApproach.ps1 -EngineRoot $EngineRoot -ProfileView` 检查行走、转身和落座。两者都在 `Saved/DesktopReports` 保存 MP4、逐帧世界空间骨骼变换和参考姿势 CSV。桌面用例 `PillowStars.Companion.DrapePhysics` 固定身体后撤掉支撑面，检查裙边分帧下落、横移滞后和静止收敛。
+
+用匹配的 FBX 和录制数据复查穿模。以下命令在 Blender 后台重算蒙皮，向每份录制数据旁写入 `-contacts.csv`，记录逐帧与腿相交的衣料三角形数和床面范围内最低的衣料顶点高度。只检查录制中带有完整权重的下身区域，不覆盖手臂、袖口或布料自身交叠。床面尺寸取自这两套固定测试场景。
+
+```powershell
+blender -b --factory-startup --python-exit-code 1 --python Scripts/CheckCompanionCloth.py -- Saved/VRMCompanion/Motion/CompanionRig.fbx Saved/DesktopChecks/Cloth-Victoria-Front.csv Saved/DesktopChecks/ApproachProfile-Victoria.csv
+```
 
 近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色。加 `-Faces` 逐秒预览 14 组表情及复位，加 `-Idle` 观察无指令时的坐姿，加 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、视线与胸腔角度、手腕及头部位置。个人角色预览仅保留在本地。
 

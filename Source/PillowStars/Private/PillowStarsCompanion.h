@@ -5,6 +5,8 @@
 #include "Math/Box.h"
 #include "PillowStarsBedOcclusion.h"
 #include "PillowStarsBodyPhysics.h"
+#include "PillowStarsDrape.h"
+#include "PillowStarsDrapeRibbon.h"
 #include "PillowStarsCompanionPose.h"
 #include "PillowStarsCompanion.generated.h"
 
@@ -107,7 +109,8 @@ public:
     void SetAuthoredMotionBounds(const FBox& LocalMotionBounds);
     virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
     void FindContactBones();
-    void ResetGarmentMotion();
+    void ResetGarmentMotion() { Drape.Reset(); Ribbon.Reset(); }
+    FPillowStarsBedOccluder GarmentBed;
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
     bool GetActivityHead(FVector& Head) const;
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
@@ -186,18 +189,9 @@ private:
     void ApplyNuzzle(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
-    enum class EPanel : uint8 { Front, Side, Back, Pleat, Belt };
-    struct FGarmentPanel
-    {
-        EPanel Kind;
-        int32 Side;
-        int32 Root, Middle, Tip;
-        double Follow;
-        FVector Previous = FVector::ZeroVector;
-        FVector Lag = FVector::ZeroVector;
-        bool bTracked = false;
-    };
-    TArray<FGarmentPanel> Garment;
+    FPillowStarsDrape Drape;
+    FPillowStarsDrapeRibbon Ribbon;
+    int32 Belt[3]{INDEX_NONE, INDEX_NONE, INDEX_NONE};
     void FindGarmentBones();
     void ApplyGarment(TArray<FTransform>& Pose, bool bAdvance);
 

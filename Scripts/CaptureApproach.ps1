@@ -39,16 +39,19 @@ $result = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
 $checks = Join-Path $root 'Saved\DesktopChecks'
 $raw = Join-Path $checks "$name.bgra"
 $trace = Join-Path $checks "$name.csv"
+$bind = Join-Path $checks "$name-bind.csv"
 $stream = Get-Item -LiteralPath $raw -ErrorAction SilentlyContinue
 $samples = Get-Item -LiteralPath $trace -ErrorAction SilentlyContinue
+$reference = Get-Item -LiteralPath $bind -ErrorAction SilentlyContinue
 if (!$stream -or !$samples -or $stream.LastWriteTime -lt $start -or $samples.LastWriteTime -lt $start -or
+    !$reference -or $reference.LastWriteTime -lt $start -or @(Import-Csv -LiteralPath $bind).Count -ne 1 -or
     $stream.Length -ne (270L * 1024 * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne 270) {
     throw "Incomplete approach capture. See $index."
 }
 
 # Preserve the video and matching joint samples even if a pose assertion failed.
 $video = Join-Path $report "$name.mp4"
-Copy-Item -LiteralPath $trace -Destination $report
+Copy-Item -LiteralPath $trace,$bind -Destination $report
 & ffmpeg -nostdin -v error -f rawvideo -pixel_format bgra -video_size 1024x640 -framerate 30 -i $raw -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart $video
 if ($LASTEXITCODE -ne 0) { throw "Encoding failed. Raw frames retained at $raw." }
 $frames = & ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 $video

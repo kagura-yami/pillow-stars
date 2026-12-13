@@ -817,7 +817,8 @@ void UPillowStarsCompanionRig::HoldBodyCollision()
 {
     // Hold the published pose but discard velocity samples across tracking gaps.
     BodyPhysics.ResetViewHistory();
-    for (FGarmentPanel& Panel : Garment) { Panel.bTracked = false; }
+    Drape.Hold();
+    Ribbon.Hold();
     bBodySolvePending = false;
 }
 
@@ -1689,6 +1690,7 @@ void UPillowStarsCompanion::SetBedOccluder(const FPillowStarsBedOccluder& Bed)
 {
     BedOccluder = Bed;
     BedOccluder.Outward = Bed.Outward.GetSafeNormal2D();
+    if (MotionRig) { MotionRig->GarmentBed = BedOccluder; }
     if (BedOccluder.IsValid())
     {
         UE_LOG(LogPillowStarsCompanion, Display, TEXT("Calibrated mattress mask."));

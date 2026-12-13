@@ -1,10 +1,10 @@
 #if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsClothTrace.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
-#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -88,30 +88,20 @@ bool FPillowStarsClothCapture::RunTest(const FString& Parameters)
     const auto Record = [this, Owner, Actor, Rig, Mattress, Cushion, Seat, Facing, Top, Bed, Avatar, bSide, Setup]()
     {
         Setup();
-        TArray<FName> Bones{TEXT("J_Bip_C_Hips"), TEXT("J_Bip_L_UpperLeg"), TEXT("J_Bip_R_UpperLeg"),
-            TEXT("J_Bip_L_LowerLeg"), TEXT("J_Bip_R_LowerLeg"), TEXT("J_Bip_L_Foot"), TEXT("J_Bip_R_Foot"),
-            TEXT("J_Bip_C_Spine"), TEXT("J_Bip_C_Chest")};
-        for (const FName& Bone : Bones)
-        {
-            if (!TestTrue(Bone.ToString(), Rig->GetBoneIndex(Bone) != INDEX_NONE)) { Owner->Destroy(); return true; }
-        }
-        const FReferenceSkeleton& Skeleton = Rig->GetSkeletalMeshAsset()->GetRefSkeleton();
-        for (int32 Index = 0; Index < Skeleton.GetNum(); ++Index)
-        {
-            const FName Bone = Skeleton.GetBoneName(Index);
-            const FString Name = Bone.ToString();
-            if (Name.Contains(TEXT("skirt")) || Name.Contains(TEXT("sailor_belt")) || Name.Contains(TEXT("Ribbon_Cardigan")))
-            {
-                Bones.Add(Bone);
-            }
-        }
-        const FVector Lap = FMath::Lerp(Rig->GetBoneLocation(Bones[1]), Rig->GetBoneLocation(Bones[3]), 0.64)
-            + FVector::UpVector * 16.0;
         const FVector Viewer = Seat + Facing * 190.0 + FVector::UpVector * 64.0;
         constexpr int32 Width = 960, Height = 720, Rate = 30, FrameCount = 16 * Rate;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
         const FString Path = Directory / (FString(TEXT("Cloth-")) + Avatar + (bSide ? TEXT("-Side") : TEXT("-Front")));
+        FString Trace = TEXT("seconds,phase,transition,dangle,lap,caress,bed_z");
+        FPillowStarsClothTrace Cloth(*Rig);
+        if (!TestTrue(TEXT("Recorded cloth bind transforms"), Cloth.Begin(Trace, Path, FrameCount)))
+        {
+            Owner->Destroy();
+            return true;
+        }
+        const FVector Lap = FMath::Lerp(Rig->GetBoneLocation(TEXT("J_Bip_L_UpperLeg")),
+            Rig->GetBoneLocation(TEXT("J_Bip_L_LowerLeg")), 0.64) + FVector::UpVector * 16.0;
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!TestTrue(TEXT("Open cloth stream"), Frames.IsValid())) { Owner->Destroy(); return true; }
         const FVector Focus = Top + FVector(0, -36, 16);
@@ -136,37 +126,6 @@ bool FPillowStarsClothCapture::RunTest(const FString& Parameters)
         FReadSurfaceDataFlags Flags(RCM_UNorm);
         Flags.SetLinearToGamma(false);
         TArray<FColor> Pixels;
-        FString Trace = TEXT("seconds,phase,transition,dangle,lap,caress,bed_z");
-        TArray<int32> Indices;
-        for (const FName& Bone : Bones)
-        {
-            Indices.Add(Rig->GetBoneIndex(Bone));
-            for (const auto* Suffix : {TEXT("x"), TEXT("y"), TEXT("z"), TEXT("qx"), TEXT("qy"), TEXT("qz"),
-                TEXT("qw"), TEXT("sx"), TEXT("sy"), TEXT("sz")})
-            {
-                Trace += FString::Printf(TEXT(",%s_%s"), *Bone.ToString(), Suffix);
-            }
-        }
-        Trace += TEXT("\n");
-        const auto Append = [](FString& Row, const FTransform& T)
-        {
-            const FVector P = T.GetLocation(), S = T.GetScale3D();
-            const FQuat Q = T.GetRotation();
-            Row += FString::Printf(TEXT(",%.4f,%.4f,%.4f,%.8f,%.8f,%.8f,%.8f,%.5f,%.5f,%.5f"),
-                P.X, P.Y, P.Z, Q.X, Q.Y, Q.Z, Q.W, S.X, S.Y, S.Z);
-        };
-        // Component-space bind transforms let offline skinning checks use UE's imported bone axes.
-        TArray<FTransform> Bind = Skeleton.GetRefBonePose();
-        for (int32 I = 0; I < Bind.Num(); ++I)
-        {
-            const int32 Parent = Skeleton.GetParentIndex(I);
-            if (Parent != INDEX_NONE) { Bind[I] = Bind[I] * Bind[Parent]; }
-        }
-        FString Reference = Trace + TEXT("0,bind,0,0,0,0,0");
-        for (int32 I : Indices) { Append(Reference, Bind[I]); }
-        TestTrue(TEXT("Saved bind transforms"), FFileHelper::SaveStringToFile(Reference + TEXT("\n"),
-            *(Path + TEXT("-bind.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
-        Trace.Reserve(FrameCount * Bones.Num() * 115);
         const FTransform Rest(FQuat::Identity, Top);
         bool bSawLap = false, bSawSupine = false;
         for (int32 Frame = 0; Frame < FrameCount; ++Frame)
@@ -189,8 +148,7 @@ bool FPillowStarsClothCapture::RunTest(const FString& Parameters)
                 : Rig->GetLapSupport() > 0.0 ? TEXT("lap") : TEXT("seat");
             Trace += FString::Printf(TEXT("%.4f,%s,%d,%.4f,%.4f,%.4f,%.2f"), Time, Phase, bMoving ? 1 : 0,
                 Rig->ActivityPose.Dangle, Rig->GetLapSupport(), Rig->GetCaressWeight(), Top.Z);
-            for (int32 I : Indices) { Append(Trace, Rig->GetBoneTransform(I)); }
-            Trace += TEXT("\n");
+            Cloth.AppendFrame(Trace);
             Capture->CaptureScene();
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
             if (Frame == Rate)

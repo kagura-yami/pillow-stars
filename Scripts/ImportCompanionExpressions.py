@@ -46,6 +46,7 @@ def main():
         if any(math.dist(points[bone], previous) > .1 for bone, previous in before[endpoint].items()):
             raise RuntimeError(f"The facial reimport moved the motion endpoint {endpoint}")
 
+    save(skeleton)
     save(rig)
     unreal.log(f"Companion face verified. {report['morph_targets']}; {len(before)} unchanged motion endpoints.")
 
