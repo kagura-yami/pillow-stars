@@ -113,9 +113,18 @@ $packageInfo = Get-Content -LiteralPath (Join-Path $binaries 'packageInfo.txt') 
 if (!$packageName -or $packageInfo[0] -cne $packageName -or $packageInfo[1] -ne $storeVersion -or $packageInfo[2] -cne $versionName) {
     throw "Unexpected Android package. Expected $packageName, build $storeVersion, $versionName."
 }
-$apk = Get-Item -LiteralPath (Join-Path $archive 'PillowStars-arm64.apk')
-$builtApk = Join-Path $binaries $apk.Name
-if (!$apk.Length -or (Get-FileHash -LiteralPath $apk.FullName).Hash -ne (Get-FileHash -LiteralPath $builtApk).Hash) {
+$builtApk = Join-Path $binaries 'PillowStars-arm64.apk'
+$builtHash = (Get-FileHash -LiteralPath $builtApk).Hash
+$candidates = @(Join-Path $archive 'PillowStars-arm64.apk')
+if ($IncludeLocalAvatars) {
+    # UAT can keep the cook-flavor directory in personal archives. Only
+    # accept the current build if an older copy exists in the other layout.
+    $candidates += Join-Path $archive 'Android_ASTC\PillowStars-arm64.apk'
+}
+$apk = $candidates | Where-Object {
+    (Test-Path -LiteralPath $_ -PathType Leaf) -and (Get-FileHash -LiteralPath $_).Hash -eq $builtHash
+} | Select-Object -First 1 | ForEach-Object { Get-Item -LiteralPath $_ }
+if (!$apk -or !$apk.Length) {
     throw "Archived APK differs from the $Target build at $builtApk."
 }
 $apk
