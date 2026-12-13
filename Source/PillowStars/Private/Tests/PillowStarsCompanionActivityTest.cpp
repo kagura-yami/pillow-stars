@@ -315,6 +315,9 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     Companion->Place(Seat, FVector::ForwardVector);
     const FPillowStarsBedOccluder EdgeMattress{FVector(-75.0, 0.0, 39.0), FVector::ForwardVector, FVector(85.0, 92.0, 11.0)};
     Companion->SetBedOccluder(EdgeMattress);
+    // The previous reading test leaves the room completely dark. Spontaneous
+    // social gestures resume only after the light comes back.
+    Companion->SetRoomBrightness(0.55f);
     Companion->SetAutonomous(true);
     Companion->SetActivityContext(EdgeMattress, false, 0.55f);
     Tick();

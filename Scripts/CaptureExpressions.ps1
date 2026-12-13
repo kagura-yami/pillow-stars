@@ -5,11 +5,13 @@ param(
     [ValidateSet('Victoria','Eku','Lime','Chiffon','Chocolat')]
     [string]$Avatar = 'Victoria',
     [switch]$Reading,
+    [switch]$Dialogue,
     [switch]$SkipBuild
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Reading -and $Avatar -ne 'Victoria') { throw 'The reading capture uses Victoria only.' }
+if ($Reading -and $Dialogue) { throw 'Choose either reading or dialogue for a recording.' }
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
 $editor = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
@@ -22,7 +24,7 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = if ($Reading) { "Reading-$Avatar" } else { "Expressions-$Avatar" }
+$name = if ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } else { "Expressions-$Avatar" }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -33,6 +35,7 @@ $arguments = @(
     ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
 )
 if ($Reading) { $arguments += '-PillowReading' }
+if ($Dialogue) { $arguments += '-PillowDialogue' }
 $start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
 $index = Join-Path $report 'index.json'

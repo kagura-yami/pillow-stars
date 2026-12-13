@@ -1,0 +1,121 @@
+#if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
+
+#include "PillowStarsCompanion.h"
+
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsCompanionAutonomyTest, "PillowStars.Companion.Autonomy",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowStarsCompanionAutonomyTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = nullptr;
+    for (const FWorldContext& Context : GEngine->GetWorldContexts())
+    {
+        if (Context.World() && Context.World()->IsGameWorld()) { World = Context.World(); break; }
+    }
+    if (!TestNotNull(TEXT("A game world is available"), World)) { return false; }
+    AActor* Owner = World->SpawnActor<AActor>();
+    UPillowStarsCompanion* Companion = NewObject<UPillowStarsCompanion>(Owner);
+    Owner->SetRootComponent(Companion);
+    Companion->RegisterComponent();
+    Companion->Build();
+    auto* Rig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
+    if (!TestNotNull(TEXT("The companion has an animated rig"), Rig))
+    {
+        Owner->Destroy();
+        return false;
+    }
+    const FVector Seat(0, 0, 50);
+    const FPillowStarsBedOccluder Bed{FVector(-75, 0, 39), FVector::ForwardVector, FVector(85, 92, 11)};
+    const auto Sit = [&]
+    {
+        Companion->Place(Seat, FVector::ForwardVector);
+        Companion->SetAutonomous(true);
+        Companion->SetRoomBrightness(0.85f);
+        Rig->RefreshBoneTransforms();
+    };
+    const auto Tick = [&](const FVector& Viewer)
+    {
+        Companion->Advance(0.05f, Viewer);
+        Rig->RefreshBoneTransforms();
+    };
+    Sit();
+    const FVector Near = Seat + FVector(64.0, 29.0, 70.0);
+    Companion->SetActivityContext(Bed, true, 0.0f);
+    for (int32 Frame = 0; Frame < 20; ++Frame) { Tick(Near); }
+    Companion->SetActivityContext(Bed, false, 0.0f);
+    for (int32 Frame = 0; Frame < 16; ++Frame) { Tick(Near); }
+    TestTrue(TEXT("Closing the panel in place does not fake a new approach or restart a kick"),
+        Rig->ActivityPose.Glance.IsNearlyZero(0.1) && Rig->ActivityPose.Dangle < 0.001);
+
+    double PeakMotion = 0.0;
+    for (int32 Frame = 0; Frame < 80; ++Frame)
+    {
+        Tick(Near);
+        PeakMotion = FMath::Max(PeakMotion, Rig->ActivityPose.Dangle);
+    }
+    Companion->SetActivityContext(Bed, false, 0.0f, true);
+    for (int32 Frame = 0; Frame < 28; ++Frame) { Tick(Near); }
+    TestTrue(TEXT("Listening settles the legs even when the panel is hidden"),
+        PeakMotion > 0.32 && PeakMotion <= 0.68 + UE_KINDA_SMALL_NUMBER && Rig->ActivityPose.Dangle < 0.002);
+
+    // Without an audience in reach, a stretch and a look around the room
+    // should be separated by real stillness. Check ranges rather than a random seed.
+    Sit();
+    Companion->SetActivityContext(Bed, false, 0.0f);
+    const FVector Far = Seat + FVector(310.0, 20.0, 70.0);
+    int32 LastAction = 0, Previous = 0, Count = 0, StillFrames = 0;
+    bool bAlternated = true, bNoAttentionSeeking = true;
+    for (int32 Frame = 0; Frame < 1500 && Count < 3; ++Frame)
+    {
+        Tick(Far);
+        bNoAttentionSeeking &= !Companion->ConsumeSeatInvitation() && Rig->GestureWave < 0.01
+            && Rig->ActivityPose.Invite < 0.01 && Rig->ActivityPose.Yawn == 0.0;
+        const int32 Action = Rig->GestureStretch > 0.1 ? 1 : (FMath::Abs(Rig->ActivityPose.Glance.Yaw) > 4.0 ? 2 : 0);
+        if (Action != 0 && Previous == 0)
+        {
+            bAlternated &= LastAction != Action && StillFrames >= 100;
+            LastAction = Action;
+            ++Count;
+        }
+        StillFrames = Action == 0 ? StillFrames + 1 : 0;
+        Previous = Action;
+    }
+    TestTrue(TEXT("Distant idle actions have pauses and do not repeat back to back"),
+        Count == 3 && bAlternated && bNoAttentionSeeking && Companion->GetComponentLocation().Equals(Seat, 0.01));
+
+    // Entering quiet mode mid-action should not make her inert to a direct command.
+    Companion->SetActivityContext(Bed, false, 0.0f, false, FVector::ForwardVector, EPillowCompanionRoutine::Quiet);
+    for (int32 Frame = 0; Frame < 45; ++Frame) { Tick(Far); }
+    TestTrue(TEXT("Quiet mode winds down a pending action and stops incidental motion"),
+        Rig->GestureStretch < 0.01 && Rig->ActivityPose.Glance.IsNearlyZero(0.1) && Rig->ActivityPose.Dangle < 0.001);
+    Companion->RequestGesture(EPillowCompanionGesture::Greet);
+    for (int32 Frame = 0; Frame < 15; ++Frame) { Tick(Far); }
+    TestTrue(TEXT("A direct greeting still works in quiet mode"), Rig->GestureWave > 0.8);
+
+    Sit();
+    Companion->SetActivityContext(Bed, false, 0.0f, false, FVector::ForwardVector);
+    const FVector LookingAway = Seat + FVector(130, 20, 75);
+    bool bNoOffer = true, bSettled = true;
+    EPillowCompanionRestCue Cue = EPillowCompanionRestCue::None;
+    for (int32 Frame = 0; Frame < 510 && Cue == EPillowCompanionRestCue::None; ++Frame)
+    {
+        Tick(LookingAway);
+        bNoOffer &= !Companion->ConsumeSeatInvitation() && Rig->ActivityPose.Invite < 0.01;
+        if (Frame > 440)
+        {
+            bSettled &= Rig->ActivityPose.Dangle < 0.01 && Rig->ActivityPose.Yawn == 0.0 && Rig->GestureStretch < 0.01;
+        }
+        Cue = Companion->ConsumeRestCue(true);
+    }
+    TestTrue(TEXT("No seat offer out of view and no kicking through a fitted-bed transfer cue"),
+        bNoOffer && bSettled && Cue == EPillowCompanionRestCue::ReadInBed);
+    Owner->Destroy();
+    return true;
+}
+
+#endif

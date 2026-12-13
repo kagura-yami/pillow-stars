@@ -1,4 +1,5 @@
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionDialogue.h"
 
 #include "Engine/SkeletalMesh.h"
 
@@ -28,12 +29,21 @@ void UPillowStarsCompanion::BindFaceControls()
 
 float UPillowStarsCompanion::AdvanceBlink(float Step)
 {
+    // Let the eyes finish reopening and hold the first look after waking.
+    // A pending double blink must not close them again halfway through.
+    if (ClosedEyes > 0.05f)
+    {
+        BlinkAge = 1.0f;
+        NextBlink = FMath::Max(NextBlink, 1.25f);
+        bSecondBlink = false;
+        return 0.0f;
+    }
     // Independent timing keeps a blink from repeating at the same point in every gesture.
     NextBlink -= Step;
     BlinkAge += Step;
     if (NextBlink <= 0.0f)
     {
-        if (ClosedEyes > 0.05f || ActiveGesture == EPillowCompanionGesture::Yawn
+        if (ActiveGesture == EPillowCompanionGesture::Yawn
             || ActiveGesture == EPillowCompanionGesture::Thanks || HandReactionAge < 0.65f)
         {
             NextBlink = 1.25f;
@@ -49,6 +59,116 @@ float UPillowStarsCompanion::AdvanceBlink(float Step)
     return FacePulse(BlinkAge, 0.0f, 0.08f, 0.14f, 0.28f);
 }
 
+void UPillowStarsCompanion::SetDialogueExpression(const UPillowStarsCompanionDialogue* Dialogue)
+{
+    // Read the bubble's clock. A reply can replace another reply, or a choice
+    // can time out, without a second timer drifting out of sync with the text.
+    if (!Dialogue || !Dialogue->IsVisible())
+    {
+        DialogueLine = EPillowCompanionLine::None;
+        if (!Dialogue) { DialogueFace = {}; }
+        return;
+    }
+    DialogueLine = Dialogue->GetLine();
+    DialogueTime = Dialogue->GetLineAge();
+}
+
+void UPillowStarsCompanion::AdvanceDialogueFace(float Step, bool bSleepFace)
+{
+    const EPillowCompanionLine Line = DialogueLine;
+    DialogueLine = EPillowCompanionLine::None;
+    if (bSleepFace || bEntering || Routine != EPillowCompanionRoutine::Normal || SessionVisibility < 0.93f)
+    {
+        DialogueFace = {};
+        return;
+    }
+
+    // Brief silent accents follow the phrasing of the Chinese bubbles. The
+    // gaps are intentional. A hand gesture mustn't separately animate the lips.
+    const auto Pulse = [Time = DialogueTime](float Start, float Peak, float Hold, float End)
+    {
+        return FacePulse(Time, Start, Peak, Hold, End);
+    };
+    FDialogueFace Goal;
+    switch (Line)
+    {
+    case EPillowCompanionLine::Listening:
+        Goal.Brow = 0.32f * Pulse(0.0f, 0.23f, 0.38f, 0.92f);
+        Goal.Smile = 0.19f * Pulse(0.15f, 0.56f, 0.93f, 1.60f);
+        break;
+    case EPillowCompanionLine::Greet:
+        Goal.Brow = 0.42f * Pulse(0.0f, 0.18f, 0.27f, 0.64f);
+        Goal.MouthA = 0.24f * Pulse(0.10f, 0.24f, 0.30f, 0.46f)
+            + 0.15f * Pulse(0.66f, 0.78f, 0.87f, 1.03f);
+        Goal.MouthO = 0.16f * Pulse(1.03f, 1.18f, 1.29f, 1.51f);
+        Goal.Smile = 0.49f * Pulse(0.08f, 0.45f, 1.48f, 2.15f);
+        Goal.Joy = 0.20f * Pulse(0.95f, 1.40f, 1.56f, 2.06f);
+        break;
+    case EPillowCompanionLine::Sit:
+        Goal.MouthA = 0.19f * Pulse(0.09f, 0.21f, 0.26f, 0.43f)
+            + 0.13f * Pulse(0.66f, 0.78f, 0.88f, 1.02f);
+        Goal.MouthO = 0.16f * Pulse(1.07f, 1.20f, 1.26f, 1.38f)
+            + 0.11f * Pulse(1.47f, 1.59f, 1.65f, 1.83f);
+        Goal.Smile = 0.37f * Pulse(0.05f, 0.44f, 1.56f, 2.28f);
+        Goal.Joy = 0.23f * Pulse(0.13f, 0.43f, 0.57f, 1.02f);
+        break;
+    case EPillowCompanionLine::LieDown:
+        // A closed-mouth "嗯" first, followed by a softer reply.
+        Goal.Relax = 0.34f * Pulse(0.01f, 0.27f, 0.39f, 0.82f);
+        Goal.MouthA = 0.15f * Pulse(0.68f, 0.93f, 1.10f, 1.30f);
+        Goal.MouthO = 0.10f * Pulse(1.29f, 1.42f, 1.51f, 1.76f);
+        Goal.Smile = 0.30f * Pulse(0.02f, 0.42f, 1.54f, 2.32f);
+        break;
+    case EPillowCompanionLine::ChangePose:
+        Goal.MouthO = 0.16f * Pulse(0.12f, 0.25f, 0.29f, 0.44f)
+            + 0.12f * Pulse(0.90f, 1.08f, 1.23f, 1.47f);
+        Goal.MouthA = 0.16f * Pulse(0.39f, 0.53f, 0.61f, 0.82f);
+        Goal.Relax = 0.25f * Pulse(0.58f, 1.08f, 1.41f, 2.19f);
+        Goal.Smile = 0.24f * Pulse(0.31f, 0.72f, 1.70f, 2.35f);
+        break;
+    case EPillowCompanionLine::Unavailable:
+        Goal.Brow = 0.37f * Pulse(0.05f, 0.34f, 0.62f, 1.28f);
+        Goal.MouthA = 0.12f * Pulse(0.21f, 0.32f, 0.37f, 0.50f)
+            + 0.13f * Pulse(0.90f, 1.05f, 1.20f, 1.33f);
+        Goal.MouthO = 0.11f * Pulse(0.54f, 0.66f, 0.72f, 0.84f)
+            + 0.13f * Pulse(1.54f, 1.72f, 1.80f, 1.97f);
+        break;
+    case EPillowCompanionLine::Invitation:
+        Goal.Brow = 0.35f * Pulse(0.06f, 0.29f, 0.46f, 0.78f);
+        Goal.MouthO = 0.19f * Pulse(0.11f, 0.30f, 0.47f, 0.63f);
+        Goal.MouthA = 0.15f * Pulse(0.71f, 0.86f, 0.93f, 1.07f)
+            + 0.21f * Pulse(1.18f, 1.33f, 1.45f, 1.72f);
+        Goal.Smile = 0.47f * Pulse(0.16f, 0.72f, 1.90f, 2.74f);
+        Goal.Joy = 0.24f * Pulse(1.05f, 1.53f, 1.75f, 2.32f);
+        break;
+    case EPillowCompanionLine::WindDown:
+        Goal.MouthA = 0.13f * Pulse(0.17f, 0.28f, 0.36f, 0.51f)
+            + 0.11f * Pulse(0.57f, 0.76f, 0.84f, 1.02f);
+        Goal.MouthO = 0.13f * Pulse(1.02f, 1.16f, 1.25f, 1.46f)
+            + 0.11f * Pulse(1.82f, 1.97f, 2.09f, 2.28f);
+        Goal.Smile = 0.25f * Pulse(0.26f, 0.95f, 2.33f, 3.08f);
+        Goal.Relax = 0.31f * Pulse(0.46f, 1.34f, 1.69f, 2.81f);
+        break;
+    default: break;
+    }
+
+    // Keep the hand reaction or yawn in control until it releases the mouth.
+    if (HandReactionAge < (bPettingReaction ? 0.9f : 0.34f) || MotionRig->ActivityPose.Yawn > 0.0)
+    {
+        Goal = {};
+    }
+    const auto Ease = [Step](float& Weight, float Target, float Rate)
+    {
+        Weight = FMath::FInterpConstantTo(Weight, Target, Step, Rate);
+    };
+    Ease(DialogueFace.MouthA, Goal.MouthA, 2.1f);
+    Ease(DialogueFace.MouthO, Goal.MouthO, 2.1f);
+    Ease(DialogueFace.Smile, Goal.Smile, 1.6f);
+    Ease(DialogueFace.Joy, Goal.Joy, 1.2f);
+    Ease(DialogueFace.Brow, Goal.Brow, 2.1f);
+    Ease(DialogueFace.Relax, Goal.Relax, 1.3f);
+}
+
 void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, float Blink, float TouchBlink)
 {
     const FPillowCompanionActivityPose& Pose = MotionRig->ActivityPose;
@@ -60,6 +180,7 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Awake = bSleepFace ? 0.0f : 1.0f - Sustained;
     const float Social = Routine == EPillowCompanionRoutine::Normal ? Awake : 0.0f;
     const float Poke = bPettingReaction ? 0.0f : FacePulse(HandReactionAge, 0.06f, 0.14f, 0.18f, 0.34f);
+    AdvanceDialogueFace(Step, bSleepFace);
 
     // The palm rises before the intake of breath. The lips round on release, then
     // settle before the head lowers. There is no speech or audio tied to this curve.
@@ -67,24 +188,23 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Exhale = Blend * FacePulse(Yawn, 0.49f, 0.65f, 0.68f, 0.83f);
     const float Close = Blend * FacePulse(Yawn, 0.25f, 0.40f, 0.60f, 0.79f);
     const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, Close));
-    const float MouthA = Social * (0.58f * Inhale + 0.16f * Wave * FacePulse(GestureTime, 0.20f, 0.42f, 0.54f, 0.83f));
-    const float MouthO = Social * (0.22f * Exhale + 0.13f * Poke
-        + 0.085f * Wave * FacePulse(GestureTime, 0.61f, 0.83f, 0.90f, 1.14f));
-    const float Smile = SmileWeight * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
+    const float MouthA = Social * FMath::Max(0.58f * Inhale, DialogueFace.MouthA);
+    const float MouthO = Social * FMath::Max(0.22f * Exhale + 0.13f * Poke, DialogueFace.MouthO);
+    const float Smile = FMath::Max(SmileWeight, DialogueFace.Smile) * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
 
     // Only one set of lids may close at once. The VRMs have different amounts of
     // eyelid displacement even for similarly named smile and sleepy expressions.
     const float Appreciation = Blend * FacePulse(Thanks, 0.18f, 0.38f, 0.53f, 0.79f);
-    const float Joy = Social * (1.0f - Lids) * FMath::Max3(0.90f * Appreciation, 0.12f * Wave,
-        static_cast<float>(Pose.Invite) * 0.16f);
+    const float PoseJoy = FMath::Max3(0.90f * Appreciation, 0.12f * Wave, static_cast<float>(Pose.Invite) * 0.16f);
+    const float Joy = Social * (1.0f - Lids) * FMath::Max(PoseJoy, DialogueFace.Joy);
     const float SoftLook = FMath::Max3(static_cast<float>(Pose.Reading) * 0.16f,
         static_cast<float>(Pose.Daydream) * 0.19f, static_cast<float>(MotionRig->GestureStretch) * 0.34f);
     const float Drowsy = Routine == EPillowCompanionRoutine::Drowsy ? 0.32f : 0.0f;
     RelaxWeight = FMath::FInterpTo(RelaxWeight, FMath::Max3(SoftLook, Drowsy, Inhale * 0.5f), Step, 4.5f);
-    const float Relax = Awake * FMath::Max(0.0f, 1.0f - Lids - Joy) * RelaxWeight;
+    const float Relax = Awake * FMath::Max(0.0f, 1.0f - Lids - Joy) * FMath::Max(RelaxWeight, DialogueFace.Relax);
     const float Curious = GlanceRemaining > 0.0f && !bLookingAtRoom ? 0.19f : 0.0f;
     BrowWeight = FMath::FInterpTo(BrowWeight, FMath::Max3(Curious, 0.27f * Wave, 0.52f * Poke), Step, 9.0f);
-    const float Brow = Social * BrowWeight * (1.0f - Joy);
+    const float Brow = Social * FMath::Max(BrowWeight, DialogueFace.Brow) * (1.0f - Joy);
 
     const float Values[] = {Lids, Smile, MouthA, MouthO, Joy, Relax, Brow};
     static_assert(UE_ARRAY_COUNT(Values) == UE_ARRAY_COUNT(ExpressionNames));

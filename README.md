@@ -189,11 +189,17 @@ gh release view "v$Version" --json url,isDraft,assets
 
 更新骨骼动画时，用 `blender -b --python Scripts/BakeCompanionMotion.py -- <VRM路径> Saved/VRMCompanion/Motion` 导出共享骨架和三段动画，然后用相同的 UE 命令行参数执行 `ImportCompanionMotion.py`。导入脚本检查材质、单位、朝向和片段接点。
 
+走路循环使用 [CMU 动捕库](https://mocap.cs.cmu.edu/) 的 `37_01`。走到床边后，角色按剩余距离减速，先转向再收步。落座时，髋部后移与下沉分别计时，头和两臂参与平衡。上床和翻身保留原有床沿支点、撑床手和左右床侧镜像，用真人躺下和翻身的节奏调整动画进度与肩胯转动。为重建这些曲线，从[来源说明](Content/CompanionCredits/ATTRIBUTION.txt)指定的版本取出 `16_33.bvh`、`143_18.bvh`、`111_12.bvh`、`111_21.bvh` 放入同一目录，运行 `blender -b -t 2 --python-exit-code 1 --python Scripts/BuildCompanionLibrary.py -- <目录>` 并重新编译。仓库已包含生成的曲线，普通构建无需下载 BVH。
+
+用 `.\Scripts\CaptureApproach.ps1 -EngineRoot $EngineRoot` 录制走近、转身和坐下，用 `-ProfileView` 检查侧面支撑。用 `.\Scripts\CaptureCompanion.ps1 -EngineRoot $EngineRoot` 和 `-OppositeSide` 分别检查两侧上床、翻身和入睡。
+
 个人角色从拥有使用授权的 VRM 0 文件导入。先生成维多利亚的参考骨架和动画，再运行 `blender -b --python Scripts/PrepareAvatarRig.py -- <VRM路径> Saved/AvatarRoster/Eku`。其余角色使用 `Lime`、`Chiffon`、`Chocolat` 作为输出目录，之后执行 `ImportLocalAvatars.py`。个人角色位于 Git 忽略的 `Content/PillowStars/LocalAvatars`，可以在编辑器中选择。
 
 只更新表情时，给对应的 Blender 导出命令加 `--rig-only`。内置角色用 UE 执行 `Scripts/ImportCompanionExpressions.py`。个人角色在已有完整导入的前提下，将当前进程的环境变量 `PILLOW_RIG_ONLY` 设为 `1`，再执行 `Scripts/ImportLocalAvatars.py`，结束后移除该变量。脚本复用骨架、材质和动画，并比对四段动画的首尾关节位置。五个 VRM 的表情按眼、眉、口拆分，运行时单独混合眨眼、微笑、A 和 O 口型、笑眼、放松与扬眉。新增控制项缺失时会跳过，旧角色仍能使用眨眼与微笑。
 
-近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色，用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、手腕及头部位置。个人角色预览仅保留在本地。
+对话气泡按倾听、招呼、坐起、躺下、换姿、暂时做不到、邀请和睡前安抚八种情境驱动眉眼与口型。表情由气泡的显示时间控制，保持无声，不使用麦克风。空闲时角色间歇晃腿、环顾和短暂看向玩家。邀请前会检查旁边是否有空位，以及玩家能否看到动作。对话、触碰和准备入睡时会收住闲暇动作。
+
+近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色，用 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、手腕及头部位置。个人角色预览仅保留在本地。
 
 使用 `BuildPico4.ps1 -IncludeLocalAvatars` 或 `BuildSpacePro.ps1 -IncludeLocalAvatars` 构建个人测试包。输出在 `Artifacts/Personal`。默认构建使用公开版的资源范围，并输出到 `Artifacts/Android`。两个构建入口共用 [BuildAndroid.ps1](Scripts/BuildAndroid.ps1)，按机型和模型范围分别准备独立的构建目录，归档后校验包名、版本和 APK 哈希。
 

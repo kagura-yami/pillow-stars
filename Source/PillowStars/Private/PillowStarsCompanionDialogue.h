@@ -14,6 +14,20 @@ enum class EPillowCompanionDirective : uint8
     Dismiss,
 };
 
+// Timings follow the authored replies, never the localized text or microphone.
+enum class EPillowCompanionLine : uint8
+{
+    None,
+    Listening,
+    Greet,
+    Sit,
+    LieDown,
+    ChangePose,
+    Unavailable,
+    Invitation,
+    WindDown,
+};
+
 UCLASS()
 class UPillowStarsCompanionDialogue final : public UWidgetComponent
 {
@@ -26,7 +40,9 @@ public:
     void Open(bool bStanding, EPillowCompanionPose Pose);
     void Dismiss();
     void Respond(EPillowCompanionDirective Command, bool bAccepted = true);
-    void Say(const FText& Message);
+    void Say(const FText& Message, EPillowCompanionLine Cue = EPillowCompanionLine::None);
+    EPillowCompanionLine GetLine() const { return Line; }
+    float GetLineAge() const { return LineAge; }
     void Advance(float DeltaSeconds, const FVector& WorldHead, const FVector& Viewer, bool bTrackingValid);
     bool HasChoices() const;
     bool IsConversing() const;
@@ -44,5 +60,7 @@ private:
     FText Reply;
     FVector HeadAnchor = FVector::ZeroVector;
     float RemainingSeconds = 0.0f;
+    EPillowCompanionLine Line = EPillowCompanionLine::None;
+    float LineAge = 0.0f;
     bool bAnchored = false;
 };

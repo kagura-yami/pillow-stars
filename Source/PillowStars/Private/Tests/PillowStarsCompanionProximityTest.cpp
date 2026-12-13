@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsMotionLibrary.h"
+#include "Animation/AnimSingleNodeInstance.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -428,8 +430,14 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         TestFalse(TEXT("A bed transition disables the contact targets"), Companion->GetHandContactTargets(RestHead, RestChest));
         TestTrue(TEXT("Replies keep their head anchor while touch is disabled"), Companion->GetActionAnchor(RestHead));
         AdvanceInFrames(54);
+        UAnimSingleNodeInstance* Clip = MotionRig->GetSingleNodeInstance();
+        if (!TestTrue(TEXT("Bed transfer has an active sequence"), Clip && Clip->GetLength() > 1.9f)) { return false; }
+        const auto AtTime = [Length = Clip->GetLength()](float Seconds)
+        {
+            return Length * PillowMotion::BedTransfer(Seconds / Length, true, false).ClipPhase;
+        };
         TestTrue(TEXT("The moving pose samples the clip and transfers onto the mattress"),
-            Companion->IsTransitioningPose() && FMath::IsNearlyEqual(MotionRig->GetPosition(), 1.8f, 0.01f)
+            Companion->IsTransitioningPose() && FMath::IsNearlyEqual(MotionRig->GetPosition(), AtTime(1.8f), 0.001f)
             && !Companion->GetComponentLocation().Equals(Seat) && !Companion->GetComponentLocation().Equals(Mattress.GetLocation()));
         const float TimeBeforeHitch = MotionRig->GetPosition();
         const FVector ShiftBeforeHitch = Companion->GetComponentLocation();
@@ -442,7 +450,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         const float MotionStep = MotionRig->GetPosition() - TimeBeforeHitch;
         const double WorldStep = FVector::Dist(Companion->GetComponentLocation(), ShiftBeforeHitch);
         TestTrue(FString::Printf(TEXT("The long frame advances %.3f s and shifts %.2f cm"), MotionStep, WorldStep),
-            FMath::IsNearlyEqual(MotionStep, 1.0f / 15.0f, 0.001f) && WorldStep < 3.0);
+            FMath::IsNearlyEqual(MotionStep, AtTime(1.8f + 1.0f / 15.0f) - AtTime(1.8f), 0.001f)
+            && MotionStep > 0.0f && MotionStep <= 1.0f / 15.0f && WorldStep < 3.0);
         AdvanceInFrames(114);
         TestTrue(TEXT("The back pose settles on the mattress and closes the eyes"), !Companion->IsTransitioningPose()
             && Companion->GetComponentLocation().Equals(Mattress.GetLocation())

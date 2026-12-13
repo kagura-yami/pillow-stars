@@ -63,15 +63,23 @@ FText Label(EPillowCompanionDirective Directive)
     }
 }
 
-FText Acknowledge(EPillowCompanionDirective Directive)
+struct FDialogueReply
 {
+    FText Text;
+    EPillowCompanionLine Cue;
+};
+
+FDialogueReply Acknowledge(EPillowCompanionDirective Directive, bool bAccepted)
+{
+    using ELine = EPillowCompanionLine;
+    if (!bAccepted) { return {LOCTEXT("UnavailableReply", "现在不方便这样做"), ELine::Unavailable}; }
     switch (Directive)
     {
-    case EPillowCompanionDirective::Sit: return LOCTEXT("SitReply", "好，陪你坐一会儿");
-    case EPillowCompanionDirective::LieDown: return LOCTEXT("LieDownReply", "嗯，一起躺会儿");
-    case EPillowCompanionDirective::ChangePose: return LOCTEXT("ChangePoseReply", "我换个舒服的姿势");
-    case EPillowCompanionDirective::Greet: return LOCTEXT("GreetReply", "嗨，晚上好");
-    default: return FText::GetEmpty();
+    case EPillowCompanionDirective::Sit: return {LOCTEXT("SitReply", "好，陪你坐一会儿"), ELine::Sit};
+    case EPillowCompanionDirective::LieDown: return {LOCTEXT("LieDownReply", "嗯，一起躺会儿"), ELine::LieDown};
+    case EPillowCompanionDirective::ChangePose: return {LOCTEXT("ChangePoseReply", "我换个舒服的姿势"), ELine::ChangePose};
+    case EPillowCompanionDirective::Greet: return {LOCTEXT("GreetReply", "嗨，晚上好"), ELine::Greet};
+    default: return {FText::GetEmpty(), ELine::None};
     }
 }
 }
@@ -163,6 +171,8 @@ void UPillowStarsCompanionDialogue::Open(bool bStanding, EPillowCompanionPose Po
     Display = bStanding ? EDisplay::Standing
         : (Pose == EPillowCompanionPose::Seated ? EDisplay::Seated : EDisplay::Reclining);
     RemainingSeconds = ChoiceTimeout;
+    Line = EPillowCompanionLine::Listening;
+    LineAge = 0.0f;
     Hovered = EPillowCompanionDirective::None;
     RequestRenderUpdate();
 }
@@ -170,6 +180,8 @@ void UPillowStarsCompanionDialogue::Open(bool bStanding, EPillowCompanionPose Po
 void UPillowStarsCompanionDialogue::Dismiss()
 {
     Display = EDisplay::Hidden;
+    Line = EPillowCompanionLine::None;
+    LineAge = 0.0f;
     Hovered = EPillowCompanionDirective::None;
     bAnchored = false;
     SetVisibility(false);
@@ -182,18 +194,23 @@ void UPillowStarsCompanionDialogue::Respond(EPillowCompanionDirective Command, b
         Dismiss();
         return;
     }
-    Reply = bAccepted ? Acknowledge(Command) : LOCTEXT("UnavailableReply", "现在不方便这样做");
+    const FDialogueReply Response = Acknowledge(Command, bAccepted);
+    Reply = Response.Text;
+    Line = Response.Cue;
+    LineAge = 0.0f;
     RemainingSeconds = 2.6f;
     Display = EDisplay::Reply;
     Hovered = EPillowCompanionDirective::None;
     RequestRenderUpdate();
 }
 
-void UPillowStarsCompanionDialogue::Say(const FText& Message)
+void UPillowStarsCompanionDialogue::Say(const FText& Message, EPillowCompanionLine Cue)
 {
     if (Display == EDisplay::Hidden && !Message.IsEmpty())
     {
         Reply = Message;
+        Line = Cue;
+        LineAge = 0.0f;
         RemainingSeconds = 3.4f;
         Display = EDisplay::Ambient;
         RequestRenderUpdate();
@@ -232,6 +249,8 @@ void UPillowStarsCompanionDialogue::Advance(float DeltaSeconds, const FVector& W
     {
         return;
     }
+    // Hover extends the choice timeout but must never replay a listening gesture.
+    LineAge += FMath::Max(DeltaSeconds, 0.0f);
     const bool bHasAnchor = bTrackingValid && !WorldHead.ContainsNaN() && !Viewer.ContainsNaN()
         && FVector::DistSquared(WorldHead, Viewer) >= FMath::Square(18.0);
     if (bHasAnchor && HasChoices() && Hovered != EPillowCompanionDirective::None)

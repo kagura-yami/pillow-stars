@@ -1,6 +1,7 @@
 #include "PillowStarsGameMode.h"
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsMotionLibrary.h"
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsEntranceDoor.h"
 #include "PillowStarsOS6Reality.h"
@@ -404,7 +405,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         const FVector Look = (LookAhead - Arrival.FloorPose.GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Facing);
         const double BendAngle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Look | Facing, -1.0, 1.0)));
         const double CornerSpeed = FMath::Lerp(WalkSpeed, 22.0, FMath::SmoothStep(12.0, 50.0, BendAngle));
-        const double BrakingSpeed = FMath::Sqrt(2.0 * WalkAcceleration * Remaining / Unit);
+        const double BrakingSpeed = PillowMotion::BrakingSpeed(Remaining / Unit, WalkSpeed);
         const double WishSpeed = FMath::Min(CornerSpeed, BrakingSpeed);
         Arrival.Speed = FMath::FInterpConstantTo(Arrival.Speed, WishSpeed, Step, WalkAcceleration);
 
@@ -425,7 +426,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
             Arrival.FloorPose = FTransform(Heading, Next);
         }
         PlayArrivalFootstep(Companion->SetDoorWalkFrame(Arrival.FloorPose, (Arrival.Travel - Arrival.WalkStartTravel) / Unit,
-            Arrival.Speed / CornerSpeed));
+            Arrival.Speed / CornerSpeed, FMath::FindDeltaAngleDegrees(Arrival.FloorPose.Rotator().Yaw, Look.Rotation().Yaw)));
 
         if (Arrival.Travel >= StopAt - UE_SMALL_NUMBER)
         {
@@ -526,6 +527,7 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
         || TimerDeadline - FPlatformTime::Seconds() > FPillowWindDown::LightStartSeconds);
     Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing,
         View->GetForwardVector(), Routine, bAllowSleepTurn);
+    Companion->SetDialogueExpression(bViewValid && !bEnding && !bPlacing ? CompanionDialogue.Get() : nullptr);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid);
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);
@@ -536,7 +538,8 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
         switch (Companion->ConsumeRestCue(bHasRestSurface))
         {
         case EPillowCompanionRestCue::WindDown:
-            CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "WindDown", "慢慢放松，我陪你"));
+            CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "WindDown", "慢慢放松，我陪你"),
+                EPillowCompanionLine::WindDown);
             break;
         case EPillowCompanionRestCue::LieOnSide:
             RequestCompanionPose(EPillowCompanionPose::Side);
@@ -547,7 +550,8 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
         default:
             if (bInvited && Routine == EPillowCompanionRoutine::Normal)
             {
-                CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "SeatInvitation", "坐我旁边吧"));
+                CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "SeatInvitation", "坐我旁边吧"),
+                    EPillowCompanionLine::Invitation);
             }
             break;
         }

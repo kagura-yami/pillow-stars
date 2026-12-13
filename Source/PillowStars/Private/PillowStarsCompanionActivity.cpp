@@ -21,6 +21,14 @@ constexpr float SleepAfterQuietSeconds = 12.0f;
 constexpr float DrowsySettleSeconds = 1.65f;
 constexpr float QuietPositionCm = 8.0f;
 constexpr float QuietHeadingDot = 0.966f;
+constexpr float SettleBeforeTransfer = 4.5f;
+
+FRotator GlanceDirection(const FTransform& Seat, const FVector& ToViewer)
+{
+    // Take one bearing, never chase the headset during a look.
+    const FRotator Target = Seat.InverseTransformVectorNoScale(ToViewer).Rotation();
+    return FRotator(FMath::Clamp(Target.Pitch, -9.0, 10.0), FMath::Clamp(Target.Yaw, -22.0, 22.0), 0.0);
+}
 
 float GestureDuration(EPillowCompanionGesture Gesture)
 {
@@ -100,6 +108,15 @@ bool UPillowStarsCompanion::ConsumeSeatInvitation()
 
 void UPillowStarsCompanion::ResetActivity()
 {
+    if (IdleRandom.GetInitialSeed() == 0)
+    {
+        IdleRandom.GenerateNewSeed();
+        SleepRandom.GenerateNewSeed();
+    }
+    LastIdleAction = EIdleAction::None;
+    YawnAfter = IdleRandom.FRandRange(13.3f, 14.2f);
+    LegMotionTime = -IdleRandom.FRandRange(0.85f, 1.85f);
+    LegMotionLength = LegMotionStrength = 0.0f;
     BedActivityTime = 0.0f;
     SleepStillTime = 0.0f;
     NextSleepTurn = SleepRandom.FRandRange(75.0f, 130.0f);
@@ -109,6 +126,7 @@ void UPillowStarsCompanion::ResetActivity()
     bDrowsyPoseChosen = false;
     BedAction = EPillowCompanionBedAction::None;
     SmileWeight = SmileTarget = 0.0f;
+    DialogueFace = {};
     RelaxWeight = BrowWeight = 0.0f;
     ThanksCooldown = YawnCooldown = 0.0f;
     BlinkAge = 1.0f;
@@ -116,7 +134,7 @@ void UPillowStarsCompanion::ResetActivity()
     bSecondBlink = false;
     ActiveGesture.Reset();
     GestureTime = 0.0f;
-    GestureCooldown = GestureRandom.FRandRange(14.0f, 22.0f);
+    GestureCooldown = IdleRandom.FRandRange(7.8f, 9.0f);
     ApproachGlanceCooldown = InvitationCooldown = GlanceRemaining = 0.0f;
     GlanceTarget = FRotator::ZeroRotator;
     bWasConversing = bUserNearby = bAnnounceSeatInvitation = bLookingAtRoom = false;
@@ -294,6 +312,83 @@ void UPillowStarsCompanion::AdvanceBedActivity(float DeltaSeconds)
     }
 }
 
+double UPillowStarsCompanion::AdvanceLegMotion(float Step, bool bCanDangle)
+{
+    // A negative clock is a pause. Interrupting a swing lets the leg settle
+    // and postpones the next one instead of resuming midway through a kick.
+    if (!bCanDangle)
+    {
+        LegMotionTime = FMath::Min(LegMotionTime, -1.2f);
+        return 0.0;
+    }
+    const float Previous = LegMotionTime;
+    LegMotionTime += Step;
+    if (LegMotionTime < 0.0f) { return 0.0; }
+    if (Previous < 0.0f)
+    {
+        LegMotionLength = IdleRandom.FRandRange(3.5f, 6.8f);
+        LegMotionStrength = IdleRandom.FRandRange(0.46f, 0.68f);
+    }
+    if (LegMotionTime >= LegMotionLength)
+    {
+        LegMotionTime = -IdleRandom.FRandRange(3.2f, 8.4f);
+        return 0.0;
+    }
+    const float Awake = FMath::Lerp(0.48f, 1.0f, FMath::SmoothStep(0.05f, 0.55f, RoomBrightness));
+    return LegMotionStrength * Awake * FMath::SmoothStep(0.0f, 0.9f, LegMotionTime)
+        * FMath::SmoothStep(0.0f, 1.35f, LegMotionLength - LegMotionTime);
+}
+
+void UPillowStarsCompanion::ChooseIdleAction(const FVector& Viewer, const FVector& ToViewer, double ViewerDistance, double Facing)
+{
+    const float Choice = IdleRandom.GetFraction();
+    GestureCooldown = IdleRandom.FRandRange(13.0f, 23.0f);
+    const bool bInFront = Facing > 0.25 && ViewerDistance >= 28.0;
+    const bool bCanPeek = bInFront && ViewerDistance < 145.0 && ApproachGlanceCooldown <= 0.0f;
+    const bool bWatching = ActivityViewDirection.IsNearlyZero() || (ActivityViewDirection | -ToViewer.GetSafeNormal()) > 0.38;
+    // An invitation needs a free spot, a viewer who can see the offer and
+    // enough room for the leaning arm. Never retry it on the next beat.
+    if (!bStanding && bInFront && bWatching && ViewerDistance > 64.0 && ViewerDistance < 175.0
+        && InvitationCooldown <= 0.0f && LastIdleAction != EIdleAction::Invite
+        && (Choice < 0.26f || LastIdleAction == EIdleAction::Peek || (!bCanPeek && LastIdleAction != EIdleAction::None)))
+    {
+        if (const TOptional<FVector> Spot = FindInvitationPoint(Viewer))
+        {
+            InvitationPoint = *Spot;
+            RequestGesture(EPillowCompanionGesture::Invite);
+            InvitationCooldown = IdleRandom.FRandRange(62.0f, 91.0f);
+            bAnnounceSeatInvitation = true;
+            LastIdleAction = EIdleAction::Invite;
+            return;
+        }
+    }
+    if (bCanPeek && LastIdleAction != EIdleAction::Peek && (Choice < 0.62f || LastIdleAction != EIdleAction::None))
+    {
+        GlanceTarget = GlanceDirection(GetComponentTransform(), ToViewer);
+        GlanceRemaining = IdleRandom.FRandRange(0.62f, 1.0f);
+        bLookingAtRoom = false;
+        LastIdleAction = EIdleAction::Peek;
+    }
+    else if (LastIdleAction != EIdleAction::LookAround
+        && (Choice < 0.68f || bStanding || LastIdleAction == EIdleAction::Stretch))
+    {
+        const double Side = IdleRandom.GetFraction() < 0.5f ? -1.0 : 1.0;
+        GlanceTarget = FRotator(IdleRandom.FRandRange(-4.0f, 5.0f), Side * IdleRandom.FRandRange(10.0f, 18.0f), Side);
+        GlanceRemaining = IdleRandom.FRandRange(1.0f, 1.65f);
+        bLookingAtRoom = true;
+        LastIdleAction = EIdleAction::LookAround;
+    }
+    else if (!bStanding && ViewerDistance > 64.0 && LastIdleAction != EIdleAction::Stretch)
+    {
+        RequestGesture(EPillowCompanionGesture::Stretch);
+        LastIdleAction = EIdleAction::Stretch;
+    }
+    else
+    {
+        LastIdleAction = EIdleAction::None;
+    }
+}
+
 void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& Viewer)
 {
     const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxActivityStep);
@@ -319,7 +414,6 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         }
     }
     FPillowCompanionActivityPose& Activity = MotionRig->ActivityPose;
-    Activity.Clock = ElapsedSeconds;
     Activity.Pillow = PillowOccluder;
     const bool bProneOnBed = CurrentPose == EPillowCompanionPose::Prone && !IsTransitioningPose();
     if (!IsTransitioningPose())
@@ -332,19 +426,25 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bAvailable = !bEntering && !bResting && !IsTransitioningPose() && BedAction == EPillowCompanionBedAction::None;
     const bool bSeated = bAvailable && !bStanding && CurrentPose == EPillowCompanionPose::Seated;
     const double WindDown = RoomBrightness <= DimBedtime ? FMath::SmoothStep(4.0f, 12.0f, QuietTime) : 0.0;
-    const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuiet;
+    const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuiet && !bContact;
+    // Settle before the transfer cue. A missing bed must not freeze her indefinitely.
+    const bool bPreparingForBed = bSeated && (bReclineRequested
+        || (QuietTime >= ReclineAt - SettleBeforeTransfer && QuietTime < ReclineAt + MaxQuietSampleSeconds));
     YawnCooldown = FMath::Max(0.0f, YawnCooldown - QuietStep);
     ThanksCooldown = FMath::Max(0.0f, ThanksCooldown - QuietStep);
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
     const bool bCanAttend = bAvailable && bAutonomous && !bPettingNow && ((!bQuiet && !bUserInteracting) || bConversing);
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
     FVector Head;
-    const bool bHasHead = bCanAttend && GetActionAnchor(Head);
+    // Track actual proximity during interaction too. Putting down the panel
+    // or ending a stroke at the same location is not a second approach.
+    const bool bHasHead = bAvailable && bAutonomous && GetActionAnchor(Head);
     const FVector ToViewer = bHasHead ? Viewer - Head : FVector::ZeroVector;
     const double ViewerDistance = bHasHead ? ToViewer.Length() / Unit : 0.0;
     const double Facing = bHasHead ? ToViewer.GetSafeNormal2D() | GetForwardVector() : 0.0;
-    const bool bCanGlanceAtViewer = bHasHead && ViewerDistance >= 28.0;
-    const bool bNearby = bCanGlanceAtViewer && Facing >= (bUserNearby ? 0.12 : 0.24) && ViewerDistance < (bUserNearby ? 115.0 : 92.0);
+    const bool bCanGlanceAtViewer = bCanAttend && bHasHead && ViewerDistance >= 28.0;
+    const bool bNearby = bHasHead && ViewerDistance >= 28.0
+        && Facing >= (bUserNearby ? 0.12 : 0.24) && ViewerDistance < (bUserNearby ? 115.0 : 92.0);
     const bool bJustApproached = bNearby && !bUserNearby;
     const bool bJustAddressed = bConversing && !bWasConversing;
     bUserNearby = bNearby;
@@ -352,13 +452,11 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
 
     const auto BeginGlance = [&](float Seconds)
     {
-        // Capture one direction at the start of the glance rather than tracking every head movement.
-        const FRotator Target = GetComponentTransform().InverseTransformVectorNoScale(ToViewer).Rotation();
-        GlanceTarget = FRotator(FMath::Clamp(Target.Pitch, -9.0, 10.0), FMath::Clamp(Target.Yaw, -22.0, 22.0), 0.0);
+        GlanceTarget = GlanceDirection(GetComponentTransform(), ToViewer);
         GlanceRemaining = Seconds;
         bLookingAtRoom = false;
     };
-    const bool bCanHoldGlance = bLookingAtRoom ? bIdle && !bPettingNow : bCanGlanceAtViewer;
+    const bool bCanHoldGlance = bLookingAtRoom ? bIdle && !ActiveGesture : bCanGlanceAtViewer;
     GlanceRemaining = bCanHoldGlance ? FMath::Max(0.0f, GlanceRemaining - Step) : 0.0f;
     ApproachGlanceCooldown = FMath::Max(0.0f, ApproachGlanceCooldown - Step);
     const bool bAddressInView = bCanGlanceAtViewer && ViewerDistance < 240.0 && Facing > -0.16;
@@ -367,70 +465,48 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     {
         BeginGlance(1.8f);
     }
-    else if (bIdle && bJustApproached && ApproachGlanceCooldown <= 0.0f)
+    else if (bIdle && !ActiveGesture && bJustApproached && ApproachGlanceCooldown <= 0.0f)
     {
         BeginGlance(1.05f);
         ApproachGlanceCooldown = 10.0f;
     }
 
-    if (bIdle)
+    if (bIdle && !bPreparingForBed)
     {
         InvitationCooldown = FMath::Max(0.0f, InvitationCooldown - Step);
-        if (bSeated && !ActiveGesture && !bContact && GlanceRemaining <= 0.0f && YawnCooldown <= 0.0f
-            && QuietTime >= 13.0f && QuietTime < ReclineAt - 4.0f)
+        // Give the dim-room wind-down line time to finish before the yawn.
+        const float YawnAt = RoomBrightness <= DimBedtime ? FMath::Max(YawnAfter, WindDownCueAt + 3.5f) : YawnAfter;
+        // Don't squeeze a long stretch or two seat pats into the gap before yawning.
+        // In a bright room, give someone time to respond to an invitation
+        // instead of yawning in their face as soon as the bubble fades.
+        const bool bAwaitingGuest = LastIdleAction == EIdleAction::Invite && InvitationCooldown > 40.0f
+            && RoomBrightness > DimBedtime;
+        const bool bYawnPending = bSeated && !bAwaitingGuest && YawnCooldown <= 0.0f && QuietTime >= YawnAt - 4.25f
+            && QuietTime < ReclineAt - SettleBeforeTransfer;
+        if (bYawnPending && !ActiveGesture && GlanceRemaining <= 0.0f && QuietTime >= YawnAt)
         {
-            // Leave time to return the hand to the lap before the bed transfer.
             RequestGesture(EPillowCompanionGesture::Yawn);
+            YawnAfter = IdleRandom.FRandRange(13.3f, 14.2f);
         }
-        else if (!ActiveGesture && !bPettingNow)
+        else if (!bYawnPending && !ActiveGesture && bHasHead && WindDown < 0.45 && RoomBrightness > 0.05f)
         {
             GestureCooldown -= Step;
-            if (GestureCooldown <= 0.0f)
+            if (GestureCooldown <= 0.0f && GlanceRemaining <= 0.0f)
             {
-                GestureCooldown = GestureRandom.FRandRange(15.0f, 26.0f);
-                const float Choice = GestureRandom.GetFraction();
-                if (Choice < 0.42f && GlanceRemaining <= 0.0f)
-                {
-                    if (bCanGlanceAtViewer && ViewerDistance < 145.0 && Facing > 0.25)
-                    {
-                        BeginGlance(GestureRandom.FRandRange(0.65f, 1.05f));
-                    }
-                    else if (bSeated && WindDown < 0.65)
-                    {
-                        // An occasional glance around the room uses the seat's local axes, independent of head tracking.
-                        const double Sign = Choice < 0.21f ? -1.0 : 1.0;
-                        GlanceTarget = FRotator(4.0, Sign * 18.0, Sign * 1.2);
-                        GlanceRemaining = 1.35f;
-                        bLookingAtRoom = true;
-                    }
-                }
-                else if (bSeated && Choice >= 0.42f && WindDown < 0.65)
-                {
-                    const TOptional<FVector> Seat = Choice < 0.60f && Facing > 0.25 && ViewerDistance < 175.0
-                        && InvitationCooldown <= 0.0f ? FindInvitationPoint(Viewer) : TOptional<FVector>{};
-                    if (Seat)
-                    {
-                        InvitationPoint = *Seat;
-                        RequestGesture(EPillowCompanionGesture::Invite);
-                        InvitationCooldown = 55.0f;
-                        bAnnounceSeatInvitation = true;
-                    }
-                    else
-                    {
-                        RequestGesture(EPillowCompanionGesture::Stretch);
-                    }
-                }
+                ChooseIdleAction(Viewer, ToViewer, ViewerDistance, Facing);
             }
         }
     }
-    else if (!bAvailable || (bQuiet && (ActiveGesture == EPillowCompanionGesture::Thanks
-        || ActiveGesture == EPillowCompanionGesture::Yawn)))
+    else if (!bAvailable || (bQuiet && ActiveGesture != EPillowCompanionGesture::Greet)
+        || ((bConversing || bUserInteracting || bContact) && (ActiveGesture == EPillowCompanionGesture::Invite
+            || ActiveGesture == EPillowCompanionGesture::Stretch || ActiveGesture == EPillowCompanionGesture::Yawn)))
     {
         ActiveGesture.Reset();
+        bAnnounceSeatInvitation = false;
     }
 
     Activity.Glance = FMath::RInterpTo(Activity.Glance, GlanceRemaining > 0.0f ? GlanceTarget : FRotator::ZeroRotator,
-        Step, 10.0f);
+        Step, bLookingAtRoom ? 4.6f : 7.4f);
     float Envelope = 0.0f;
     if (ActiveGesture)
     {
@@ -465,9 +541,15 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     Activity.InvitePoint = InvitationPoint;
     Activity.Invite = bSeated && ActiveGesture == EPillowCompanionGesture::Invite
         ? Envelope : FMath::FInterpConstantTo(Activity.Invite, 0.0, Step, 3.1);
-    const bool bCanDangle = bSeated && bAutonomous && !bUserInteracting && !bQuiet && !bYawning && !bThanking;
-    Activity.Dangle = FMath::FInterpTo(Activity.Dangle, bCanDangle ? FMath::Lerp(0.68, 0.24, WindDown) : 0.0, Step, 3.5);
-    Activity.Daydream = FMath::FInterpTo(Activity.Daydream, !bDrowsy && bAutonomous && BedAction == EPillowCompanionBedAction::Daydream ? 1.0 : 0.0, Step, 4.0);
+    const bool bCanDangle = bSeated && bIdle && !ActiveGesture && !bPreparingForBed && WindDown < 0.9;
+    const double LegStrength = AdvanceLegMotion(Step, bCanDangle) * (1.0 - WindDown);
+    Activity.Dangle = FMath::FInterpTo(Activity.Dangle, LegStrength, Step, 4.5);
+    // Integrate the speed instead of rescaling elapsed time when the mood changes.
+    Activity.Clock += Step * (bSeated ? 0.68 + 0.5 * LegMotionStrength : 1.0);
+    const bool bDaydreaming = bAutonomous && !bQuiet && !bConversing && !bUserInteracting && !bContact
+        && BedAction == EPillowCompanionBedAction::Daydream;
+    const double Daydream = bDaydreaming ? 1.0 - 0.85 * FMath::SmoothStep(3.0f, SleepAfterQuietSeconds, QuietTime) : 0.0;
+    Activity.Daydream = FMath::FInterpTo(Activity.Daydream, Daydream, Step, 4.0);
     // Ease the hands down before rolling onto the pillow.
     Activity.Reading = bDrowsy && bProneOnBed ? FMath::FInterpConstantTo(Activity.Reading, 0.0, Step, 0.85)
         : FMath::FInterpTo(Activity.Reading, BedAction == EPillowCompanionBedAction::Read ? 1.0 : 0.0, Step, 6.0);

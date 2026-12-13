@@ -121,6 +121,7 @@ protected:
 
 private:
     friend struct FPillowStarsPanelTestAccess;
+    friend class FPillowStarsApproachCapture;
 
     enum class ESummonRequest : uint8 { None, Bedside, Doorway };
 

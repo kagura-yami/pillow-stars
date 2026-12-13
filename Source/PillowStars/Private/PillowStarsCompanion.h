@@ -13,6 +13,8 @@ class UAnimSequence;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UPillowStarsCompanionProps;
+class UPillowStarsCompanionDialogue;
+enum class EPillowCompanionLine : uint8;
 
 enum class EPillowCompanionGesture : uint8
 {
@@ -82,6 +84,7 @@ struct FPillowCompanionEntrancePose
     double TurnWeight = 0.0;
     double WalkBlend = 0.0;
     double WalkCycle = 0.0;
+    double TurnLead = 0.0;
     double Peek = 0.0;
     double Wave = 0.0;
     double Sit = 0.0;
@@ -122,6 +125,7 @@ public:
     double GesturePhase = 0.0;
     float ChestBreath = 0.0f;
     double BedMirror = 0.0;
+    double BedShoulderLead = 0.0;
     double BraceWeight = 0.0;
     FVector BraceTarget = FVector::ZeroVector;
     FPillowCompanionActivityPose ActivityPose;
@@ -218,12 +222,14 @@ public:
     TOptional<FVector> SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
         double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
         const TOptional<FTransform>& AnticipatedFloor = {}, bool bClosingDoor = false);
-    TOptional<FVector> SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction);
+    TOptional<FVector> SetDoorWalkFrame(const FTransform& FloorPose, double TravelCm, double SpeedFraction,
+        double UpcomingTurn = 0.0);
     void BeginArrivalSit(const FTransform& Seat, const FPillowStarsBedOccluder& Bed);
     void FinishEntranceStanding();
     bool IsEntering() const { return bEntering; }
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
+    void SetDialogueExpression(const UPillowStarsCompanionDialogue* Dialogue);
     void SetActivityContext(const FPillowStarsBedOccluder& Mattress, bool bUserInteracting, float Volume,
         bool bConversing = false, const FVector& ViewDirection = FVector::ZeroVector,
         EPillowCompanionRoutine InRoutine = EPillowCompanionRoutine::Normal, bool bAllowSleepTurn = true);
@@ -269,10 +275,13 @@ private:
     void StartPoseTransition();
     void AdvancePoseTransition(float DeltaSeconds);
     void AdvanceGestures(float DeltaSeconds, const FVector& Viewer);
+    double AdvanceLegMotion(float Step, bool bCanDangle);
+    void ChooseIdleAction(const FVector& Viewer, const FVector& ToViewer, double ViewerDistance, double Facing);
     void AdvanceQuietTime(float DeltaSeconds, const FVector& Viewer, bool bInterrupted);
     void AdvanceBedActivity(float DeltaSeconds);
     void UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink);
     void BindFaceControls();
+    void AdvanceDialogueFace(float Step, bool bSleepFace);
     void UpdateFaceControls(float Step, bool bSleepFace, float Blink, float TouchBlink);
     float AdvanceBlink(float Step);
     void ResetActivity();
@@ -321,6 +330,7 @@ private:
     FPillowCompanionEntrancePose EntrancePose;
     double TargetFootLift[2]{};
     double TargetWalkWeight = 0.0;
+    double TargetTurnLead = 0.0;
     double TargetTurnWeight = 0.0;
     FVector FootSwingStart = FVector::ZeroVector;
     FVector FootSwingEnd = FVector::ZeroVector;
@@ -329,6 +339,13 @@ private:
     FVector PlantedFeet[2]{};
     FQuat PlantedFootYaw[2]{FQuat::Identity, FQuat::Identity};
     FRandomStream GestureRandom{60219};
+    enum class EIdleAction : uint8 { None, Peek, LookAround, Invite, Stretch };
+    EIdleAction LastIdleAction = EIdleAction::None;
+    FRandomStream IdleRandom{0};
+    float YawnAfter = 13.0f;
+    float LegMotionTime = 0.0f;
+    float LegMotionLength = 0.0f;
+    float LegMotionStrength = 0.0f;
     FRandomStream SleepRandom{89621};
     FRandomStream ExpressionRandom{31081};
     float NextBlink = 4.6f;
@@ -361,6 +378,18 @@ private:
         bool bSupported = false;
     };
     FFaceControl FaceControls[7];
+    struct FDialogueFace
+    {
+        float MouthA = 0.0f;
+        float MouthO = 0.0f;
+        float Smile = 0.0f;
+        float Joy = 0.0f;
+        float Brow = 0.0f;
+        float Relax = 0.0f;
+    };
+    FDialogueFace DialogueFace;
+    EPillowCompanionLine DialogueLine{};
+    float DialogueTime = 0.0f;
     float RelaxWeight = 0.0f;
     float BrowWeight = 0.0f;
     EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;

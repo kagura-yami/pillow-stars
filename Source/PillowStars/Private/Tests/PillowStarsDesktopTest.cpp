@@ -1683,6 +1683,8 @@ struct FPillowStarsPanelTestAccess
         FString Avatar = TEXT("Victoria");
         FParse::Value(FCommandLine::Get(), TEXT("PillowExpressionAvatar="), Avatar);
         const bool bReading = FParse::Param(FCommandLine::Get(), TEXT("PillowReading"));
+        const bool bDialogue = FParse::Param(FCommandLine::Get(), TEXT("PillowDialogue"));
+        const bool bTouch = !bReading && !bDialogue;
         if (bReading && !Test.TestTrue(TEXT("The reading fixture uses Victoria"), Avatar == TEXT("Victoria"))) { return; }
         static const TMap<FString, EPillowControl> Choices{
             {TEXT("Victoria"), EPillowControl::AvatarVictoria}, {TEXT("Eku"), EPillowControl::AvatarEku},
@@ -1712,7 +1714,8 @@ struct FPillowStarsPanelTestAccess
         constexpr int32 Width = 960, Height = 640, Rate = 20, FrameCount = 14 * Rate;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
-        const FString Path = Directory / (FString(bReading ? TEXT("Reading-") : TEXT("Expressions-")) + Avatar);
+        const FString Path = Directory / (FString(bReading ? TEXT("Reading-") :
+            (bDialogue ? TEXT("Dialogue-") : TEXT("Expressions-"))) + Avatar);
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!Test.TestTrue(TEXT("Open portrait stream"), Frames.IsValid())) { return; }
 
@@ -1722,7 +1725,7 @@ struct FPillowStarsPanelTestAccess
         const FTransform Seated = Actor->GetComponentTransform();
         Actor->SetAutonomous(true);
         Actor->SetActivityContext({}, false, 0.5f, false, (Seat - Eye).GetSafeNormal());
-        FVector Focus = Seated.TransformPosition(FVector(8, 0, 52));
+        FVector Focus = Seated.TransformPosition(FVector(8, 0, bDialogue ? 64 : 52));
         UStaticMeshComponent* Book = nullptr;
         UStaticMeshComponent* Mattress = nullptr;
         if (bReading)
@@ -1781,7 +1784,8 @@ struct FPillowStarsPanelTestAccess
         Capture->TextureTarget->InitCustomFormat(Width, Height, PF_B8G8R8A8, false);
         Capture->TextureTarget->UpdateResourceImmediate(true);
         Capture->SetWorldLocationAndRotation(Eye, (Focus - Eye).Rotation());
-        Capture->FOVAngle = bReading ? 35.0f : 56.0f;
+        Capture->FOVAngle = bReading ? 35.0f : (bDialogue ? 36.0f : 56.0f);
+        if (bDialogue) { Capture->HiddenComponents.Add(Pawn.CompanionDialogue.Get()); }
         Capture->RegisterComponentWithWorld(Player.GetWorld());
         auto* Target = Capture->TextureTarget->GameThread_GetRenderTargetResource();
         FReadSurfaceDataFlags Flags(RCM_UNorm);
@@ -1801,17 +1805,29 @@ struct FPillowStarsPanelTestAccess
         bool bBookVisible = true;
         bool bFirstPage = false;
         bool bSecondPage = false;
+        bool bReplied = false;
+        bool bSettled = false;
         for (int32 Frame = 0; Frame < FrameCount; ++Frame)
         {
-            if (!bReading && Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
-            if (!bReading && Frame == 3 * Rate)
+            if (bDialogue)
+            {
+                auto& Speech = *Pawn.CompanionDialogue;
+                if (Frame == 0) { Speech.Open(false, EPillowCompanionPose::Seated); }
+                if (Frame == 8 * Rate / 5) { Pawn.ReceiveCompanionDirective(EPillowCompanionDirective::Greet); }
+                if (Frame == 9 * Rate / 2) { Speech.Respond(EPillowCompanionDirective::Sit); }
+                if (Frame == 73 * Rate / 10) { Speech.Respond(EPillowCompanionDirective::ChangePose, false); }
+                if (Frame == 101 * Rate / 10) { Speech.Say(FText::FromString(TEXT("慢慢放松，我陪你")), EPillowCompanionLine::WindDown); }
+                Actor->SetActivityContext({}, false, 0.5f, Speech.IsConversing(), (Seat - Eye).GetSafeNormal());
+            }
+            if (bTouch && Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
+            if (bTouch && Frame == 3 * Rate)
             {
                 FVector Head, Chest;
                 if (!Test.TestTrue(TEXT("The seated head accepts touch"), Actor->GetHandContactTargets(Head, Chest))) { break; }
                 Actor->ReactToHandContact(true, Head + FVector(0, 2, 6));
             }
-            if (!bReading && Frame == 13 * Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Yawn); }
-            if (!bReading && Frame == 11 * Rate)
+            if (bTouch && Frame == 13 * Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Yawn); }
+            if (bTouch && Frame == 11 * Rate)
             {
                 FVector Head, Chest;
                 if (!Test.TestTrue(TEXT("The head accepts a tap after the yawn"), Actor->GetHandContactTargets(Head, Chest))) { break; }
@@ -1819,10 +1835,22 @@ struct FPillowStarsPanelTestAccess
             }
             for (int32 Substep = 0; Substep < 3; ++Substep)
             {
+                if (bDialogue) { Actor->SetDialogueExpression(Pawn.CompanionDialogue.Get()); }
                 Actor->Advance(1.0f / (3 * Rate), Eye, true);
                 Rig->RefreshBoneTransforms();
+                if (bDialogue)
+                {
+                    FVector Anchor = FVector::ZeroVector;
+                    const bool bTracked = Actor->GetActionAnchor(Anchor);
+                    Pawn.CompanionDialogue->Advance(1.0f / (3 * Rate), Anchor, Eye, bTracked);
+                }
             }
             Wave = FMath::Max(Wave, Rig->GestureWave);
+            if (bDialogue)
+            {
+                bReplied |= Frame >= Rate && Frame < 4 * Rate && Rig->GetMorphTarget(TEXT("CompanionMouthA")) > 0.12f;
+                bSettled |= Frame > 10 * Rate && Rig->GetMorphTarget(TEXT("CompanionRelax")) > 0.1f;
+            }
             FVector Head, Left, Right;
             if (!Rig->GetActivityAnchors(Head, Left, Right)) { break; }
             Trace += FString::Printf(TEXT("%.3f"), static_cast<double>(Frame + 1) / Rate);
@@ -1866,6 +1894,11 @@ struct FPillowStarsPanelTestAccess
         if (bReading)
         {
             Test.TestTrue(TEXT("The book stays open through both page turns"), bBookVisible && bFirstPage && bSecondPage);
+        }
+        else if (bDialogue)
+        {
+            Test.TestTrue(TEXT("The greeting and quiet reply appear before the lips release"), Wave > 0.5
+                && bReplied && bSettled && Rig->GetMorphTarget(TEXT("CompanionMouthA")) < 0.01f);
         }
         else
         {

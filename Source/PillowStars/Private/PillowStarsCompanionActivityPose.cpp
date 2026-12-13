@@ -36,6 +36,34 @@ double PillowClearance(const FPillowStarsBedOccluder& Pillow, const FVector& Poi
 
 void UPillowStarsCompanionRig::ApplyBedTransfer(TArray<FTransform>& Pose) const
 {
+    if (FMath::Abs(BedShoulderLead) > 0.001 && Pose.IsValidIndex(SpineIndex)
+        && Pose.IsValidIndex(ChestIndex) && Pose.IsValidIndex(NeckIndex) && Pose.IsValidIndex(HipsIndex))
+    {
+        // Follow the measured shoulder/pelvis separation before mirroring.
+        // Preserve the captured hand contacts as the ribs turn over the hips.
+        const FVector Axis = (Pose[HipsIndex].GetLocation() - Pose[NeckIndex].GetLocation()).GetSafeNormal();
+        FTransform Hands[2];
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            if (Arms[Side].IsValid()) { Hands[Side] = Pose[Arms[Side].End]; }
+        }
+        const double Lead = FMath::DegreesToRadians(BedShoulderLead);
+        RotateJoint(Pose, SpineIndex, FQuat(Axis, 0.58 * Lead));
+        RotateJoint(Pose, ChestIndex, FQuat(Axis, 0.42 * Lead));
+        RotateJoint(Pose, NeckIndex, FQuat(Axis, -0.26 * Lead));
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            const FLimb& Arm = Arms[Side];
+            if (!Arm.IsValid()) { continue; }
+            const FVector Target = Hands[Side].GetLocation();
+            const double Hold = 1.0 - FMath::SmoothStep(4.0, 17.0, Target.Z);
+            if (Hold <= 0.0) { continue; }
+            const FQuat Orientation = FQuat::Slerp(Pose[Arm.End].GetRotation(), Hands[Side].GetRotation(), Hold);
+            const FVector Pole = Pose[Arm.Lower].GetLocation() - Pose[Arm.Upper].GetLocation();
+            SolveLimb(Pose, Arm, FMath::Lerp(Pose[Arm.End].GetLocation(), Target, Hold), Pole);
+            RotateJoint(Pose, Arm.End, Orientation * Pose[Arm.End].GetRotation().Inverse());
+        }
+    }
     if (BedMirror > UE_KINDA_SMALL_NUMBER && Pose.Num() == MirrorPartners.Num())
     {
         // Reflect each bone's motion relative to bind. VRM joints need not share local axes
