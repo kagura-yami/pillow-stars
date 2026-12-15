@@ -46,6 +46,19 @@ def digest(path):
     return result.hexdigest()
 
 
+def verify_saved_directory(tools, apk):
+    # Development builds need the app-scoped directory too. UAT can override the
+    # project setting, so check the packaged Activity metadata instead of the ini.
+    tree = subprocess.check_output([tools / "aapt.exe", "dump", "xmltree", apk.name, "AndroidManifest.xml"],
+                                   cwd=apk.parent, encoding="utf-8", errors="replace")
+    entries = re.split(r"(?m)^\s*E: ", tree)
+    key = '"com.epicgames.unreal.GameActivity.bUseExternalFilesDir"'
+    matches = [entry for entry in entries if entry.startswith("meta-data ") and key in entry]
+    if len(matches) != 1 or not re.search(r"android:value\(0x[0-9a-f]+\)=\(type 0x12\)0x(?:ffffffff|1)\b",
+                                           matches[0], re.I):
+        raise ValueError(f"APK does not select app-scoped storage for settings and saved routines: {apk}")
+
+
 def verify(tools, apk, settings, code, version):
     # aapt can reject a non-ASCII absolute path on Windows. Supply just the filename.
     badging = subprocess.check_output([tools / "aapt.exe", "dump", "badging", apk.name], cwd=apk.parent,
@@ -57,6 +70,7 @@ def verify(tools, apk, settings, code, version):
                 "native-code: 'arm64-v8a'")
     if not badging or not badging[0].startswith(expected[0]) or not all(line in badging for line in expected[1:]):
         raise ValueError(f"Wrong variant, API levels, ABI or version in {apk}. Expected {expected}")
+    verify_saved_directory(tools, apk)
     return certificate(tools, apk)
 
 

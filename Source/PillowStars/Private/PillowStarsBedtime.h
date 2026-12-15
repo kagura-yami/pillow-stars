@@ -29,6 +29,7 @@ struct FPillowNightProgram
 
     static const FPillowNightProgram* Find(EPillowControl Control);
     static const FPillowNightProgram* ForScene(EPillowControl Control);
+    static const FPillowNightProgram* ForScene(EPillowScene Scene);
 };
 
 // Timer attenuation is independent of the user's volume, sky and passthrough sliders.
@@ -79,6 +80,8 @@ struct FPillowBedtimeSession
     FPillowSavedMix PreviousMix;
     EPillowControl PreviousNature = EPillowControl::Brook;
     bool bPreviousConstellations = false;
+    float PreviousSkyBrightness = 1.0f;
+    bool bRestoreSkyBrightness = false;
     int32 PreviousMinutes = 0;
     double PreviousDeadline = 0.0;
 

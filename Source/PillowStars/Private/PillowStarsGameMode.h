@@ -9,6 +9,7 @@
 #include "PillowStarsEntrancePath.h"
 #include "PillowStarsHandContact.h"
 #include "PillowStarsBedtime.h"
+#include "PillowStarsRoutine.h"
 #include "PillowStarsGameMode.generated.h"
 
 class IOpenXRHMD;
@@ -108,6 +109,11 @@ public:
     EPillowControl GetNatureChoice() const { return LastNature; }
     bool HasSavedMix() const { return SavedMix.IsSet(); }
     FText GetMixerStatus() const;
+    int32 GetRoutineArt(int32 Index) const;
+    FText GetRoutineName(int32 Index) const;
+    FText GetRoutineDetail(int32 Index) const;
+    FText GetRoutineFeedback() const;
+    bool IsDeletingRoutine(int32 Index) const { return ConfirmRoutineIndex == Index && bDeleteRoutine; }
     bool IsEnding() const { return bEnding; }
     bool IsControlSelected(EPillowControl Control) const;
     bool IsControlHovered(EPillowControl Control) const { return HoveredControl == Control; }
@@ -178,7 +184,14 @@ private:
     int32 GetTimerSeconds(double Now) const;
     void SetSleepTimer(int32 Minutes);
     void ExtendSleepTimer();
-    void BeginBedtime(const FPillowNightProgram& Program);
+    void BeginBedtime(const FPillowNightProgram& Program, const FPillowRoutine* Routine = nullptr);
+    void LoadRoutines();
+    FString RoutinePath(int32 Index) const;
+    void ActivateRoutineControl(EPillowControl Control);
+    bool IsRoutineControlVisible(EPillowControl Control) const;
+    void PlayRoutine(int32 Index);
+    void SaveRoutine(int32 Index);
+    void ResetRoutinePrompt();
     void ExitBedtime();
     void AdvanceBedtime(double Now, bool bViewValid);
     void SetNightGain(float Value);
@@ -365,6 +378,14 @@ private:
     double MiniPanelDeadline = 0.0;
     double MiniFeedbackDeadline = 0.0;
     FPillowBedtimeSession Bedtime;
+    FString RoutineDirectory;
+    TOptional<FPillowRoutine> Routines[FPillowRoutine::Count];
+    // Own the playback metadata separately from the editable slots.
+    TOptional<FPillowNightProgram> PlayingRoutine;
+    int32 ConfirmRoutineIndex = INDEX_NONE;
+    bool bDeleteRoutine = false;
+    bool bSaveWithBreath = false;
+    FText RoutineFeedback;
     FPillowWindDown WindDown;
     float NightGain = 1.0f;
     float NightLightGain = 1.0f;

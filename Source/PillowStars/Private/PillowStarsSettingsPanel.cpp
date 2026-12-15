@@ -102,7 +102,7 @@ void SPillowStarsPanel::AddSettings(const TSharedRef<SCanvas>& Canvas)
         "头部和手部追踪用于定位与互动，可改用手柄。\n"
         "经授权读取房间标记，用于识别门、床和遮挡。\n"
         "应用不录音，也不上传房间画面。\n"
-        "面板偏好与收藏混音保存在本机。\n"
+        "面板偏好、收藏混音和睡前方案只保存在本机。\n"
         "点「打开发布页」时，浏览器会访问 GitHub。"));
     Document(EPillowControl::Credits, LOCTEXT("Credits",
         "角色   Victoria Rubin · pixiv · CC0 1.0\n"

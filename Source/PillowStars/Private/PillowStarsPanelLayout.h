@@ -12,6 +12,7 @@ enum class EPillowPanelPage : uint8
     Companion,
     Timer,
     Settings,
+    Routines,
 };
 
 enum class EPillowControl : uint8
@@ -97,6 +98,14 @@ enum class EPillowControl : uint8
     Drowsy,
     ExpandPanel,
     HideTime,
+    OpenRoutines,
+    RoutineBreath,
+    // Keep each action's three slots contiguous for RoutineIndex().
+    PlayRoutine1, PlayRoutine2, PlayRoutine3,
+    SaveRoutine1, SaveRoutine2, SaveRoutine3,
+    DeleteRoutine1, DeleteRoutine2, DeleteRoutine3,
+    CancelRoutine1, CancelRoutine2, CancelRoutine3,
+    ConfirmRoutine1, ConfirmRoutine2, ConfirmRoutine3,
 };
 
 struct FPillowControlBounds
@@ -172,6 +181,19 @@ inline const FPillowControlBounds* FindMiniControl(EPillowControl Control)
     return nullptr;
 }
 
+inline constexpr int32 RoutineIndex(EPillowControl Control)
+{
+    return Control >= EPillowControl::PlayRoutine1 && Control <= EPillowControl::ConfirmRoutine3
+        ? (static_cast<int32>(Control) - static_cast<int32>(EPillowControl::PlayRoutine1)) % 3 : INDEX_NONE;
+}
+
+inline constexpr int32 RoutineRowY(int32 Index) { return 156 + 72 * Index; }
+
+inline constexpr FPillowControlBounds RoutineButton(EPillowControl Control, int32 X, int32 Width)
+{
+    return {Control, X, RoutineRowY(RoutineIndex(Control)), Width, 60};
+}
+
 inline constexpr FPillowControlBounds Controls[] = {
     Expand,
     {EPillowControl::PageTonight,    180,  493, 174, 50},
@@ -201,8 +223,9 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::PlayMix,       605, 292, 207, 62},
     {EPillowControl::SaveMix,       827, 292, 207, 62},
 
-    {EPillowControl::TonightClassic, 607,  98, 207, 49},
-    {EPillowControl::TonightWoodland,823,  98, 211, 49},
+    {EPillowControl::TonightClassic, 404,  98, 204, 49},
+    {EPillowControl::TonightWoodland,617,  98, 204, 49},
+    {EPillowControl::OpenRoutines,   830,  98, 204, 49},
     {EPillowControl::MeadowNight,     46, 158, 316, 204},
     {EPillowControl::HearthNight,    382, 158, 316, 204},
     {EPillowControl::QuietNight,     718, 158, 316, 204},
@@ -213,6 +236,24 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::SkipBreath,     610, 268, 202,  78},
     {EPillowControl::BedtimeSky,     610, 268, 202,  78},
     {EPillowControl::ExitBedtime,    828, 268, 206,  78},
+
+    {EPillowControl::RoutineBreath,  774,  98, 260, 49},
+    RoutineButton(EPillowControl::PlayRoutine1, 632, 140),
+    RoutineButton(EPillowControl::PlayRoutine2, 632, 140),
+    RoutineButton(EPillowControl::PlayRoutine3, 632, 140),
+    RoutineButton(EPillowControl::SaveRoutine1, 784, 142),
+    RoutineButton(EPillowControl::SaveRoutine2, 784, 142),
+    RoutineButton(EPillowControl::SaveRoutine3, 784, 142),
+    RoutineButton(EPillowControl::DeleteRoutine1, 938, 96),
+    RoutineButton(EPillowControl::DeleteRoutine2, 938, 96),
+    RoutineButton(EPillowControl::DeleteRoutine3, 938, 96),
+    // A second press over either destructive action cancels instead of confirming it.
+    RoutineButton(EPillowControl::CancelRoutine1, 784, 250),
+    RoutineButton(EPillowControl::CancelRoutine2, 784, 250),
+    RoutineButton(EPillowControl::CancelRoutine3, 784, 250),
+    RoutineButton(EPillowControl::ConfirmRoutine1, 632, 140),
+    RoutineButton(EPillowControl::ConfirmRoutine2, 632, 140),
+    RoutineButton(EPillowControl::ConfirmRoutine3, 632, 140),
 
     {EPillowControl::NightScene,      46, 141, 178, 104},
     {EPillowControl::Stars,          236, 141, 178, 104},
@@ -263,6 +304,10 @@ inline constexpr FPillowControlBounds Controls[] = {
 
 inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
 {
+    if (Control == EPillowControl::RoutineBreath || RoutineIndex(Control) != INDEX_NONE)
+    {
+        return EPillowPanelPage::Routines;
+    }
     switch (Control)
     {
     case EPillowControl::SettingsGeneral:
@@ -279,6 +324,7 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
         return EPillowPanelPage::Settings;
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland:
+    case EPillowControl::OpenRoutines:
     case EPillowControl::MeadowNight:
     case EPillowControl::HearthNight:
     case EPillowControl::QuietNight:

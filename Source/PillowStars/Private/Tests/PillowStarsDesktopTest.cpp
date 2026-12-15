@@ -290,6 +290,10 @@ struct FPillowStarsPanelTestAccess
             switch (*Page)
             {
             case EPillowPanelPage::Tonight: ClickVisible(EPillowControl::PageTonight); break;
+            case EPillowPanelPage::Routines:
+                ClickVisible(EPillowControl::PageTonight);
+                ClickVisible(EPillowControl::OpenRoutines);
+                break;
             case EPillowPanelPage::Scene: ClickVisible(EPillowControl::PageScene); break;
             case EPillowPanelPage::Audio: ClickVisible(EPillowControl::PageAudio); break;
             case EPillowPanelPage::Mixer:
@@ -328,12 +332,13 @@ struct FPillowStarsPanelTestAccess
     }
 
     // Check the rendered Slate branch, including nested card labels, not just the timer getter.
-    static bool HasVisibleClock(SWidget& Widget)
+    static bool HasVisibleClock(SWidget& Widget, bool bIncludeDurations = false)
     {
         if (!Widget.GetVisibility().IsVisible()) { return false; }
         if (Widget.GetType() == TEXT("STextBlock"))
         {
             const FString Text = static_cast<STextBlock&>(Widget).GetText().ToString();
+            if (bIncludeDurations && Text.Contains(TEXT("分钟"))) { return true; }
             for (int32 Index = 1; Index + 1 < Text.Len(); ++Index)
             {
                 if ((Text[Index] == ':' || Text[Index] == 0xFF1A) && FChar::IsDigit(Text[Index - 1])
@@ -344,7 +349,7 @@ struct FPillowStarsPanelTestAccess
         FChildren* Children = Widget.GetChildren();
         for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
         {
-            if (HasVisibleClock(Children->GetChildAt(Index).Get())) { return true; }
+            if (HasVisibleClock(Children->GetChildAt(Index).Get(), bIncludeDurations)) { return true; }
         }
         return false;
     }
@@ -1260,6 +1265,194 @@ struct FPillowStarsPanelTestAccess
         Click(Pawn, Eye, EPillowControl::ExitBedtime);
         Test.TestTrue(TEXT("Leaving Quiet Night clears the extension and noise"),
             !Pawn.GetNightProgram() && !Pawn.bNoise && !Pawn.TimerMinutes && Pawn.IsSkyOff());
+    }
+
+    static void StartRoutineCheck(APillowStarsPawn& Pawn)
+    {
+        // Load a real third layer for the longest summary without changing the last manual track.
+        TGuardValue<EPillowControl> KeepNature(Pawn.LastNature, Pawn.LastNature);
+        Pawn.ToggleRecording(EPillowControl::ForestWind);
+    }
+
+    static void CheckRoutines(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using Button = EPillowControl;
+        const auto Press = [&](Button Control) { PressVisible(Test, Pawn, Control); };
+        const auto Snapshot = [&](const TCHAR* Name)
+        {
+            Pawn.CancelPanelPointer();
+            Capture(Name);
+        };
+        const auto Reopen = [&]
+        {
+            Test.TestFalse(TEXT("Playing a routine closes the panel"), Pawn.Panel->IsVisible());
+            if (!Pawn.Panel->IsVisible()) { Pawn.TogglePanel(); }
+            ExpandPlaybackPanel(Test, Pawn);
+        };
+        const auto ToggleClock = [&]
+        {
+            Press(Button::Settings);
+            Press(Button::HideTime);
+            Press(Button::Settings);
+        };
+        const FString Directory = Pawn.RoutineDirectory;
+        Pawn.RoutineDirectory = FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("TestRoutines-"), TEXT(""));
+        Pawn.LoadRoutines();
+        const auto OriginalLevels = Pawn.Levels;
+        const float Room = Pawn.Brightness;
+        const float Master = Pawn.Volume;
+        const float Sky = Pawn.SkyBrightness;
+        const bool bLines = Pawn.bConstellations;
+        Test.TestTrue(TEXT("The multi-layer routine is ready to save"), !Pawn.PendingRecordingLoad && !Pawn.bRecordingFailed
+            && Pawn.SelectedRecording == Button::ForestWind && Pawn.PlayingRecordingIndex != INDEX_NONE);
+        Press(Button::PageScene);
+        Press(Button::MoonScene);
+        Pawn.SetSliderValue(Button::SkyLevel, 0.36f);
+        Pawn.SetMixerLevel(Button::RainLevel, 0.42f);
+        Pawn.SetMixerLevel(Button::NoiseLevel, 0.13f);
+        Pawn.SetMixerLevel(Button::NatureLevel, 0.26f);
+        Pawn.SetMixerLevel(Button::CompanionLevel, 0.0f);
+        Press(Button::Timer);
+        Press(Button::Timer30);
+        Pawn.TimerDeadline -= 480.0;
+        const double DeadlineAtSave = Pawn.TimerDeadline;
+        Press(Button::PageTonight);
+        Press(Button::OpenRoutines);
+        Test.TestTrue(TEXT("Empty routines expose only save actions and an optional guide"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Routines && Pawn.IsControlSelected(Button::PageTonight)
+            && !Pawn.IsControlVisible(Button::PlayRoutine1) && !Pawn.IsControlVisible(Button::DeleteRoutine2)
+            && !Pawn.IsControlVisible(Button::ConfirmRoutine3) && !Pawn.IsControlSelected(Button::RoutineBreath));
+        Snapshot(TEXT("RoutinesEmpty.png"));
+        Press(Button::RoutineBreath);
+        Press(Button::SaveRoutine1);
+        Test.TestTrue(TEXT("Saving a guide leaves current playback and its deadline alone"),
+            Pawn.Routines[0] && Pawn.Routines[0]->bBreath && !Pawn.GetNightProgram() && !Pawn.IsBreathing()
+            && Pawn.TimerDeadline == DeadlineAtSave && Pawn.SelectedRecording == Button::ForestWind);
+
+        Pawn.ApplyMix({OriginalLevels, false, true, Button::None});
+        Pawn.SetSleepTimer(10);
+        Pawn.SetSliderValue(Button::SkyLevel, 0.62f);
+        Press(Button::PageScene);
+        Press(Button::Constellations);
+        Press(Button::PageTonight);
+        Press(Button::OpenRoutines);
+        Test.TestFalse(TEXT("A manual mix defaults to no guide"), Pawn.IsControlSelected(Button::RoutineBreath));
+        Press(Button::SaveRoutine2);
+        Pawn.ApplyMix({OriginalLevels, false, false, Button::None});
+        Pawn.SetSleepTimer(0);
+        Pawn.SelectScene(EPillowScene::Night);
+        Press(Button::SaveRoutine3);
+        Pawn.SelectScene(EPillowScene::Fireflies);
+        Press(Button::SaveRoutine3);
+        Test.TestTrue(TEXT("Replacing an occupied slot first asks for confirmation"),
+            Pawn.Routines[2] && Pawn.Routines[2]->Scene == EPillowScene::Night
+            && !Pawn.IsDeletingRoutine(2) && !Pawn.IsControlVisible(Button::PlayRoutine3));
+        Snapshot(TEXT("RoutineUpdate.png"));
+        Press(Button::CancelRoutine3);
+        Test.TestTrue(TEXT("Cancel preserves a silent, unlit, untimed routine"),
+            Pawn.Routines[2] && Pawn.Routines[2]->Scene == EPillowScene::Night);
+        Press(Button::SaveRoutine3);
+        Press(Button::ConfirmRoutine3);
+        Pawn.LoadRoutines();
+        Test.TestTrue(TEXT("All three slots reload independently including the updated one"),
+            Pawn.Routines[0] && Pawn.Routines[0]->bBreath && Pawn.Routines[0]->Minutes == 30
+            && Pawn.Routines[1] && !Pawn.Routines[1]->bBreath && Pawn.Routines[1]->bConstellations
+            && Pawn.Routines[2] && !Pawn.Routines[2]->Minutes && Pawn.Routines[2]->Scene == EPillowScene::Fireflies);
+        Snapshot(TEXT("Routines.png"));
+        Test.TestTrue(TEXT("Timed cards show their duration by default"),
+            HasVisibleClock(*Pawn.Panel->GetSlateWidget(), true));
+        ToggleClock();
+        Snapshot(TEXT("RoutinesHiddenTime.png"));
+        Test.TestTrue(TEXT("The saved list hides durations as well as countdowns"),
+            Pawn.GetPanelPage() == EPillowPanelPage::Routines && Pawn.IsTimeHidden()
+            && !HasVisibleClock(*Pawn.Panel->GetSlateWidget(), true));
+        ToggleClock();
+
+        // Start from a distinct, timed manual scene. A chain of recalls has just one return point.
+        Pawn.SelectScene(EPillowScene::Embers);
+        Pawn.SetSliderValue(Button::SkyLevel, 0.79f);
+        Pawn.SetSliderValue(Button::BrightnessSlider, 0.81f);
+        Pawn.SetVolume(0.0f);
+        Pawn.SetSleepTimer(15);
+        const double ManualDeadline = Pawn.TimerDeadline;
+        const double BeforePlay = FPlatformTime::Seconds();
+        Press(Button::PlayRoutine1);
+        Test.TestTrue(TEXT("Recall starts a full interval and the guide"),
+            Pawn.GetNightProgram() && Pawn.IsBreathing() && Pawn.TimerDeadline >= BeforePlay + 1800.0);
+        Test.TestTrue(TEXT("The moon, rain, noise and forest recording are all restored"),
+            Pawn.Scene == EPillowScene::Moon && Pawn.bRain && Pawn.bNoise && Pawn.SelectedRecording == Button::ForestWind);
+        Test.TestEqual(TEXT("Moon exposure"), Pawn.SkyBrightness, 0.36f, 1.e-6f);
+        Test.TestEqual(TEXT("Rain level"), Pawn.Levels.Rain, 0.42f, 1.e-6f);
+        Test.TestEqual(TEXT("Noise level"), Pawn.Levels.Noise, 0.13f, 1.e-6f);
+        Test.TestEqual(TEXT("Nature level"), Pawn.Levels.Nature, 0.26f, 1.e-6f);
+        Test.TestTrue(TEXT("Recall keeps both muted channels silent"), Pawn.Levels.Companion == 0.0f && Pawn.Volume == 0.0f);
+        Test.TestEqual(TEXT("Passthrough on recall"), Pawn.Brightness, 0.81f, 1.e-6f);
+        Reopen();
+        Snapshot(TEXT("RoutinePlaying.png"));
+        Press(Button::OpenRoutines);
+        Test.TestTrue(TEXT("Saving from a guided routine defaults to including the guide"), Pawn.IsControlSelected(Button::RoutineBreath));
+        Press(Button::RoutineBreath);
+        Test.TestTrue(TEXT("Toggling the next save affects neither the slot nor playback"),
+            Pawn.Routines[0] && Pawn.Routines[0]->bBreath && Pawn.IsBreathing());
+        Press(Button::PlayRoutine2);
+        Test.TestTrue(TEXT("Switching to the star routine replaces the guide, timer and audio"),
+            Pawn.GetNightProgram() && Pawn.AreConstellationsVisible() && FMath::IsNearlyEqual(Pawn.SkyBrightness, 0.62f, 1.e-6f)
+            && !Pawn.IsBreathing()
+            && Pawn.TimerMinutes == 10 && Pawn.bNoise && !Pawn.bRain && Pawn.SelectedRecording == Button::None
+            && !Pawn.PendingRecordingLoad);
+        Reopen();
+        Press(Button::OpenRoutines);
+        const double RunningDeadline = Pawn.TimerDeadline;
+        const FText RunningName = Pawn.GetMiniTitle();
+        Press(Button::DeleteRoutine2);
+        Test.TestTrue(TEXT("Delete asks before changing the slot"), Pawn.Routines[1] && Pawn.IsDeletingRoutine(1));
+        Snapshot(TEXT("RoutineDelete.png"));
+        Press(Button::CancelRoutine2);
+        Test.TestTrue(TEXT("Cancel keeps the slot playable"), Pawn.Routines[1] && Pawn.IsControlVisible(Button::PlayRoutine2));
+        Press(Button::DeleteRoutine2);
+        Press(Button::ConfirmRoutine2);
+        Pawn.LoadRoutines();
+        Test.TestTrue(TEXT("Deleting a stored slot leaves the running copy and other slots intact"),
+            Pawn.Routines[0] && !Pawn.Routines[1] && Pawn.Routines[2] && Pawn.GetNightProgram()
+            && RunningName.EqualTo(Pawn.GetMiniTitle()) && Pawn.TimerDeadline == RunningDeadline && Pawn.bNoise);
+        Press(Button::PlayRoutine3);
+        Reopen();
+        Snapshot(TEXT("RoutineUntimed.png"));
+        Test.TestTrue(TEXT("An untimed visual-only routine clears a prior countdown and audio"),
+            Pawn.GetNightProgram() && Pawn.Scene == EPillowScene::Fireflies && !Pawn.TimerMinutes && Pawn.TimerDeadline == 0.0
+            && !Pawn.bNoise && !Pawn.bRain && !HasVisibleClock(*Pawn.Panel->GetSlateWidget()));
+        Press(Button::ExitBedtime);
+        Test.TestTrue(TEXT("A single exit restores the original scene and wall-clock deadline"),
+            !Pawn.GetNightProgram() && Pawn.Scene == EPillowScene::Embers && Pawn.TimerDeadline == ManualDeadline && Pawn.TimerMinutes == 15);
+        Test.TestTrue(TEXT("Exit restores the original mix without unmuting the user"),
+            !Pawn.bRain && !Pawn.bNoise && Pawn.Levels.Companion == OriginalLevels.Companion && Pawn.Volume == 0.0f);
+        Test.TestEqual(TEXT("Exit restores manual sky brightness"), Pawn.SkyBrightness, 0.79f, 1.e-6f);
+        Test.TestEqual(TEXT("Passthrough on exit"), Pawn.Brightness, 0.81f, 1.e-6f);
+
+        Press(Button::OpenRoutines);
+        Press(Button::PlayRoutine3);
+        Reopen();
+        Pawn.SetSliderValue(Button::SkyLevel, 0.18f);
+        Pawn.Bedtime.PreviousDeadline = FPlatformTime::Seconds() - 1.0;
+        Press(Button::ExitBedtime);
+        Test.TestTrue(TEXT("An explicit dimmer adjustment survives exit and a lapsed timer stays off"),
+            FMath::IsNearlyEqual(Pawn.SkyBrightness, 0.18f, 1.e-6f) && Pawn.TimerMinutes == 0 && Pawn.TimerDeadline == 0.0);
+
+        Pawn.SetSleepTimer(0);
+        Pawn.SetVolume(Master);
+        Pawn.SetSliderValue(Button::BrightnessSlider, Room);
+        Pawn.SetSliderValue(Button::SkyLevel, Sky);
+        Pawn.bConstellations = bLines;
+        Pawn.SelectScene(EPillowScene::Night);
+        Pawn.ApplyMix({OriginalLevels, false, false, Button::None});
+        Pawn.CancelPanelPointer();
+        for (int32 Index = 0; Index < FPillowRoutine::Count; ++Index)
+        {
+            IFileManager::Get().Delete(*Pawn.RoutinePath(Index));
+        }
+        IFileManager::Get().DeleteDirectory(*Pawn.RoutineDirectory);
+        Pawn.RoutineDirectory = Directory;
+        Pawn.LoadRoutines();
     }
 
     static bool CheckDocumentBounds(FAutomationTestBase& Test, SWidget& Widget)
@@ -2978,6 +3171,15 @@ bool FCheckDesktopSession::Update()
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()
     {
         FPillowStarsPanelTestAccess::CheckQuietNight(*Check, *Pawn, CapturePanel);
+        FPillowStarsPanelTestAccess::StartRoutineCheck(*Pawn);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel, Deadline = 0.0]() mutable
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (Deadline == 0.0) { Deadline = Now + 10.0; }
+        if (FPillowStarsPanelTestAccess::IsLoadingRecording(*Pawn) && Now < Deadline) { return false; }
+        FPillowStarsPanelTestAccess::CheckRoutines(*Check, *Pawn, CapturePanel);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Check, Pawn, CapturePanel]()

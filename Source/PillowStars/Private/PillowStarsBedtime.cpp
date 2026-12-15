@@ -61,32 +61,50 @@ const FPillowNightProgram* FPillowNightProgram::Find(EPillowControl Control)
     return nullptr;
 }
 
-void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program)
+const FPillowNightProgram* FPillowNightProgram::ForScene(EPillowScene Scene)
 {
-    if (Bedtime.Program)
+    for (const auto& Program : GetPrograms())
     {
-        return;
+        if (Program.Scene == Scene) { return &Program; }
     }
+    return nullptr;
+}
+
+void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program, const FPillowRoutine* Routine)
+{
+    if (Bedtime.Program && !Routine) { return; }
     LeaveGoodnight();
     CompanionDialogue->Dismiss();
     SetPanelPage(EPillowPanelPage::Tonight);
-    Bedtime.PreviousScene = Scene;
-    Bedtime.PreviousMix = CaptureMix();
-    Bedtime.PreviousNature = LastNature;
-    Bedtime.bPreviousConstellations = bConstellations;
-    Bedtime.PreviousMinutes = TimerMinutes;
-    Bedtime.PreviousDeadline = TimerDeadline;
-    Bedtime.PreviousWindDown = WindDown;
+    if (!Bedtime.Program)
+    {
+        // A switch between saved routines must not replace the user's original return point.
+        Bedtime.PreviousScene = Scene;
+        Bedtime.PreviousMix = CaptureMix();
+        Bedtime.PreviousNature = LastNature;
+        Bedtime.bPreviousConstellations = bConstellations;
+        Bedtime.PreviousMinutes = TimerMinutes;
+        Bedtime.PreviousDeadline = TimerDeadline;
+        Bedtime.PreviousWindDown = WindDown;
+    }
+    if (Routine)
+    {
+        if (!Bedtime.bRestoreSkyBrightness) { Bedtime.PreviousSkyBrightness = SkyBrightness; }
+        SetSliderValue(EPillowControl::SkyLevel, Routine->SkyBrightness);
+        Bedtime.bRestoreSkyBrightness = true;
+    }
 
+    BreathGuide->ShowCue(0.0, false);
     Bedtime.Program = &Program;
     Bedtime.SkyToRestore = Program.Scene != EPillowScene::Night ? Program.Scene
         : (Scene != EPillowScene::Night ? Scene : EPillowScene::Stars);
     Bedtime.bGuiding = Program.bBreath && !IsDrowsy();
     Bedtime.Start = FPlatformTime::Seconds();
-    bConstellations = false;
+    bConstellations = Routine && Routine->bConstellations;
     bRecordingFailed = false;
     SelectScene(Program.Scene);
-    ApplyMix({Levels, Program.Layer == EPillowControl::Rain, Program.Layer == EPillowControl::Noise, Program.Recording});
+    ApplyMix(Routine ? Routine->Mix : FPillowSavedMix{Levels, Program.Layer == EPillowControl::Rain,
+        Program.Layer == EPillowControl::Noise, Program.Recording});
     SetSleepTimer(Program.Minutes);
     if (Panel->IsVisible())
     {
@@ -102,7 +120,12 @@ void APillowStarsPawn::ExitBedtime()
     }
     const auto Saved = Bedtime;
     Bedtime = {};
+    PlayingRoutine.Reset();
     BreathGuide->ShowCue(0.0, false);
+    if (Saved.bRestoreSkyBrightness)
+    {
+        SetSliderValue(EPillowControl::SkyLevel, Saved.PreviousSkyBrightness);
+    }
     bConstellations = Saved.bPreviousConstellations;
     bRecordingFailed = false;
     SelectScene(Saved.PreviousScene);
@@ -223,15 +246,21 @@ FText APillowStarsPawn::GetNightStage() const
     }
     if (TimerMinutes > 0 && GetTimerSeconds(FPlatformTime::Seconds()) <= FPillowWindDown::WindDownSeconds)
     {
-        return LOCTEXT("Quiet", "声景渐弱，准备晚安");
+        return LOCTEXT("Quiet", "即将结束，准备晚安");
     }
-    return IsDrowsy() ? LOCTEXT("DrowsyStage", "安心休息") : LOCTEXT("Listening", "静听声景");
+    if (IsDrowsy()) { return LOCTEXT("DrowsyStage", "安心休息"); }
+    return Volume > 0.0f && CaptureMix().HasAudibleLayer()
+        ? LOCTEXT("Listening", "静听声景") : LOCTEXT("Rest", "安静放松");
 }
 
 FText APillowStarsPawn::GetMiniTitle() const
 {
     if (MiniFeedbackDeadline > 0.0) { return LOCTEXT("Extended", "已加 5 分钟"); }
     if (bRecordingFailed) { return LOCTEXT("RetrySound", "声音加载失败"); }
+    if (PlayingRoutine && Bedtime.Program == &PlayingRoutine.GetValue())
+    {
+        return PlayingRoutine->Description;
+    }
     if (Bedtime.Program) { return Bedtime.Program->Name; }
     if (bNoise || bRain || SelectedRecording != EPillowControl::None) { return LOCTEXT("MyMix", "我的混音"); }
     return LOCTEXT("MyNight", "枕边星窗");
@@ -258,9 +287,16 @@ FText APillowStarsPawn::GetNightDetail() const
     else if (Scene == EPillowScene::Moon) { MixLabels.Add(LOCTEXT("Moon", "月夜")); }
     else if (Scene == EPillowScene::Fireflies) { MixLabels.Add(LOCTEXT("Meadow", "萤火")); }
     else if (Scene == EPillowScene::Embers) { MixLabels.Add(LOCTEXT("Ember", "余烬")); }
+    CaptureMix().AppendLabels(MixLabels);
+    if (Volume == 0.0f) { MixLabels.Add(LOCTEXT("Muted", "已静音")); }
+    return MixLabels.IsEmpty() ? LOCTEXT("QuietRoom", "保留房间原声") : FText::Join(FText::FromString(TEXT(" · ")), MixLabels);
+}
+
+void FPillowSavedMix::AppendLabels(TArray<FText>& MixLabels) const
+{
     if (bRain) { MixLabels.Add(LOCTEXT("Rain", "细雨")); }
     if (bNoise) { MixLabels.Add(LOCTEXT("Noise", "白噪音")); }
-    switch (SelectedRecording)
+    switch (Recording)
     {
     case EPillowControl::Ocean: MixLabels.Add(LOCTEXT("Sea", "海浪")); break;
     case EPillowControl::Brook: MixLabels.Add(LOCTEXT("Brook", "溪水")); break;
@@ -269,8 +305,6 @@ FText APillowStarsPawn::GetNightDetail() const
     case EPillowControl::Campfire: MixLabels.Add(LOCTEXT("Fire", "篝火")); break;
     default: break;
     }
-    if (Volume == 0.0f) { MixLabels.Add(LOCTEXT("Muted", "已静音")); }
-    return MixLabels.IsEmpty() ? LOCTEXT("QuietRoom", "保留房间原声") : FText::Join(FText::FromString(TEXT(" · ")), MixLabels);
 }
 
 #undef LOCTEXT_NAMESPACE

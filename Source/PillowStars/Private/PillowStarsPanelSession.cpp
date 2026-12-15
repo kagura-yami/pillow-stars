@@ -11,6 +11,7 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 {
     if (PanelPage != Page || bChoosingTimer || IsInSettings() || IsMiniPanel())
     {
+        ResetRoutinePrompt();
         bMiniPanel = false;
         SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
@@ -27,6 +28,15 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
+    if (PillowPanelLayout::GetControlPage(Control) == EPillowPanelPage::Routines)
+    {
+        if (IsControlVisible(Control)) { ActivateRoutineControl(Control); }
+        return;
+    }
+    if (PanelPage == EPillowPanelPage::Routines && (Control == EPillowControl::Settings || Control == EPillowControl::Timer))
+    {
+        ResetRoutinePrompt();
+    }
     if (Control == EPillowControl::Settings || PillowPanelLayout::GetControlPage(Control) == EPillowPanelPage::Settings)
     {
         ActivateSettings(Control);
@@ -50,6 +60,10 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         break;
     case EPillowControl::Drowsy: ToggleDrowsy(); break;
     case EPillowControl::PageTonight: SetPanelPage(EPillowPanelPage::Tonight); break;
+    case EPillowControl::OpenRoutines:
+        bSaveWithBreath = Bedtime.Program && Bedtime.Program->bBreath;
+        SetPanelPage(EPillowPanelPage::Routines);
+        break;
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland:
         NightCollection = Control;
@@ -142,7 +156,9 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::Credits: return SettingsSection == EPillowControl::SettingsPrivacy && Control == SettingsDocument;
     case EPillowControl::FollowView: return bFollowPanel;
     case EPillowControl::HideTime: return bHideTime;
-    case EPillowControl::PageTonight: return GetPanelPage() == EPillowPanelPage::Tonight;
+    case EPillowControl::PageTonight:
+        return GetPanelPage() == EPillowPanelPage::Tonight || GetPanelPage() == EPillowPanelPage::Routines;
+    case EPillowControl::RoutineBreath: return bSaveWithBreath;
     case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
     case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio || GetPanelPage() == EPillowPanelPage::Mixer;
     case EPillowControl::PageCompanion: return GetPanelPage() == EPillowPanelPage::Companion;
@@ -194,6 +210,7 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     {
         return false;
     }
+    if (*Page == EPillowPanelPage::Routines) { return IsRoutineControlVisible(Control); }
     if (*Page == EPillowPanelPage::Settings)
     {
         switch (Control)
@@ -213,6 +230,7 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     if (Control == EPillowControl::SaveMix) { return !PendingRecordingLoad && CaptureMix().HasAudibleLayer() && !MatchesSavedMix(); }
     if (*Page == EPillowPanelPage::Tonight)
     {
+        if (Control == EPillowControl::OpenRoutines) { return true; }
         if (!Bedtime.Program)
         {
             if (Control == EPillowControl::TonightClassic || Control == EPillowControl::TonightWoodland) { return true; }
@@ -260,6 +278,11 @@ FPillowControlBounds APillowStarsPawn::GetPanelBounds(const FPillowControlBounds
     {
         if (const auto* Mini = FindMiniControl(Bounds.Control)) { return *Mini; }
         return Bounds;
+    }
+    if (Bounds.Control >= EPillowControl::SaveRoutine1 && Bounds.Control <= EPillowControl::SaveRoutine3
+        && !Routines[RoutineIndex(Bounds.Control)])
+    {
+        return {Bounds.Control, 892, Bounds.Y, 142, Bounds.Height};
     }
     if (GetPanelPage() != EPillowPanelPage::Companion || GetControlPage(Bounds.Control) != EPillowPanelPage::Companion)
     {

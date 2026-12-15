@@ -2,6 +2,7 @@
 
 #include "PillowStarsPanelLayout.h"
 #include "Containers/UnrealString.h"
+#include "Internationalization/Text.h"
 
 struct FPillowMixLevels
 {
@@ -19,6 +20,7 @@ struct FPillowSavedMix
     EPillowControl Recording = EPillowControl::None;
 
     bool HasAudibleLayer() const;
+    void AppendLabels(TArray<FText>& MixLabels) const;
     bool Save(const FString& Path) const;
     static TOptional<FPillowSavedMix> Load(const FString& Path);
 };

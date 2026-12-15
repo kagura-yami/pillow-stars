@@ -21,6 +21,7 @@ public:
 private:
     void AddSettings(const TSharedRef<SCanvas>& Canvas);
     void AddTonight(const TSharedRef<SCanvas>& Canvas);
+    void AddRoutines(const TSharedRef<SCanvas>& Canvas);
     TSharedRef<SWidget> MakeProgramTile(const FPillowNightProgram& Program, bool bPlaying) const;
     TSharedRef<SWidget> MakeSceneTile(const FPillowNightProgram& Program) const;
     TSharedRef<SWidget> MakeControl(EPillowControl Control, bool bMini = false) const;

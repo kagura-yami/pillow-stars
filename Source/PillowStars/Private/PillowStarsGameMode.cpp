@@ -1,4 +1,5 @@
 #include "PillowStarsGameMode.h"
+#include "Misc/Paths.h"
 
 #include "PillowStarsAtmosphere.h"
 #include "PillowStarsBedPosePlacement.h"
@@ -246,6 +247,8 @@ void APillowStarsPawn::BeginPlay()
         MakeTint(Tint(TEXT("777984"))));
     PointerBeam->SetVisibility(false);
     ReadPanelPreferences();
+    RoutineDirectory = FPaths::ProjectSavedDir() / TEXT("PillowStars/Routines");
+    LoadRoutines();
     Panel->SetSlateWidget(SNew(SPillowStarsPanel).Session(this));
     InitializeAudio();
 
@@ -1434,6 +1437,8 @@ void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
     {
         const bool bVisibilityChanged = (SkyBrightness == 0.0f) != (Rounded == 0.0f);
         SkyBrightness = Rounded;
+        // A manual change while listening takes precedence when leaving a routine.
+        Bedtime.bRestoreSkyBrightness = false;
         // Keep the optical dimmer and companion lighting untouched. Exposure does not interrupt a meteor shower.
         Sky->SetExposureScale((bOS6Preview ? 1.8f : 1.0f) * SkyBrightness);
         Atmosphere->SetSessionFade(NightLightGain * SkyBrightness);
@@ -2260,6 +2265,7 @@ void APillowStarsPawn::TogglePanel()
     }
     else
     {
+        ResetRoutinePrompt();
         SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
         CancelPendingSummon();
@@ -2346,6 +2352,8 @@ void APillowStarsPawn::EndSession()
 
     bEnding = true;
     Bedtime = {};
+    PlayingRoutine.Reset();
+    ResetRoutinePrompt();
     WindDown = {};
     BreathGuide->ShowCue(0.0, false);
     PanelPage = EPillowPanelPage::Tonight;
