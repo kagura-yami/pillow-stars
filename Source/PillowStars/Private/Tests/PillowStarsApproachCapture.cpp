@@ -239,9 +239,25 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
             if (Frame == Rate || Frame == FrameCount - 1)
             {
-                int32 WarmPixels = 0;
-                for (const FColor& Pixel : Pixels) { WarmPixels += Pixel.R > 80 && Pixel.R > Pixel.B + 8; }
-                TestTrue(TEXT("The avatar is visible against the floor and bed"), WarmPixels > 500);
+                // Compare with the same floor and bedding, excluding only the
+                // rig. The color of a costume is not a visibility signal.
+                Capture->HideComponent(Rig);
+                Capture->CaptureScene();
+                TArray<FColor> Empty;
+                const bool bRead = Target->ReadPixels(Empty, Flags) && Empty.Num() == Pixels.Num();
+                Capture->ClearHiddenComponents();
+                if (!bRead) { break; }
+                int32 LitPixels = 0;
+                for (int32 I = 0; I < Pixels.Num(); ++I)
+                {
+                    const FColor& P = Pixels[I];
+                    const FColor& B = Empty[I];
+                    const int32 Difference = FMath::Max3(FMath::Abs(int32(P.R) - B.R),
+                        FMath::Abs(int32(P.G) - B.G), FMath::Abs(int32(P.B) - B.B));
+                    LitPixels += Difference > 12 && FMath::Max3(P.R, P.G, P.B) > 80;
+                }
+                AddInfo(FString::Printf(TEXT("Frame %d: %d lit avatar pixels"), Frame, LitPixels));
+                TestTrue(TEXT("The avatar is visible against the floor and bed"), LitPixels > 1500);
             }
             Frames->Serialize(Pixels.GetData(), Pixels.Num() * sizeof(FColor));
             if (Frames->IsError()) { break; }
