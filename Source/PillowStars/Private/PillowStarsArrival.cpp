@@ -8,6 +8,7 @@
 #include "PillowStarsSceneScan.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 #include "Sound/SoundWave.h"
@@ -353,7 +354,8 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     {
         const FPillowStarsDoorway& Door = *Arrival.Door;
         const TOptional<double> Facing = NearbyGreetingYaw(Arrival.FloorPose, Viewer, Unit);
-        const bool bCanGreet = !IsDrowsy() && Facing.IsSet() && ((Viewer - Door.Threshold) | Door.Inward) > 0.0
+        const bool bCanGreet = !IsDrowsy() && !Bedtime.bGuiding && CompanionPreferences.Pace != EPillowCompanionPace::Quiet
+            && Facing.IsSet() && ((Viewer - Door.Threshold) | Door.Inward) > 0.0
             && FMath::Abs(FMath::FindDeltaAngleDegrees(Door.Inward.Rotation().Yaw, *Facing)) <= GreetingConeDegrees
             && PillowStarsDoorway::IsDoorVisibleThroughHall(Door, Viewer);
         if (AdvanceGroundedTurn(Step, Facing.Get(0.0), bCanGreet))
@@ -533,7 +535,9 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
 {
     const bool bPlacing = IsPlacingCompanion();
     const bool bConversing = bViewValid && !bEnding && !bPlacing && CompanionDialogue->IsConversing();
-    const bool bUserInteracting = bEnding || bPlacing || bConversing || bPanelPressActive || bCompanionPressActive || bDragging;
+    const bool bUsingPanel = CompanionPreferences.Pace == EPillowCompanionPace::Gradual && Panel->IsVisible();
+    const bool bUserInteracting = bEnding || bPlacing || bConversing || bPanelPressActive || bCompanionPressActive
+        || bDragging || bUsingPanel;
     if (bViewValid && !bEnding)
     {
         AdvanceDoorArrival(DeltaSeconds, Viewer);

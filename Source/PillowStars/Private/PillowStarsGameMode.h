@@ -6,6 +6,7 @@
 #include "PillowStarsBedOcclusion.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsCompanionPose.h"
+#include "PillowStarsCompanionPreferences.h"
 #include "PillowStarsEntrancePath.h"
 #include "PillowStarsHandContact.h"
 #include "PillowStarsBedtime.h"
@@ -88,6 +89,8 @@ public:
     bool IsPlacingLyingPose() const { return IsPlacingCompanion() && PlacementPose != EPillowCompanionPose::Seated; }
     bool IsCompanionLying() const;
     bool HasAvatarChoices() const { return AvailableAvatars.Num() > 1; }
+    FText GetCompanionPaceLabel() const;
+    const FText& GetCompanionPreferenceFeedback() const { return CompanionPreferenceFeedback; }
     bool IsControlVisible(EPillowControl Control) const;
     bool IsWaitingForRoom() const { return PendingSummon != ESummonRequest::None; }
     bool IsInSettings() const { return SettingsSection != EPillowControl::None; }
@@ -178,6 +181,10 @@ private:
     void ActivateSettings(EPillowControl Control);
     void RestorePanelSizeAndPosition();
     void SelectCompanionAvatar(EPillowControl Control);
+    bool ApplyCompanionAvatar(EPillowControl Control);
+    void LoadCompanionPreferences();
+    void SaveCompanionPreferences();
+    void ActivateCompanionPreference(EPillowControl Control);
     void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
@@ -390,6 +397,9 @@ private:
     float NightGain = 1.0f;
     float NightLightGain = 1.0f;
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
+    FPillowCompanionPreferences CompanionPreferences;
+    FString CompanionPreferenceFile;
+    FText CompanionPreferenceFeedback;
     TSet<EPillowControl> AvailableAvatars;
     FText AvatarSelectionError;
     FPillowMixLevels Levels{0.70f, 0.40f, 1.0f, 0.80f};

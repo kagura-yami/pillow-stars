@@ -137,6 +137,68 @@ bool FPillowStarsCompanionAutonomyTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("No seat offer out of view and no kicking through a fitted-bed transfer cue"),
         bNoOffer && bSettled && Cue == EPillowCompanionRestCue::ReadInBed);
+
+    // A quiet preference governs spontaneous actions, not direct requests or the user's sleep switch.
+    Sit();
+    Companion->SetPace(EPillowCompanionPace::Quiet);
+    Companion->SetActivityContext(Bed, false, 0.0f);
+    bool bStayedSeated = true;
+    for (int32 Frame = 0; Frame < 1000; ++Frame)
+    {
+        Tick(LookingAway);
+        bStayedSeated &= Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::None
+            && !Companion->ConsumeSeatInvitation() && Rig->ActivityPose.Dangle < 0.01;
+    }
+    TestTrue(TEXT("Quiet companionship stays at the edge even with a known bed"), bStayedSeated);
+    Companion->RequestGesture(EPillowCompanionGesture::Greet);
+    for (int32 Frame = 0; Frame < 15; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("A requested greeting works while spontaneous invitations are off"), Rig->GestureWave > 0.8);
+    Companion->SetActivityContext(Bed, false, 0.0f, false, FVector::ForwardVector, EPillowCompanionRoutine::Drowsy);
+    for (int32 Frame = 0; Frame < 100; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("Explicit drowsiness still requires a fitted bed and overrides the quiet preference"),
+        Companion->ConsumeRestCue(false) == EPillowCompanionRestCue::None
+        && Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::LieOnSide);
+
+    Sit();
+    Companion->SetPace(EPillowCompanionPace::Gradual);
+    Companion->SetRoomBrightness(0.18f);
+    Companion->SetActivityContext(Bed, false, 0.0f);
+    for (int32 Frame = 0; Frame < 800; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("Gradual wind-down softens the legs before transfer and skips invitations"),
+        Rig->ActivityPose.Dangle < 0.02 && !Companion->ConsumeSeatInvitation()
+        && Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::None);
+    Companion->SetActivityContext(Bed, true, 0.0f, true);
+    Tick(LookingAway);
+    Companion->SetActivityContext(Bed, false, 0.0f);
+    for (int32 Frame = 0; Frame < 200; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("A conversation starts a fresh wait instead of triggering a delayed transfer"),
+        Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::None);
+    for (int32 Frame = 0; Frame < 720; ++Frame)
+    {
+        const FVector Direction = (Frame / 80) % 2 ? FVector::ForwardVector : FVector::RightVector;
+        Companion->SetActivityContext(Bed, false, 0.0f, false, Direction);
+        Tick(LookingAway);
+    }
+    TestTrue(TEXT("An ordinary head turn does not restart pacing or bypass a missing bed"),
+        Companion->ConsumeRestCue(false) == EPillowCompanionRestCue::None
+        && Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::LieOnSide
+        && Companion->ConsumeRestCue(true) == EPillowCompanionRestCue::None);
+    Companion->TransitionTo(FTransform(Bed.Center + FVector(0, 0, 11)), EPillowCompanionPose::Side, Bed);
+    for (int32 Frame = 0; Frame < 400 && Companion->IsTransitioningPose(); ++Frame) { Tick(LookingAway); }
+    TestFalse(TEXT("The roll reaches a stable side pose"), Companion->IsTransitioningPose());
+    const FName Blink(TEXT("Blink"));
+    for (int32 Frame = 0; Frame < 405; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("A long blink precedes sleep in a dim room"),
+        Companion->GetBedAction() == EPillowCompanionBedAction::Daydream && Rig->GetMorphTarget(Blink) > 0.55f);
+    for (int32 Frame = 0; Frame < 52; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("She briefly reopens her eyes"), Rig->GetMorphTarget(Blink) < 0.15f);
+    for (int32 Frame = 0; Frame < 110; ++Frame) { Tick(LookingAway); }
+    TestTrue(TEXT("She closes her eyes without a book or a face-down sleep"),
+        Companion->GetBedAction() == EPillowCompanionBedAction::Sleep && Rig->GetMorphTarget(Blink) > 0.95f
+        && Companion->GetCompanionPose() == EPillowCompanionPose::Side && Rig->ActivityPose.Reading < 0.01);
+    Companion->SetPace(EPillowCompanionPace::Natural);
+    Tick(LookingAway);
+    TestTrue(TEXT("Changing preference alone does not wake her"), Companion->GetBedAction() == EPillowCompanionBedAction::Sleep);
     Owner->Destroy();
     return true;
 }

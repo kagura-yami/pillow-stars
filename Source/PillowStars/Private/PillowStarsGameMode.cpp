@@ -31,6 +31,7 @@
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
+#include "Misc/App.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
@@ -45,7 +46,6 @@
 #include "HeadMountedDisplayFunctionLibrary.h"
 #include "IOpenXRHMD.h"
 #include "IXRTrackingSystem.h"
-#include "Misc/App.h"
 #include "Misc/CoreDelegates.h"
 #include "OpenXRCore.h"
 #endif
@@ -236,6 +236,11 @@ void APillowStarsPawn::BeginPlay()
         {
             AvailableAvatars.Add(Avatar.Control);
         }
+    }
+    if (!GIsAutomationTesting && !FApp::IsUnattended())
+    {
+        CompanionPreferenceFile = FPaths::ProjectSavedDir() / TEXT("PillowStars/Companion.prefs");
+        LoadCompanionPreferences();
     }
     CompanionDialogue->Build();
     PointerMaterial = MakeTint(PointerIdleTint);
@@ -1194,20 +1199,58 @@ void APillowStarsPawn::SetBedsideTargetReady(bool bReady)
     }
 }
 
+bool APillowStarsPawn::ApplyCompanionAvatar(EPillowControl Control)
+{
+    if (!AvailableAvatars.Contains(Control)) { return false; }
+    if (Control == SelectedAvatar) { return true; }
+    const FLocalAvatar* Avatar = Algo::FindBy(LocalAvatars, Control, &FLocalAvatar::Control);
+    if (!Companion->SetAvatarRig(Avatar ? FString(Avatar->Folder) : FString())) { return false; }
+    SelectedAvatar = Control;
+    return true;
+}
+
+void APillowStarsPawn::LoadCompanionPreferences()
+{
+    CompanionPreferences = FPillowCompanionPreferences::Load(CompanionPreferenceFile);
+    CompanionPreferenceFeedback = FText::GetEmpty();
+    Companion->SetPace(CompanionPreferences.Pace);
+    // A public install may have fewer rigs. Never replace the stored choice on load.
+    if (!ApplyCompanionAvatar(CompanionPreferences.Avatar))
+    {
+        ApplyCompanionAvatar(EPillowControl::AvatarVictoria);
+        if (HasAvatarChoices())
+        {
+            CompanionPreferenceFeedback = LOCTEXT("RigFallback", "上次的角色不可用，已选默认角色");
+        }
+    }
+}
+
+void APillowStarsPawn::SaveCompanionPreferences()
+{
+    CompanionPreferenceFeedback = FText::GetEmpty();
+    if (!CompanionPreferenceFile.IsEmpty() && !CompanionPreferences.Save(CompanionPreferenceFile))
+    {
+        CompanionPreferenceFeedback = LOCTEXT("PreferenceWriteError", "本次已生效，未能保存到本机");
+    }
+}
+
 void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
 {
     if (Control == SelectedAvatar || !AvailableAvatars.Contains(Control))
     {
         return;
     }
-    const FLocalAvatar* Avatar = Algo::FindBy(LocalAvatars, Control, &FLocalAvatar::Control);
     const bool bReplaceAtBed = bCompanion && ConfirmedBedsideSeat.IsSet() && bBedsideViewValid
         && !Companion->IsEntering() && !Companion->IsStanding() && !IsPlacingCompanion();
-    if (Companion->SetAvatarRig(Avatar ? FString(Avatar->Folder) : FString()))
+    if (ApplyCompanionAvatar(Control))
     {
         CancelPendingSummon();
         CancelBedsidePlacement();
-        SelectedAvatar = Control;
+        if (CompanionPreferences.bRememberAvatar)
+        {
+            CompanionPreferences.Avatar = Control;
+            SaveCompanionPreferences();
+        }
         AvatarSelectionError = FText::GetEmpty();
         ClearCompanion();
         if (bReplaceAtBed)

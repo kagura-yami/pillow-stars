@@ -28,6 +28,12 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
+    if (Control == EPillowControl::OpenCompanionPreferences ||
+        PillowPanelLayout::GetControlPage(Control) == EPillowPanelPage::CompanionPreferences)
+    {
+        if (IsControlVisible(Control)) { ActivateCompanionPreference(Control); }
+        return;
+    }
     if (PillowPanelLayout::GetControlPage(Control) == EPillowPanelPage::Routines)
     {
         if (IsControlVisible(Control)) { ActivateRoutineControl(Control); }
@@ -139,6 +145,38 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     }
 }
 
+void APillowStarsPawn::ActivateCompanionPreference(EPillowControl Control)
+{
+    switch (Control)
+    {
+    case EPillowControl::OpenCompanionPreferences:
+        SetPanelPage(GetPanelPage() == EPillowPanelPage::Companion
+            ? EPillowPanelPage::CompanionPreferences : EPillowPanelPage::Companion);
+        return;
+    case EPillowControl::RememberAvatar:
+        CompanionPreferences.bRememberAvatar = !CompanionPreferences.bRememberAvatar;
+        CompanionPreferences.Avatar = CompanionPreferences.bRememberAvatar ? SelectedAvatar : EPillowControl::AvatarVictoria;
+        break;
+    case EPillowControl::PaceNatural: CompanionPreferences.Pace = EPillowCompanionPace::Natural; break;
+    case EPillowControl::PaceGradual: CompanionPreferences.Pace = EPillowCompanionPace::Gradual; break;
+    case EPillowControl::PaceQuiet: CompanionPreferences.Pace = EPillowCompanionPace::Quiet; break;
+    default: return;
+    }
+    Companion->SetPace(CompanionPreferences.Pace);
+    SaveCompanionPreferences();
+    Panel->RequestRenderUpdate();
+}
+
+FText APillowStarsPawn::GetCompanionPaceLabel() const
+{
+    switch (CompanionPreferences.Pace)
+    {
+    case EPillowCompanionPace::Gradual: return LOCTEXT("GradualLabel", "慢慢入睡");
+    case EPillowCompanionPace::Quiet: return LOCTEXT("QuietLabel", "安静陪伴");
+    default: return LOCTEXT("NaturalLabel", "自然陪伴");
+    }
+}
+
 bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
 {
     if (const auto* Choice = FPillowNightProgram::ForScene(Control))
@@ -161,7 +199,12 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::RoutineBreath: return bSaveWithBreath;
     case EPillowControl::PageScene: return GetPanelPage() == EPillowPanelPage::Scene;
     case EPillowControl::PageAudio: return GetPanelPage() == EPillowPanelPage::Audio || GetPanelPage() == EPillowPanelPage::Mixer;
-    case EPillowControl::PageCompanion: return GetPanelPage() == EPillowPanelPage::Companion;
+    case EPillowControl::PageCompanion:
+        return GetPanelPage() == EPillowPanelPage::Companion || GetPanelPage() == EPillowPanelPage::CompanionPreferences;
+    case EPillowControl::PaceNatural: return CompanionPreferences.Pace == EPillowCompanionPace::Natural;
+    case EPillowControl::PaceGradual: return CompanionPreferences.Pace == EPillowCompanionPace::Gradual;
+    case EPillowControl::PaceQuiet: return CompanionPreferences.Pace == EPillowCompanionPace::Quiet;
+    case EPillowControl::RememberAvatar: return HasAvatarChoices() && CompanionPreferences.bRememberAvatar;
     case EPillowControl::AvatarVictoria:
     case EPillowControl::AvatarEku:
     case EPillowControl::AvatarLime:
@@ -193,6 +236,11 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
 {
     if (IsMiniPanel()) { return PillowPanelLayout::FindMiniControl(Control) != nullptr; }
     if (Control == EPillowControl::ExpandPanel) { return false; }
+    if (Control == EPillowControl::OpenCompanionPreferences)
+    {
+        return GetPanelPage() == EPillowPanelPage::CompanionPreferences
+            || (GetPanelPage() == EPillowPanelPage::Companion && !IsPlacingCompanion() && !IsWaitingForRoom());
+    }
     if (Control == EPillowControl::QuickMix)
     {
         return GetPanelPage() == EPillowPanelPage::Tonight && !Bedtime.Program && HasSavedMix();
@@ -211,6 +259,10 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
         return false;
     }
     if (*Page == EPillowPanelPage::Routines) { return IsRoutineControlVisible(Control); }
+    if (*Page == EPillowPanelPage::CompanionPreferences)
+    {
+        return Control != EPillowControl::RememberAvatar || HasAvatarChoices();
+    }
     if (*Page == EPillowPanelPage::Settings)
     {
         switch (Control)

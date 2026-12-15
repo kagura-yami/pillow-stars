@@ -209,8 +209,12 @@ EMenuGlyph GetGlyph(EPillowControl Control)
     case EPillowControl::NoiseLevel: return EMenuGlyph::Noise;
     case EPillowControl::NatureLevel: return EMenuGlyph::Wave;
     case EPillowControl::CompanionLevel: return EMenuGlyph::Heart;
+    case EPillowControl::OpenCompanionPreferences:
+    case EPillowControl::PaceNatural:
     case EPillowControl::Companion:
     case EPillowControl::PageCompanion: return EMenuGlyph::Heart;
+    case EPillowControl::PaceQuiet: return EMenuGlyph::Cloud;
+    case EPillowControl::PaceGradual:
     case EPillowControl::NightScene:
     case EPillowControl::Goodnight: return EMenuGlyph::Moon;
     case EPillowControl::MoonScene: return EMenuGlyph::FullMoon;
@@ -739,6 +743,14 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::QuickMix:
     case EPillowControl::PlayMix: return LOCTEXT("PlayMix", "播放收藏");
     case EPillowControl::PageCompanion: return LOCTEXT("PageCompanion", "陪伴");
+    case EPillowControl::OpenCompanionPreferences:
+        return Session.IsValid() && Session->GetPanelPage() == EPillowPanelPage::CompanionPreferences
+            ? LOCTEXT("Back", "返回") : LOCTEXT("CompanionPreferences", "陪伴偏好");
+    case EPillowControl::PaceNatural: return LOCTEXT("Natural", "自然陪伴");
+    case EPillowControl::PaceGradual: return LOCTEXT("Gradual", "慢慢入睡");
+    case EPillowControl::PaceQuiet: return LOCTEXT("Quiet", "安静陪伴");
+    case EPillowControl::RememberAvatar: return Session.IsValid() && Session->IsControlSelected(Control)
+        ? LOCTEXT("RememberOn", "记住角色 · 开") : LOCTEXT("RememberOff", "记住角色 · 关");
     case EPillowControl::AvatarVictoria: return LOCTEXT("AvatarVictoria", "维多利亚");
     case EPillowControl::AvatarEku: return LOCTEXT("AvatarEku", "Eku");
     case EPillowControl::AvatarLime: return LOCTEXT("AvatarLime", "Lime");
@@ -817,7 +829,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool 
     }
     const bool bTab = IsTab(Control);
     const bool bUtility = Control == EPillowControl::Close || Control == EPillowControl::Move || Control == EPillowControl::Settings
-        || Control == EPillowControl::ExpandPanel
+        || Control == EPillowControl::ExpandPanel || Control == EPillowControl::OpenCompanionPreferences
         || Control == EPillowControl::OpenMixer || Control == EPillowControl::PickSounds || Control == EPillowControl::QuickMix;
     const auto GetBrush = [WeakSession = Session, Control, bTab]() -> const FSlateBrush*
     {
@@ -888,10 +900,12 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool 
 
     const EMenuGlyph Glyph = GetGlyph(Control);
     const bool bAvatar = PillowPanelLayout::IsAvatar(Control);
-    const bool bEmphasize = bTab || Control == EPillowControl::Companion || Control == EPillowControl::ExtendTimer
+    const bool bPace = Control == EPillowControl::PaceNatural || Control == EPillowControl::PaceGradual
+        || Control == EPillowControl::PaceQuiet;
+    const bool bEmphasize = bTab || bPace || Control == EPillowControl::Companion || Control == EPillowControl::ExtendTimer
         || (Control >= EPillowControl::PlayRoutine1 && Control <= EPillowControl::PlayRoutine3)
         || Control == EPillowControl::SaveMix || Control == EPillowControl::ResumeBedtime || Control == EPillowControl::OpenRelease;
-    const bool bCompactLabel = bAvatar || bTab || bUtility || Control == EPillowControl::Timer
+    const bool bCompactLabel = bAvatar || bTab || bUtility || bPace || Control == EPillowControl::RememberAvatar || Control == EPillowControl::Timer
         || Control == EPillowControl::RoutineBreath || PillowPanelLayout::RoutineIndex(Control) != INDEX_NONE
         || Control == EPillowControl::Drowsy || Control == EPillowControl::ExtendTimer;
     const int32 TextSize = bCompactLabel ? 22 : 25;
@@ -915,14 +929,18 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool 
     };
 
     TSharedRef<SHorizontalBox> Content = SNew(SHorizontalBox);
-    if (Control == EPillowControl::Settings)
+    if (Control == EPillowControl::Settings || Control == EPillowControl::OpenCompanionPreferences)
     {
-        const auto IsBack = [WeakSession = Session] { return WeakSession.IsValid() && WeakSession->IsInSettings(); };
+        const auto IsBack = [WeakSession = Session, Control]
+        {
+            return WeakSession.IsValid() && (Control == EPillowControl::Settings ? WeakSession->IsInSettings()
+                : WeakSession->GetPanelPage() == EPillowPanelPage::CompanionPreferences);
+        };
         Content->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 9, 0)
         [
             SNew(SOverlay)
             + SOverlay::Slot()
-            [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Gear).Tint_Lambda(IconInk).Size(27.0f)
+            [ SNew(SPillowMenuGlyph).Glyph(Glyph).Tint_Lambda(IconInk).Size(27.0f)
                 .Visibility_Lambda([IsBack] { return IsBack() ? EVisibility::Collapsed : EVisibility::HitTestInvisible; }) ]
             + SOverlay::Slot()
             [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Back).Tint_Lambda(IconInk).Size(27.0f)
@@ -958,6 +976,23 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool 
             .Visibility_Lambda([IsSelected] { return IsSelected() ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
             [ SNew(SPillowMenuGlyph).Glyph(EMenuGlyph::Check).Tint(FSlateColor(Accent)).Size(21.0f) ]
         ];
+    }
+    if (bPace)
+    {
+        const FText Description = Control == EPillowControl::PaceNatural
+            ? LOCTEXT("NaturalDetail", "她会张望，偶尔邀你坐下\n安静一会儿就去休息")
+            : Control == EPillowControl::PaceGradual
+                ? LOCTEXT("GradualDetail", "静静看书，或侧身躺下\n慢慢闭上眼睛")
+                : LOCTEXT("QuietDetail", "不主动上床或发出邀请\n仍会回应你的触碰");
+        return SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0)
+            .HAlign(HAlign_Center).VAlign(VAlign_Center)
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                [ Content ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+                [ SNew(STextBlock).Text(Description).Justification(ETextJustify::Center).Font(Font(18)).ColorAndOpacity(Ink) ]
+            ];
     }
     return SNew(SBorder).BorderImage_Lambda(GetBrush).Padding(0)
         .HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -1306,19 +1341,65 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
             .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetTimerSummary() : FText::GetEmpty(); })
         ]
     ];
-    Canvas->AddSlot().Position(FVector2D(46, 105)).Size(FVector2D(480, 36))
+    const auto CompanionHeading = [WeakSession = Session]
+    {
+        const auto* Pawn = WeakSession.Get();
+        return Pawn && (Pawn->GetPanelPage() == EPillowPanelPage::Companion
+            || Pawn->GetPanelPage() == EPillowPanelPage::CompanionPreferences)
+            ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+    };
+    Canvas->AddSlot().Position(FVector2D(46, 97)).Size(FVector2D(988, 46))
     [
-        SNew(STextBlock).Font(Font(21)).ColorAndOpacity(SecondaryInk)
-        .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Companion); })
-        .Text_Lambda([WeakSession = Session]
-        {
-            const APillowStarsPawn* Pawn = WeakSession.Get();
-            if (Pawn && Pawn->IsPlacingCompanion())
+        SNew(SHorizontalBox).Visibility_Lambda(CompanionHeading)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+        [
+            SNew(STextBlock).Font(Font(21, true)).ColorAndOpacity(Ink)
+            .Text_Lambda([WeakSession = Session]
             {
-                return Pawn->IsMeasuringBed() ? LOCTEXT("MarkBed", "标记床面") : LOCTEXT("PickSeat", "选择位置");
-            }
-            return LOCTEXT("Avatar", "陪伴角色");
-        })
+                const APillowStarsPawn* Pawn = WeakSession.Get();
+                if (Pawn && Pawn->IsPlacingCompanion())
+                {
+                    return Pawn->IsMeasuringBed() ? LOCTEXT("MarkBed", "标记床面") : LOCTEXT("PickSeat", "选择位置");
+                }
+                return Pawn && Pawn->GetPanelPage() == EPillowPanelPage::CompanionPreferences
+                    ? LOCTEXT("Pace", "陪伴节奏") : LOCTEXT("Avatar", "陪伴角色");
+            })
+        ]
+        + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).HAlign(HAlign_Right)
+        [
+            SNew(STextBlock).Font(Font(18)).ColorAndOpacity(IndicationInk)
+            .Text_Lambda([WeakSession = Session]
+            {
+                const APillowStarsPawn* Pawn = WeakSession.Get();
+                if (!Pawn || Pawn->IsPlacingCompanion()) { return FText::GetEmpty(); }
+                const FText Feedback = Pawn->GetCompanionPreferenceFeedback();
+                if (!Feedback.IsEmpty()) { return Feedback; }
+                return Pawn->GetPanelPage() == EPillowPanelPage::CompanionPreferences
+                    ? LOCTEXT("RestSurface", "确认床面后，她才能躺下") : Pawn->GetCompanionPaceLabel();
+            })
+        ]
+    ];
+    Canvas->AddSlot().Position_Lambda([WeakSession = Session]
+    {
+        return FVector2D(WeakSession.IsValid() && WeakSession->HasAvatarChoices() ? 382 : 46, 294);
+    }).Size(FVector2D(652, 62))
+    [
+        SNew(SBox).VAlign(VAlign_Center)
+        .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::CompanionPreferences); })
+        [
+            SNew(STextBlock).Font(Font(19)).ColorAndOpacity(SecondaryInk)
+            .Text_Lambda([WeakSession = Session]
+            {
+                const APillowStarsPawn* Pawn = WeakSession.Get();
+                if (!Pawn || !Pawn->HasAvatarChoices())
+                {
+                    return LOCTEXT("OneCompanion", "当前角色为维多利亚，陪伴节奏只保存在本机");
+                }
+                return Pawn->IsControlSelected(EPillowControl::RememberAvatar)
+                    ? LOCTEXT("RecallAvatar", "下次默认选中她，仍需手动召唤")
+                    : LOCTEXT("DefaultAvatar", "下次预选维多利亚，仍需手动召唤");
+            })
+        ]
     ];
     // A single installed avatar is information, not an inactive button.
     Canvas->AddSlot().Position(FVector2D(46, 146)).Size(FVector2D(988, 74))
@@ -1461,30 +1542,33 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
 
     Canvas->AddSlot().Position_Lambda([WeakSession = Session]
     {
-        return FVector2D(46, WeakSession.IsValid() && WeakSession->IsPlacingCompanion() ? 165 : 322);
-    }).Size(FVector2D(988, 42))
+        return FVector2D(46, WeakSession.IsValid() && WeakSession->IsPlacingCompanion() ? 158 : 306);
+    }).Size(FVector2D(988, 56))
     [
-        SNew(STextBlock).Font(Font(22)).ColorAndOpacity(IndicationInk)
+        SNew(SBox).VAlign(VAlign_Center)
         .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Companion); })
-        .Text_Lambda([WeakSession = Session]
-        {
-            const APillowStarsPawn* Pawn = WeakSession.Get();
-            if (!Pawn)
+        [
+            SNew(STextBlock).Font(Font(22)).ColorAndOpacity(IndicationInk)
+            .Text_Lambda([WeakSession = Session]
             {
-                return FText::GetEmpty();
-            }
-            const FText Hint = Pawn->GetCompanionPlacementHint();
-            if (!Hint.IsEmpty())
-            {
-                return Hint;
-            }
-            if (Pawn->IsCompanionOn())
-            {
-                return LOCTEXT("Talk", "点击角色，选择互动动作");
-            }
-            return Pawn->HasAvatarChoices() ? LOCTEXT("PickCompanion", "选择角色后点击召唤，也可以先选床沿")
-                : LOCTEXT("SummonHint", "点击召唤，或选择床沿指定她坐的位置");
-        })
+                const APillowStarsPawn* Pawn = WeakSession.Get();
+                if (!Pawn)
+                {
+                    return FText::GetEmpty();
+                }
+                const FText Hint = Pawn->GetCompanionPlacementHint();
+                if (!Hint.IsEmpty())
+                {
+                    return Hint;
+                }
+                if (Pawn->IsCompanionOn())
+                {
+                    return LOCTEXT("Talk", "点击角色，选择互动动作");
+                }
+                return Pawn->HasAvatarChoices() ? LOCTEXT("PickCompanion", "选择角色后点击召唤，也可以先选床沿")
+                    : LOCTEXT("SummonHint", "点击召唤，或选择床沿指定她坐的位置");
+            })
+        ]
     ];
 
     TSharedRef<SCanvas> Mini = SNew(SCanvas);

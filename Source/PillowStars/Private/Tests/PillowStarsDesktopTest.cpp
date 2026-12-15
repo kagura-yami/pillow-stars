@@ -301,6 +301,10 @@ struct FPillowStarsPanelTestAccess
                 ClickVisible(EPillowControl::OpenMixer);
                 break;
             case EPillowPanelPage::Companion: ClickVisible(EPillowControl::PageCompanion); break;
+            case EPillowPanelPage::CompanionPreferences:
+                ClickVisible(EPillowControl::PageCompanion);
+                ClickVisible(EPillowControl::OpenCompanionPreferences);
+                break;
             case EPillowPanelPage::Timer: ClickVisible(EPillowControl::Timer); break;
             case EPillowPanelPage::Settings: ClickVisible(EPillowControl::Settings); break;
             }
@@ -543,6 +547,119 @@ struct FPillowStarsPanelTestAccess
         Pawn.Panel->RequestRenderUpdate();
     }
 
+    static void CheckCompanionPreferences(FAutomationTestBase& Test, APillowStarsPawn& Pawn,
+        TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using Button = EPillowControl;
+        using Page = EPillowPanelPage;
+        Test.TestTrue(TEXT("Automation starts with real companion preferences disconnected"), Pawn.CompanionPreferenceFile.IsEmpty());
+        const FString Temp = FPaths::CreateTempFilename(*FPaths::ProjectSavedDir(), TEXT("TestCompanion-"), TEXT(".bin"));
+        TGuardValue<FString> File(Pawn.CompanionPreferenceFile, Temp);
+        const auto Press = [&](Button Control) { PressVisible(Test, Pawn, Control); };
+        const auto Snapshot = [&](const TCHAR* Name)
+        {
+            Pawn.CancelPanelPointer();
+            Pawn.Panel->RequestRenderUpdate();
+            Capture(Name);
+        };
+        const auto MeshPath = [&]() -> FString
+        {
+            const auto* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+            return Rig && Rig->GetSkeletalMeshAsset() ? Rig->GetSkeletalMeshAsset()->GetPathName() : FString();
+        };
+        const FString DefaultMesh = MeshPath();
+        const double Deadline = Pawn.TimerDeadline;
+        const float Volume = Pawn.Volume;
+        const bool bHasChoices = Pawn.HasAvatarChoices();
+        Button Selected = Button::AvatarVictoria;
+        for (Button Avatar : PillowPanelLayout::Avatars)
+        {
+            if (Avatar != Button::AvatarVictoria && Pawn.IsControlVisible(Avatar))
+            {
+                Press(Avatar);
+                Selected = Avatar;
+                break;
+            }
+        }
+        const FString SelectedMesh = MeshPath();
+        Test.TestTrue(TEXT("The unplaced character can be selected without summoning"),
+            Pawn.IsControlSelected(Selected) && !Pawn.IsCompanionOn() && !Pawn.Companion->IsPlaced()
+            && (!bHasChoices || (Selected != Button::AvatarVictoria && !SelectedMesh.IsEmpty() && SelectedMesh != DefaultMesh)));
+        Press(Button::OpenCompanionPreferences);
+        Test.TestTrue(TEXT("Preferences stay inside Companion and hide placement actions"),
+            Pawn.GetPanelPage() == Page::CompanionPreferences && Pawn.IsControlSelected(Button::PageCompanion)
+            && !Pawn.IsControlVisible(Button::Companion) && !Pawn.IsControlVisible(Button::BedsidePlacement)
+            && !Pawn.IsControlVisible(Selected) && Pawn.IsControlSelected(Button::PaceNatural)
+            && Pawn.IsControlVisible(Button::RememberAvatar) == bHasChoices
+            && (!bHasChoices || Pawn.IsControlSelected(Button::RememberAvatar)));
+        Press(Button::PaceGradual);
+        Test.TestTrue(TEXT("Gradual pacing is exclusive and saved locally"),
+            Pawn.IsControlSelected(Button::PaceGradual) && !Pawn.IsControlSelected(Button::PaceNatural)
+            && !Pawn.IsControlSelected(Button::PaceQuiet) && IFileManager::Get().FileSize(*Temp) > 0);
+        Snapshot(TEXT("CompanionPace.png"));
+        Press(Button::OpenCompanionPreferences);
+        Test.TestTrue(TEXT("The header returns to the character picker"),
+            Pawn.GetPanelPage() == Page::Companion && !Pawn.IsControlVisible(Button::PaceQuiet));
+        Snapshot(TEXT("CompanionGradual.png"));
+
+        // Simulate opening the same profile in a default-only package, without erasing the personal selection.
+        {
+            TGuardValue<TSet<Button>> PublicBuild(Pawn.AvailableAvatars, TSet<Button>{Button::AvatarVictoria});
+            Pawn.LoadCompanionPreferences();
+            Press(Button::OpenCompanionPreferences);
+            Test.TestTrue(TEXT("A missing remembered rig falls back to Victoria without losing pacing"),
+                Pawn.IsControlSelected(Button::AvatarVictoria) && MeshPath() == DefaultMesh
+                && Pawn.IsControlSelected(Button::PaceGradual) && !Pawn.IsControlVisible(Button::RememberAvatar));
+            Snapshot(TEXT("CompanionPacePublic.png"));
+            Press(Button::PageCompanion);
+            Test.TestTrue(TEXT("The Companion tab also returns to the picker"), Pawn.GetPanelPage() == Page::Companion);
+        }
+        Pawn.LoadCompanionPreferences();
+        Test.TestTrue(TEXT("Reopening with the original rigs restores the saved mesh and keeps the room empty"),
+            Pawn.IsControlSelected(Selected) && MeshPath() == SelectedMesh && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
+        Press(Button::OpenCompanionPreferences);
+        if (bHasChoices)
+        {
+            Press(Button::RememberAvatar);
+            Test.TestTrue(TEXT("Opting out keeps the current selection for this session"),
+                !Pawn.IsControlSelected(Button::RememberAvatar) && Pawn.IsControlSelected(Selected) && MeshPath() == SelectedMesh);
+        }
+        Press(Button::PaceQuiet);
+        Snapshot(TEXT("CompanionPaceOff.png"));
+        Press(Button::PageCompanion);
+        Pawn.LoadCompanionPreferences();
+        Test.TestTrue(TEXT("Quiet pacing survives independently of avatar memory"),
+            Pawn.IsControlSelected(Button::PaceQuiet) && !Pawn.IsControlSelected(Button::PaceGradual)
+            && (!bHasChoices || !Pawn.IsControlSelected(Button::RememberAvatar))
+            && Pawn.IsControlSelected(Button::AvatarVictoria) && MeshPath() == DefaultMesh
+            && !Pawn.IsCompanionOn() && !Pawn.Companion->IsPlaced() && !Pawn.IsPlacingCompanion()
+            && Pawn.TimerDeadline == Deadline && Pawn.Volume == Volume);
+        Press(Button::OpenCompanionPreferences);
+        if (IFileManager::Get().FileSize(*Temp) > 0)
+        {
+            // A file cannot also be a directory. Exercise failed saves without changing filesystem permissions.
+            {
+                TGuardValue<FString> Blocked(Pawn.CompanionPreferenceFile, Temp / TEXT("Child.bin"));
+                Press(Button::PaceNatural);
+                Test.TestTrue(TEXT("Failed persistence is explained while the new pace stays active"),
+                    Pawn.IsControlSelected(Button::PaceNatural) && !Pawn.GetCompanionPreferenceFeedback().IsEmpty());
+                Snapshot(TEXT("CompanionPaceError.png"));
+            }
+            Pawn.LoadCompanionPreferences();
+            Test.TestTrue(TEXT("The last saved pace is still readable and clears the transient message"),
+                Pawn.IsControlSelected(Button::PaceQuiet) && Pawn.GetCompanionPreferenceFeedback().IsEmpty());
+        }
+        Press(Button::PaceNatural);
+        Test.TestTrue(TEXT("The natural pace button restores the default"),
+            Pawn.IsControlSelected(Button::PaceNatural) && !Pawn.IsControlSelected(Button::PaceQuiet));
+        Press(Button::PageCompanion);
+        Pawn.CancelPanelPointer();
+        Test.TestTrue(TEXT("Remove the isolated preferences"), IFileManager::Get().Delete(*Temp));
+        Pawn.LoadCompanionPreferences();
+        Test.TestTrue(TEXT("A fresh session has natural pacing and remembers only explicit selections"),
+            Pawn.IsControlSelected(Button::PaceNatural) && (!bHasChoices || Pawn.IsControlSelected(Button::RememberAvatar)));
+    }
+
     static bool IsLoadingRecording(const APillowStarsPawn& Pawn)
     {
         return Pawn.PendingRecordingLoad.IsValid();
@@ -773,6 +890,7 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("Summoning without a known XR bed highlights the manual placement and explains the next step"),
             Pawn.IsPlacingCompanion() && !Pawn.IsCompanionOn() && !InitialHint.IsEmpty()
             && !Pawn.IsControlVisible(EPillowControl::Companion)
+            && !Pawn.IsControlVisible(EPillowControl::OpenCompanionPreferences)
             && Pawn.IsControlVisible(EPillowControl::BedsidePlacement));
         if (!Pawn.IsPlacingCompanion())
         {
@@ -1733,6 +1851,21 @@ struct FPillowStarsPanelTestAccess
         Pawn.Tick(0.0f);
     }
 
+    static void PrepareBookMaterial(FAutomationTestBase& Test, APlayerController& Player)
+    {
+#if WITH_EDITOR
+        // These renders run in one tick. The initially hidden book would otherwise
+        // be recorded with a placeholder shader on a cold desktop cache.
+        UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr,
+            TEXT("/Game/PillowStars/Companion/M_CompanionBook.M_CompanionBook"));
+        if (!Test.TestNotNull(TEXT("The book material is available"), Material)) { return; }
+        Material->CacheShaders(EMaterialShaderPrecompileMode::Synchronous);
+        auto* Resource = Material->GetMaterialResource(Player.GetWorld()->GetFeatureLevel());
+        if (Resource) { Resource->FinishCompilation(); }
+        Test.TestTrue(TEXT("Book shaders are ready for recording"), Resource && Resource->IsGameThreadShaderMapComplete());
+#endif
+    }
+
     // Isolated, opt-in render. The player, headset and production animation clock are never moved.
     static void RecordRest(FAutomationTestBase& Test, APlayerController& Player, APillowStarsPawn& Pawn)
     {
@@ -1741,12 +1874,14 @@ struct FPillowStarsPanelTestAccess
         if (!Test.TestTrue(TEXT("The authored companion and bed reference meshes are available"),
             Rig && Rig->GetSkeletalMeshAsset() && Cube && Pawn.Sphere && Pawn.TintMaterial)) { return; }
 
-        constexpr int32 Width = 1024, Height = 640, Rate = 20, FrameCount = 31 * Rate;
+        constexpr int32 Width = 1024, Height = 640, Rate = 20;
+        const bool bGradual = FParse::Param(FCommandLine::Get(), TEXT("PillowRestGradual"));
+        const int32 FrameCount = (bGradual ? 132 : 31) * Rate;
         constexpr int32 RestStart = 10 * Rate, RollStart = RestStart + 14 * Rate;
         const bool bOpposite = FParse::Param(FCommandLine::Get(), TEXT("PillowRestOpposite"));
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
-        const FString Path = Directory / (bOpposite ? TEXT("RestOpposite") : TEXT("Rest"));
+        const FString Path = Directory / (bGradual ? TEXT("RestGradual") : (bOpposite ? TEXT("RestOpposite") : TEXT("Rest")));
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!Test.TestTrue(TEXT("Open companion frame stream"), Frames.IsValid())) { return; }
 
@@ -1793,10 +1928,18 @@ struct FPillowStarsPanelTestAccess
         bool bEyesStayedClosed = true;
         const FName Blink(TEXT("Blink"));
         UPillowStarsCompanion* Actor = Pawn.Companion;
+        // Keep the audience within normal conversation distance, independently of the wide camera.
+        const FVector Viewer = bGradual ? Top + Facing * 164.0 + FVector(-28, 0, 90) : Eye;
+        int32 ReadingFrames = 0, ReleasedFrames = 0, SideRestFrames = 0;
+        if (bGradual)
+        {
+            PrepareBookMaterial(Test, Player);
+            Pawn.ActivateCompanionPreference(EPillowControl::PaceGradual);
+        }
         for (int32 Frame = 0; Frame < FrameCount; ++Frame)
         {
-            if (Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
-            if (Frame == 3 * Rate)
+            if (!bGradual && Frame == Rate / 2) { Actor->RequestGesture(EPillowCompanionGesture::Greet); }
+            if (!bGradual && Frame == 3 * Rate)
             {
                 const TOptional<FVector> Spot = Actor->FindInvitationPoint(Eye);
                 if (Test.TestTrue(TEXT("There is an open space beside the seated companion"), Spot.IsSet()))
@@ -1805,9 +1948,9 @@ struct FPillowStarsPanelTestAccess
                     Actor->RequestGesture(EPillowCompanionGesture::Invite);
                 }
             }
-            if (Frame == 7 * Rate) { Actor->RequestGesture(EPillowCompanionGesture::Stretch); }
-            if (Frame == RestStart) { Pawn.ToggleDrowsy(); }
-            if (Frame == RollStart)
+            if (!bGradual && Frame == 7 * Rate) { Actor->RequestGesture(EPillowCompanionGesture::Stretch); }
+            if (!bGradual && Frame == RestStart) { Pawn.ToggleDrowsy(); }
+            if (!bGradual && Frame == RollStart)
             {
                 Test.TestTrue(TEXT("Side sleep precedes the turn"), !Actor->IsTransitioningPose()
                     && Actor->GetCompanionPose() == EPillowCompanionPose::Side
@@ -1817,7 +1960,7 @@ struct FPillowStarsPanelTestAccess
             }
             for (int32 Substep = 0; Substep < 3; ++Substep)
             {
-                Pawn.AdvanceCompanionInteraction(1.0f / (3 * Rate), Eye, true);
+                Pawn.AdvanceCompanionInteraction(1.0f / (3 * Rate), Viewer, true);
                 Rig->RefreshBoneTransforms();
             }
             FVector Head, Left, Right;
@@ -1826,14 +1969,25 @@ struct FPillowStarsPanelTestAccess
             Left -= Top;
             Right -= Top;
             const float Closed = Rig->GetMorphTarget(Blink);
-            if (Frame == RollStart - 1)
+            if (bGradual)
+            {
+                if (Rig->ActivityPose.Reading > 0.9) { ++ReadingFrames; }
+                if (ReadingFrames > 0 && Actor->GetBedAction() == EPillowCompanionBedAction::Daydream
+                    && Rig->ActivityPose.Reading < 0.01)
+                {
+                    if (Actor->GetCompanionPose() == EPillowCompanionPose::Prone) { ++ReleasedFrames; }
+                    if (Actor->GetCompanionPose() == EPillowCompanionPose::Side) { ++SideRestFrames; }
+                }
+                bSawRoll |= ReadingFrames > 0 && Actor->IsTransitioningPose();
+            }
+            if (!bGradual && Frame == RollStart - 1)
             {
                 const FName Middle = bOpposite ? TEXT("J_Bip_R_Middle3") : TEXT("J_Bip_L_Middle3");
                 const FVector Finger = Rig->GetBoneLocation(Middle) - Top;
                 Test.TestTrue(FString::Printf(TEXT("The lower hand rests below the eyes (%.1f cm toward the feet)"),
                     Finger.X - Head.X), Rig->GetBoneIndex(Middle) != INDEX_NONE && Finger.X - Head.X > 6.0);
             }
-            if (Frame >= RollStart)
+            if (!bGradual && Frame >= RollStart)
             {
                 bSawRoll |= Actor->IsTransitioningPose();
                 bEyesStayedClosed &= Closed > 0.94f;
@@ -1860,9 +2014,21 @@ struct FPillowStarsPanelTestAccess
         const bool bComplete = Frames->Tell() == static_cast<int64>(FrameCount) * Width * Height * sizeof(FColor);
         Test.TestTrue(TEXT("Every frame and bone sample was recorded"), Frames->Close() && bComplete
             && FFileHelper::SaveStringToFile(Trace, *(Path + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
-        Test.TestTrue(TEXT("The sleeper rolled onto her back and kept her eyes closed"), bSawRoll && bEyesStayedClosed
-            && !Actor->IsTransitioningPose() && Actor->GetCompanionPose() == EPillowCompanionPose::Supine
-            && Actor->GetBedAction() == EPillowCompanionBedAction::Sleep);
+        if (bGradual)
+        {
+            Test.TestTrue(TEXT("The autonomous reader rests her hands before rolling to sleep"),
+                ReadingFrames > 32 * Rate && ReleasedFrames > 0 && ReleasedFrames < Rate && SideRestFrames > 22 * Rate
+                && bSawRoll && !Actor->IsTransitioningPose()
+                && Actor->GetCompanionPose() == EPillowCompanionPose::Side && Rig->GetMorphTarget(Blink) > 0.95f
+                && Actor->GetBedAction() == EPillowCompanionBedAction::Sleep);
+            Pawn.ActivateCompanionPreference(EPillowControl::PaceNatural);
+        }
+        else
+        {
+            Test.TestTrue(TEXT("The sleeper rolled onto her back and kept her eyes closed"), bSawRoll && bEyesStayedClosed
+                && !Actor->IsTransitioningPose() && Actor->GetCompanionPose() == EPillowCompanionPose::Supine
+                && Actor->GetBedAction() == EPillowCompanionBedAction::Sleep);
+        }
         Capture->DestroyComponent();
         Cushion->DestroyComponent();
         Mattress->DestroyComponent();
@@ -1981,17 +2147,7 @@ struct FPillowStarsPanelTestAccess
                 && Actor->GetBedAction() == EPillowCompanionBedAction::Read && Rig->GetActivityHead(Head))) { return; }
             Focus = (Head + Book->GetComponentLocation()) * 0.5;
             Eye = Focus + FVector(91, -76, 69);
-#if WITH_EDITOR
-            // The entire clip renders within one automation tick. Let the hidden
-            // prop compile its desktop shaders before capturing that tick.
-            if (UMaterialInterface* Material = Book->GetMaterial(0)->GetMaterial())
-            {
-                Material->CacheShaders(EMaterialShaderPrecompileMode::Synchronous);
-                auto* Resource = Material->GetMaterialResource(Player.GetWorld()->GetFeatureLevel());
-                if (Resource) { Resource->FinishCompilation(); }
-                Test.TestTrue(TEXT("Book shaders are ready for recording"), Resource && Resource->IsGameThreadShaderMapComplete());
-            }
-#endif
+            PrepareBookMaterial(Test, Player);
             UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
             if (Cube)
             {
@@ -2882,6 +3038,10 @@ bool FCheckDesktopSession::Update()
         PanelTest::CheckDefaultAvatar(*Check, *Pawn, [&]
         {
             Check->TestTrue(TEXT("The one-avatar version renders"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelPublic.png")));
+        });
+        PanelTest::CheckCompanionPreferences(*Check, *Pawn, [&](const TCHAR* Name)
+        {
+            Check->TestTrue(FString::Printf(TEXT("Companion panel capture %s"), Name), CapturePanelPreview(*Player, *Pawn, Name));
         });
         PanelTest::CheckLocalAvatars(*Check, *Pawn);
         PanelTest::CheckBedsidePlacement(*Check, *Pawn, [&]

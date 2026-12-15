@@ -13,6 +13,7 @@ enum class EPillowPanelPage : uint8
     Timer,
     Settings,
     Routines,
+    CompanionPreferences,
 };
 
 enum class EPillowControl : uint8
@@ -106,6 +107,11 @@ enum class EPillowControl : uint8
     DeleteRoutine1, DeleteRoutine2, DeleteRoutine3,
     CancelRoutine1, CancelRoutine2, CancelRoutine3,
     ConfirmRoutine1, ConfirmRoutine2, ConfirmRoutine3,
+    OpenCompanionPreferences,
+    PaceNatural,
+    PaceGradual,
+    PaceQuiet,
+    RememberAvatar,
 };
 
 struct FPillowControlBounds
@@ -207,6 +213,7 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::OpenMixer,     556,  28, 194, 54},
     {EPillowControl::PickSounds,    556,  28, 194, 54},
     {EPillowControl::QuickMix,      556,  28, 194, 54},
+    {EPillowControl::OpenCompanionPreferences, 556, 28, 194, 54},
     {EPillowControl::SettingsGeneral, 46, 108, 245, 54},
     {EPillowControl::SettingsAbout,   46, 172, 245, 54},
     {EPillowControl::SettingsUpdates, 46, 236, 245, 54},
@@ -279,13 +286,18 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::AvatarLime,      446, 146, 187, 74},
     {EPillowControl::AvatarChiffon,   646, 146, 187, 74},
     {EPillowControl::AvatarChocolat,  846, 146, 188, 74},
-    {EPillowControl::Companion,        46, 236, 230, 76},
-    {EPillowControl::BedsidePlacement, 294, 236, 230, 76},
-    {EPillowControl::MeasureBed,      542, 236, 230, 76},
-    {EPillowControl::SceneScan,       790, 236, 244, 76},
-    {EPillowControl::BedsideLower,    542, 236, 230, 76},
-    {EPillowControl::BedsideHigher,   790, 236, 244, 76},
-    {EPillowControl::UndoCorner,      542, 236, 230, 76},
+    {EPillowControl::Companion,        46, 232, 230, 68},
+    {EPillowControl::BedsidePlacement, 294, 232, 230, 68},
+    {EPillowControl::MeasureBed,      542, 232, 230, 68},
+    {EPillowControl::SceneScan,       790, 232, 244, 68},
+    {EPillowControl::BedsideLower,    542, 232, 230, 68},
+    {EPillowControl::BedsideHigher,   790, 232, 244, 68},
+    {EPillowControl::UndoCorner,      542, 232, 230, 68},
+
+    {EPillowControl::PaceNatural,      46, 146, 316, 132},
+    {EPillowControl::PaceGradual,     382, 146, 316, 132},
+    {EPillowControl::PaceQuiet,       718, 146, 316, 132},
+    {EPillowControl::RememberAvatar,   46, 294, 316,  62},
 
     {EPillowControl::TimerOff,        46, 161, 153, 106},
     {EPillowControl::Timer5,         213, 161, 153, 106},
@@ -375,6 +387,11 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::SceneScan:
     case EPillowControl::UndoCorner:
         return EPillowPanelPage::Companion;
+    case EPillowControl::PaceNatural:
+    case EPillowControl::PaceGradual:
+    case EPillowControl::PaceQuiet:
+    case EPillowControl::RememberAvatar:
+        return EPillowPanelPage::CompanionPreferences;
     case EPillowControl::Timer5:
     case EPillowControl::Drowsy:
     case EPillowControl::ExtendTimer:

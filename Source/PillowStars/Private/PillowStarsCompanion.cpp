@@ -2214,7 +2214,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
             const auto& Activity = MotionRig->ActivityPose;
             const float Dim = RoomBrightness < 0.30f ? 0.65f * FMath::SmoothStep(4.0f, 14.0f, QuietTime) : 0.0f;
             const float Calm = FMath::Max3(Rest, static_cast<float>(Activity.Sleeping),
-                Routine == EPillowCompanionRoutine::Drowsy ? 0.9f : Dim);
+                Routine == EPillowCompanionRoutine::Drowsy ? 0.9f : FMath::Max(Dim, SettlingCalm));
             Breath.Advance(DeltaSeconds, Calm, Activity.Yawn, Activity.PresetBlend, ActivityProps && ActivityProps->HasSleepVoice());
             MotionRig->ChestBreath = Breath.Chest;
         }

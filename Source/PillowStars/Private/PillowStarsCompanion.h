@@ -8,6 +8,7 @@
 #include "PillowStarsDrape.h"
 #include "PillowStarsDrapeRibbon.h"
 #include "PillowStarsCompanionPose.h"
+#include "PillowStarsCompanionPreferences.h"
 #include "PillowStarsCompanion.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -311,6 +312,7 @@ public:
     bool IsEntering() const { return bEntering; }
     bool IsStanding() const { return bStanding; }
     void SetAutonomous(bool bEnabled);
+    void SetPace(EPillowCompanionPace InPace);
     void SetDialogueExpression(const UPillowStarsCompanionDialogue* Dialogue);
 #if WITH_DEV_AUTOMATION_TESTS
     void PreviewComicFace(int32 Index, float Strength);
@@ -536,6 +538,8 @@ private:
     FVector InvitationPoint = FVector::ZeroVector;
     bool bUserInteracting = false;
     EPillowCompanionRoutine Routine = EPillowCompanionRoutine::Normal;
+    EPillowCompanionPace Pace = EPillowCompanionPace::Natural;
+    float SettlingCalm = 0.0f;
     bool bDrowsyPoseChosen = false;
     bool bConversing = false;
     bool bWasConversing = false;
