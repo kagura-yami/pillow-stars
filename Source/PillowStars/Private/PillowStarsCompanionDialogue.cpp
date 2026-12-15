@@ -164,6 +164,9 @@ void UPillowStarsCompanionDialogue::Build()
         ]
     ];
     SetSlateWidget(Canvas);
+    // Manual redraw alone leaves a Slate component ticking. Each render request
+    // now wakes it for one draw. The pawn still updates the world anchor.
+    SetTickMode(ETickMode::Disabled);
 }
 
 void UPillowStarsCompanionDialogue::Open(bool bStanding, EPillowCompanionPose Pose)
@@ -174,7 +177,7 @@ void UPillowStarsCompanionDialogue::Open(bool bStanding, EPillowCompanionPose Po
     Line = EPillowCompanionLine::Listening;
     LineAge = 0.0f;
     Hovered = EPillowCompanionDirective::None;
-    RequestRenderUpdate();
+    if (IsVisible()) { RequestRenderUpdate(); }
 }
 
 void UPillowStarsCompanionDialogue::Dismiss()
@@ -185,6 +188,7 @@ void UPillowStarsCompanionDialogue::Dismiss()
     Hovered = EPillowCompanionDirective::None;
     bAnchored = false;
     SetVisibility(false);
+    SetComponentTickEnabled(false);
 }
 
 void UPillowStarsCompanionDialogue::Respond(EPillowCompanionDirective Command, bool bAccepted)
@@ -201,7 +205,7 @@ void UPillowStarsCompanionDialogue::Respond(EPillowCompanionDirective Command, b
     RemainingSeconds = 2.6f;
     Display = EDisplay::Reply;
     Hovered = EPillowCompanionDirective::None;
-    RequestRenderUpdate();
+    if (IsVisible()) { RequestRenderUpdate(); }
 }
 
 void UPillowStarsCompanionDialogue::Say(const FText& Message, EPillowCompanionLine Cue)
@@ -213,7 +217,7 @@ void UPillowStarsCompanionDialogue::Say(const FText& Message, EPillowCompanionLi
         LineAge = 0.0f;
         RemainingSeconds = 3.4f;
         Display = EDisplay::Ambient;
-        RequestRenderUpdate();
+        if (IsVisible()) { RequestRenderUpdate(); }
     }
 }
 
@@ -269,6 +273,7 @@ void UPillowStarsCompanionDialogue::Advance(float DeltaSeconds, const FVector& W
     if (!bHasAnchor)
     {
         SetVisibility(false);
+        SetComponentTickEnabled(false);
         Hovered = EPillowCompanionDirective::None;
         bAnchored = false;
         return;
@@ -337,7 +342,7 @@ void UPillowStarsCompanionDialogue::SetHovered(EPillowCompanionDirective Directi
     if (Hovered != Directive)
     {
         Hovered = Directive;
-        RequestRenderUpdate();
+        if (IsVisible()) { RequestRenderUpdate(); }
     }
 }
 

@@ -55,6 +55,33 @@ bool FPillowStarsGuestWalkTest::RunTest(const FString& Parameters)
         Rig->RefreshBoneTransforms();
     };
     Tick(Viewer);
+    if (TestTrue(TEXT("A stationary visitor has a reusable standing base"), Rig->Entrance && Rig->CachedStand))
+    {
+        const auto Original = *Rig->Entrance;
+        const uint32 Hits = Rig->StandCacheHits;
+        const TArray<FTransform> Solved = Rig->StandingScratch;
+        TArray<FTransform> Pose = Rig->ReferencePose;
+        Rig->Entrance->Elapsed += 1.0;
+        Rig->ApplyEntrance(Pose);
+        bool bExact = Pose.Num() == Solved.Num();
+        for (int32 I = 0; bExact && I < Pose.Num(); ++I) { bExact = Pose[I].Equals(Solved[I], 0.0); }
+        TestTrue(TEXT("Elapsed time alone reuses every planted bone unchanged"), bExact && Rig->StandCacheHits == Hits + 1);
+        Rig->Entrance->Feet[0].X += 1.0;
+        Rig->ApplyEntrance(Pose);
+        Rig->Entrance->FootYaw[1] = FRotator(0, 5, 0).Quaternion() * Original.FootYaw[1];
+        Rig->ApplyEntrance(Pose);
+        Rig->Entrance->Floor.AddToTranslation(FVector(0, 0, 2));
+        Rig->ApplyEntrance(Pose);
+        TestTrue(TEXT("Moving either foot or floor recomputes the base"), Rig->StandCacheHits == Hits + 1);
+        Rig->Entrance->Wave = 0.5;
+        Rig->ApplyEntrance(Pose);
+        TestFalse(TEXT("A doorway wave releases the planted cache"), Rig->CachedStand.IsSet());
+        Rig->Entrance = Original;
+        Rig->ApplyEntrance(Pose);
+        TestTrue(TEXT("A planted pose can be cached again"), Rig->CachedStand.IsSet());
+        Rig->FindContactBones();
+        TestFalse(TEXT("Rebinding even a same-size skeleton invalidates the base"), Rig->CachedStand.IsSet());
+    }
     const FVector Heading = -Guest->GetForwardVector();
     Walk.Face(Start + Heading * 100.0);
     TestTrue(TEXT("A large change in attention takes steps"), Walk.IsMoving());

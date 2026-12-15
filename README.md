@@ -302,6 +302,12 @@ blender -b --factory-startup --python-exit-code 1 --python Scripts/CheckCompanio
 
 本地已安装 Chiffon 和 Chocolat 时，用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot -Evening` 生成双人离屏录像和逐帧 CSV。用例在 36 秒内检查抬头的时间差、同伴短途移动、主角自主躺下，并在录制结束后检查点击同伴的响应。测试使用简化床面，隐藏对话气泡。
 
+用 `.\Scripts\TestDesktop.ps1 -EngineRoot $EngineRoot -MeasureCompanions` 单独测量角色更新的 CPU 耗时。脚本先回放维多利亚，若本地有 Chocolat，还会回放双人场景。每种组合跑四组成对回放，交替交换连续求解（continuous）和开启布料休眠、站姿复用（optimized）的顺序。两组共用同一份程序和动作种子。每次按 72 Hz 固定步长推进 42 秒，汇总时排除第一秒。
+
+可在 `Saved/DesktopReports` 对应目录内查看 `CompanionSummary.csv` 的中位数和 P95，以及 `CompanionCPU.csv` 的逐帧耗时、动作阶段、裙摆与脚部采样坐标。每对回放逐帧检查动作阶段相同，采样点的最大偏差须小于 0.5 毫米。做跨版本比较时应使用相同的机器、角色和编译配置。
+
+计时范围是游戏线程上的角色交互更新和骨骼刷新，不含 GPU 绘制、录屏和读写文件。72 Hz 是回放步长，头显帧率需要单独实测。裙摆稳定至少 0.25 秒后才暂停求解，腰腿或床面变化会唤醒它。站立同伴仅复用双脚落地时的基础姿势，呼吸、触碰和表情仍然逐帧更新。
+
 近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色。加 `-Faces` 逐秒预览 14 组表情及复位，加 `-Idle` 观察无指令时的坐姿，加 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、视线与胸腔角度、手腕及头部位置。个人角色预览仅保留在本地。
 
 加 `-Social` 会在简化床面上输入挥手、双次点头、靠近和停留的模拟追踪数据，角色自行决定回应。录制 18 秒原速动作，气泡隐藏，CSV 额外记录回复编号、肩肘腕和中指根位置、腕部折角。加 `-Social -QuarterView` 可从拍床一侧复核动作。

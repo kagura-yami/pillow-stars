@@ -13,6 +13,7 @@
 #include "PillowStarsCompanion.generated.h"
 
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UAnimSequence;
 class UStaticMesh;
 class UStaticMeshComponent;
@@ -227,6 +228,11 @@ private:
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
     FPillowStarsDrape Drape;
+#if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
+    friend class FPillowStarsCompanionBenchmark;
+    struct FSampleTime { uint64 Stance = 0, Garment = 0, Shadows = 0, Body = 0; };
+    FSampleTime* SampleTime = nullptr;
+#endif
     FPillowStarsDrapeRibbon Ribbon;
     int32 Belt[3]{INDEX_NONE, INDEX_NONE, INDEX_NONE};
     void FindGarmentBones();
@@ -244,6 +250,16 @@ private:
     TArray<int32> UpperBodyBones;
     TArray<int32> HeadAndNeckBones;
     TArray<FTransform> ReferencePose;
+    // StandingScratch also holds the last planted base in component space.
+    // The rest of the pose pipeline always works on the engine's own buffer.
+    TArray<FTransform> StandingScratch;
+    TArray<FTransform> AnimatedScratch;
+    TOptional<FPillowCompanionEntrancePose> CachedStand;
+    FTransform CachedStandWorld = FTransform::Identity;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FPillowStarsGuestWalkTest;
+    uint32 StandCacheHits = 0;
+#endif
     TArray<int32> MirrorPartners;
     TArray<int32> Parents;
     TArray<TArray<int32>> Subtrees;
@@ -303,6 +319,7 @@ public:
     static constexpr double WalkStartPhase = 9.62 / 39.0;
 
     void Build();
+    bool BuildGuest(const FString& AssetFolder);
     bool SetAvatarRig(const FString& AssetFolder);
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     bool BeginDoorEntrance(const FTransform& FloorPose, const FPillowStarsBedOccluder& Bed = {});
@@ -344,7 +361,7 @@ public:
     void RebaseWorldAnchors(const FTransform& Delta);
     void Clear();
     bool IsPlaced() const { return bPlaced; }
-    bool UsesAuthoredModel() const { return AwakePose != nullptr && RestPose != nullptr; }
+    bool UsesAuthoredModel() const { return MotionRig || (AwakePose && RestPose); }
     bool CanLieDown() const { return SupportsPose(EPillowCompanionPose::Supine); }
     bool IsLyingDown() const { return bPlaced && RequestedPose != EPillowCompanionPose::Seated; }
     bool HasMotionRig() const { return MotionRig != nullptr; }
@@ -370,8 +387,11 @@ private:
     friend struct FPillowStarsPanelTestAccess;
     friend class FPillowStarsMannerismsTest;
     friend class FPillowStarsEveningCapture;
-    void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
-    void BuildMotionRig();
+    friend class FPillowStarsCompanionBenchmark;
+    void BuildFallback(UMaterialInterface* Base);
+    void BuildStaticPoses(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
+    bool BuildMotionRig(const FString& AssetFolder, bool bStandingOnly);
+    void ConfigureRigBounds(bool bDefaultAvatar);
     void RebuildAuthoredMaterials();
     void SetMotionFrame(UAnimSequence* Clip, float Time);
     void StartPoseTransition();

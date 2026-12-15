@@ -4,10 +4,14 @@ param(
     [Parameter(Mandatory)][string]$EngineRoot,
     [switch]$RequireLocalAvatars,
     [switch]$SkipBuild,
-    [switch]$CaptureWoodland
+    [switch]$CaptureWoodland,
+    [switch]$MeasureCompanions
 )
 
 $ErrorActionPreference = 'Stop'
+if ($MeasureCompanions -and ($RequireLocalAvatars -or $CaptureWoodland)) {
+    throw 'Run the companion benchmark separately from regression or recording.'
+}
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
 $editor = Join-Path $EngineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
@@ -32,9 +36,11 @@ if (!$SkipBuild) {
 $report = Join-Path $root ('Saved\DesktopReports\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Desktop.log'
+$suite = if ($MeasureCompanions) { 'PillowPerf.Companions' } else { 'PillowStars' }
+$requiredTest = if ($MeasureCompanions) { $suite } else { 'PillowStars.Desktop.Session' }
 $arguments = @(
     ('"{0}"' -f $project), '-game', '-NoHMD', '-RenderOffscreen', '-d3d12', '-nosound',
-    '-unattended', '-nosplash', '-nop4', '-ExecCmds="Automation RunTests PillowStars"',
+    '-unattended', '-nosplash', '-nop4', '-NoSaveConfig', ('-ExecCmds="Automation RunTests {0}"' -f $suite),
     '-TestExit="Automation Test Queue Empty"', ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
 )
 if ($RequireLocalAvatars) {
@@ -43,17 +49,43 @@ if ($RequireLocalAvatars) {
 if ($CaptureWoodland) {
     $arguments += '-PillowCaptureWoodland'
 }
+$start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
 $index = Join-Path $report 'index.json'
 if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $index -PathType Leaf)) {
     throw "Desktop automation exited with status $($process.ExitCode). See $log."
 }
 $result = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains 'PillowStars.Desktop.Session') {
+if ($result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains $requiredTest) {
     throw "Incomplete desktop run or test failure. See $index."
 }
 $result | Select-Object succeeded, succeededWithWarnings, failed, notRun
 Write-Output $index
+if ($MeasureCompanions) {
+    $file = Get-Item -LiteralPath (Join-Path $root 'Saved\DesktopChecks\CompanionCPU.csv')
+    if ($file.LastWriteTime -lt $start) { throw "Stale CPU samples. See $log." }
+    $csv = (Copy-Item -LiteralPath $file.FullName -Destination $report -PassThru).FullName
+    $frames = Import-Csv -LiteralPath $csv | Where-Object phase -ne 'warmup'
+    $stats = foreach ($mode in ($frames | Group-Object people, mode)) {
+        $phases = $mode.Group | Group-Object phase
+        foreach ($group in (@($mode) + @($phases))) {
+            [double[]]$times = $group.Group.total_us
+            [array]::Sort($times)
+            $n = $times.Length
+            [pscustomobject]@{
+                People = $mode.Group[0].people
+                Mode = $mode.Group[0].mode
+                Phase = if ($group -eq $mode) { 'all' } else { $group.Name }
+                Frames = $n
+                Median_us = [Math]::Round(($times[[Math]::Floor(($n - 1) / 2)] + $times[[Math]::Floor($n / 2)]) / 2, 1)
+                P95_us = [Math]::Round($times[[Math]::Ceiling(0.95 * $n) - 1], 1)
+            }
+        }
+    }
+    $stats | Export-Csv -LiteralPath (Join-Path $report 'CompanionSummary.csv')
+    $stats | Format-Table -AutoSize
+    Write-Output $csv
+}
 if ($CaptureWoodland) {
     # Use the same dry local sources and initial gain as the app. This is not a recording of headset audio.
     $checks = Join-Path $root 'Saved\DesktopChecks'

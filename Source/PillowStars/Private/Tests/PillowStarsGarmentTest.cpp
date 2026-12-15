@@ -176,8 +176,11 @@ bool FPillowStarsDrapePhysicsTest::RunTest(const FString& Parameters)
     };
     // Use the measured free hang as the datum, then remove a shelf without moving any body joint.
     const double FreeZ = Advance(0, {}, 90).Z;
+    TestTrue(TEXT("Still fabric sleeps after settling"), Drape.IsSleeping());
     const FPillowStarsBedOccluder Shelf{FVector(0, 0, FreeZ - 3.0), FVector::ForwardVector, FVector(80, 80, 11)};
-    const double HeldZ = Advance(0, Shelf, 45).Z;
+    Advance(0, Shelf, 1);
+    TestFalse(TEXT("A change in mattress contact wakes stationary fabric"), Drape.IsSleeping());
+    const double HeldZ = Advance(0, Shelf, 44).Z;
     const double FirstDrop = HeldZ - Advance(0, {}, 1).Z;
     const FVector Released = Advance(0, {}, 100);
     TestTrue(TEXT("Skin retains imported bone scale away from the mattress"),
@@ -187,6 +190,12 @@ bool FPillowStarsDrapePhysicsTest::RunTest(const FString& Parameters)
     for (int32 I = 1; I <= 4; ++I) { Moving = Advance(I * 2.0, {}, 1); }
     const double Lag = 8.0 - (Moving.Y - Released.Y);
     const double Residual = FMath::Abs(8.0 - (Advance(8.0, {}, 120).Y - Released.Y));
+    TestTrue(TEXT("Fabric can settle again after a step"), Drape.IsSleeping());
+    Advance(8.1, {}, 1);
+    TestFalse(TEXT("Small waist motion wakes the solver immediately"), Drape.IsSleeping());
+    Advance(8.1, {}, 120);
+    Drape.Hold();
+    TestFalse(TEXT("Tracking loss clears the solver sleep state"), Drape.IsSleeping());
     AddInfo(FString::Printf(TEXT("Drape cm: supported gain %.2f, first drop %.2f, total drop %.2f, lag %.2f, residual %.2f"),
         HeldZ - FreeZ, FirstDrop, Drop, Lag, Residual));
     TestTrue(TEXT("Shelf lifts the hem"), HeldZ - FreeZ > 5.0);

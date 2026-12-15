@@ -106,6 +106,7 @@ bool FPillowGuestWalk::Place(UPillowStarsCompanion& Guest, const FTransform& Sea
     Choice.Stand = Anchor;
     Choice.Mattress = Bed;
     Choice.UnitsPerCm = Unit;
+    Choice.RouteRandom.GenerateNewSeed();
     *this = MoveTemp(Choice);
     return true;
 }
@@ -118,7 +119,7 @@ bool FPillowGuestWalk::TryStroll(UPillowStarsCompanion& Guest, const FVector& Vi
     int32 Target = INDEX_NONE;
     // Vary the destination without ever doubling straight back when another
     // destination is reachable. The choice is made once, never per frame.
-    const int32 First = FMath::RandHelper(UE_ARRAY_COUNT(GuestStops));
+    const int32 First = RouteRandom.RandHelper(UE_ARRAY_COUNT(GuestStops));
     for (int32 N = 0; N < UE_ARRAY_COUNT(GuestStops); ++N)
     {
         const int32 Index = (First + N) % UE_ARRAY_COUNT(GuestStops);

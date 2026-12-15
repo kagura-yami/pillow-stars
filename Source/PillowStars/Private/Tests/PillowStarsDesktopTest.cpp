@@ -802,6 +802,27 @@ struct FPillowStarsPanelTestAccess
                 !Pawn.IsChoosingGuest() && Pawn.GetGuestAvatar() == Choices[0] && Pawn.Guest && Pawn.Guest->IsStanding()
                 && Pawn.IsControlSelected(Main) && Pawn.CompanionPreferences.Avatar == Main && !Pawn.IsControlVisible(Choices[0])
                 && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
+            if (Pawn.Guest && Pawn.GuestDialogue)
+            {
+                Test.TestTrue(TEXT("Guests load only the selected motion rig"),
+                    Pawn.Guest->MotionRig && Pawn.Guest->NaturalWalk && Pawn.Guest->PoseClips.IsEmpty()
+                    && !Pawn.Guest->CanLieDown() && !Pawn.Guest->PreviewBed && !Pawn.Guest->AwakePose && !Pawn.Guest->RestPose);
+                const auto* Props = Pawn.Guest->ActivityProps.Get();
+                Test.TestTrue(TEXT("Standing guests retain touch audio without reading or sleep props"),
+                    Props && Props->GetAttachChildren().Num() == 1
+                    && Props->GetAttachChildren()[0]->GetFName() == FName(TEXT("PillowCompanionFoley")));
+                auto* Dialogue = Pawn.GuestDialogue.Get();
+                Dialogue->Dismiss();
+                Test.TestFalse(TEXT("Dismissed guest dialogue stops ticking"), Dialogue->IsComponentTickEnabled());
+                Dialogue->Open(true, EPillowCompanionPose::Seated);
+                for (bool bTracking : {true, false, true})
+                {
+                    Dialogue->Advance(0.016f, Seat + FVector(0, 0, 80), Eye, bTracking);
+                    Test.TestTrue(TEXT("Dialogue requests a redraw on opening and on tracking recovery"),
+                        Dialogue->IsVisible() == bTracking && Dialogue->IsComponentTickEnabled() == bTracking);
+                }
+                Dialogue->Dismiss();
+            }
             Snapshot(TEXT("GuestPair.png"));
             Press(Button::GuestPicker);
             Test.TestTrue(TEXT("Manage highlights the current guest and allows a separate dismissal"),
@@ -890,7 +911,7 @@ struct FPillowStarsPanelTestAccess
         if (const auto* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>())
         {
             const float Blink = Rig->GetMorphTarget(TEXT("Blink"));
-            return Rig->IsVisible() && VisiblePose && !VisiblePose->IsVisible() && HiddenPose && !HiddenPose->IsVisible()
+            return Rig->IsVisible() && !VisiblePose && !HiddenPose
                 && FMath::IsNearlyEqual(Blink, bResting ? 1.0f : 0.0f, 0.05f);
         }
         return VisiblePose && VisiblePose->IsVisible() && HiddenPose && !HiddenPose->IsVisible();
@@ -922,20 +943,20 @@ struct FPillowStarsPanelTestAccess
 
     static FRotator AimAtCompanion(const APillowStarsPawn& Pawn, const FVector& Eye)
     {
-        const UStaticMeshComponent* Pose = FindAuthoredCompanionPose(Pawn, false);
-        const FVector Center = Pose ? Pose->GetStaticMesh()->GetBoundingBox().GetCenter() : FVector(0.0, 0.0, 24.0);
+        const FBox& Bounds = Pawn.Companion->GetSeatedBounds();
+        const FVector Center = Bounds.IsValid ? Bounds.GetCenter() : FVector(0.0, 0.0, 24.0);
         return (Pawn.Companion->GetComponentTransform().TransformPosition(Center) - Eye).Rotation();
     }
 
     static void FitSyntheticBedToCompanion(APillowStarsPawn& Pawn)
     {
-        const UStaticMeshComponent* Awake = FindAuthoredCompanionPose(Pawn, false);
-        if (!Awake)
+        const FBox& Bounds = Pawn.Companion->GetSeatedBounds();
+        if (!Bounds.IsValid)
         {
             return;
         }
 
-        const double CompanionFront = Awake->GetStaticMesh()->GetBoundingBox().Max.X;
+        const double CompanionFront = Bounds.Max.X;
         for (USceneComponent* Child : Pawn.Companion->GetAttachChildren())
         {
             if (UStaticMeshComponent* PreviewBed = Cast<UStaticMeshComponent>(Child))

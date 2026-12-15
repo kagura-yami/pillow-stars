@@ -19,13 +19,15 @@ public:
     };
 
     void Bind(const TArray<FTransform>& Reference, int32 Pelvis, const TArray<int32>& Joints);
-    void Reset() { bInitialized = false; }
+    void Reset() { bInitialized = false; QuietSeconds = 0.0; }
+    bool IsSleeping() const { return QuietSeconds >= 0.25; }
     void Hold();
     bool IsBound() const { return !Links.IsEmpty(); }
     void Advance(const FFrame& Input, double Seconds, const FPillowStarsBedOccluder& Bed);
     void Skin(TArray<FTransform>& Pose, const FTransform& Component) const;
 
 private:
+    friend class FPillowStarsCompanionBenchmark;
     struct FLink
     {
         int32 A, B;
@@ -46,10 +48,13 @@ private:
     static int32 Index(int32 Row, int32 Column) { return Row * Columns + (Column + Columns) % Columns; }
     FQuat Surface(int32 Row, int32 Column, bool bBind) const;
     void Initialize(const FFrame& Input);
-    void Step(const FFrame& Frame, double Dt, const FPillowStarsBedOccluder& Bed);
+    bool Step(const FFrame& Frame, double Dt, const FPillowStarsBedOccluder& Bed);
+    bool SameSupport(const FFrame& Frame, const FPillowStarsBedOccluder& Bed) const;
 
     FSample Samples[Count];
     TArray<FLink> Links;
     FFrame Previous;
+    FPillowStarsBedOccluder PreviousBed;
+    double QuietSeconds = 0.0;
     bool bInitialized = false;
 };

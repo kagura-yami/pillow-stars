@@ -19,6 +19,8 @@ struct FPillowGuestWalk
     void Rebase(const FTransform& Delta);
 
 private:
+    friend class FPillowStarsCompanionBenchmark;
+    FRandomStream RouteRandom;
     enum class EPhase : uint8 { Idle, Face, Align, Walk, Pause };
     EPhase Phase = EPhase::Idle;
     FTransform Floor = FTransform::Identity;

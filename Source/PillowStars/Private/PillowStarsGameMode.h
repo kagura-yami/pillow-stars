@@ -141,6 +141,7 @@ private:
     friend class FPillowStarsApproachCapture;
     friend class FPillowStarsCompositionCapture;
     friend class FPillowStarsEveningCapture;
+    friend class FPillowStarsCompanionBenchmark;
 
     enum class ESummonRequest : uint8 { None, Bedside, Doorway };
 

@@ -9,14 +9,17 @@ namespace
     struct FCapsule
     {
         FVector Origin, Axis;
-        double InverseLength2, StartRadius, Taper;
+        double InverseLength2, StartRadius, Taper, MinZ, MaxZ;
 
         FCapsule(const FVector& A, const FVector& B, double Start, double End)
             : Origin(A), Axis(B - A), InverseLength2(1.0 / FMath::Max(0.001, Axis.SizeSquared())),
-              StartRadius(Start), Taper(End - Start) {}
+              StartRadius(Start), Taper(End - Start),
+              MinZ(FMath::Min(A.Z - Start, B.Z - End)), MaxZ(FMath::Max(A.Z + Start, B.Z + End)) {}
 
         void Project(FVector& P, const FVector& Outside) const
         {
+            // Linear taper keeps the entire capsule within the two endpoint spheres' Z bounds.
+            if (P.Z < MinZ || P.Z > MaxZ) { return; }
             const double T = FMath::Clamp(((P - Origin) | Axis) * InverseLength2, 0.0, 1.0);
             const FVector Center = Origin + Axis * T;
             const FVector Delta = P - Center;
@@ -120,6 +123,7 @@ void FPillowStarsDrape::Bind(const TArray<FTransform>& Reference, int32 Pelvis, 
 
 void FPillowStarsDrape::Hold()
 {
+    QuietSeconds = 0.0;
     for (FSample& S : Samples) { S.Velocity = FVector::ZeroVector; }
 }
 
@@ -146,7 +150,7 @@ void FPillowStarsDrape::Initialize(const FFrame& Frame)
     bInitialized = true;
 }
 
-void FPillowStarsDrape::Step(const FFrame& Frame, double Dt, const FPillowStarsBedOccluder& Bed)
+bool FPillowStarsDrape::Step(const FFrame& Frame, double Dt, const FPillowStarsBedOccluder& Bed)
 {
     const double InvDt2 = 1.0 / (Dt * Dt);
     const double Air = FMath::Exp(-10.0 * Dt);
@@ -170,21 +174,38 @@ void FPillowStarsDrape::Step(const FFrame& Frame, double Dt, const FPillowStarsB
     FVector Guide[Count];
     FVector Start[Count];
     FVector NormalAt[Columns], Axis[Columns];
+    struct FGrain { double U, V, Weight; };
+    static const auto Grains = []
+    {
+        TStaticArray<FGrain, Columns> Result;
+        for (int32 C = 0; C < Columns; ++C)
+        {
+            const double Angle = C * (UE_TWO_PI / Columns);
+            const double V = FMath::Sin(Angle);
+            Result[C] = {FMath::Cos(Angle), V, FMath::SmoothStep(-0.36, 0.36, V)};
+        }
+        return Result;
+    }();
+    // Neighbouring columns over the same thigh share one flex frame.
+    FVector Thigh = FVector::ZeroVector, Normal = Facing, Direction = -Up;
+    double Fold = 0.0;
     for (int32 I = 0; I < Columns; ++I)
     {
         const FVector Pin = Frame.Waist.TransformPosition(Samples[I].Rest);
         Samples[I].Point = Pin;
         const FVector Rest = Samples[Index(Rings, I)].Rest;
-        const double Angle = I * (UE_TWO_PI / Columns);
-        const double U = FMath::Cos(Angle), V = FMath::Sin(Angle);
-        const double Weight = FMath::SmoothStep(-0.36, 0.36, V);
-        const FVector Thigh = FMath::Lerp(Frame.Knee[0] - Frame.Hip[0], Frame.Knee[1] - Frame.Hip[1], Weight);
-        const double Flex = FMath::Atan2(Thigh | Facing, -(Thigh | Up));
-        const FVector Normal = FQuat(Across, -Flex).RotateVector(Facing);
+        const auto& [U, V, Weight] = Grains[I];
+        if (I == 0 || Weight != Grains[I - 1].Weight)
+        {
+            Thigh = FMath::Lerp(Frame.Knee[0] - Frame.Hip[0], Frame.Knee[1] - Frame.Hip[1], Weight);
+            const double Flex = FMath::Atan2(Thigh | Facing, -(Thigh | Up));
+            Normal = FQuat(Across, -Flex).RotateVector(Facing);
+            Direction = Thigh.GetSafeNormal();
+            Fold = FMath::SmoothStep(0.32, 1.32, Flex) * FMath::SmoothStep(0.12, 0.76, Up.Z);
+        }
         NormalAt[I] = Normal;
-        Axis[I] = Thigh.GetSafeNormal();
-        const double Fold = FMath::SmoothStep(0.32, 1.32, Flex) * FMath::SmoothStep(0.12, 0.76, Up.Z);
-        const FVector Straight = Hip + Thigh.GetSafeNormal() * FMath::Abs(Rest.Z * Scale + ((Frame.Waist.GetLocation() - Hip) | Up))
+        Axis[I] = Direction;
+        const FVector Straight = Hip + Direction * FMath::Abs(Rest.Z * Scale + ((Frame.Waist.GetLocation() - Hip) | Up))
             + (Normal * Rest.X + Across * Rest.Y) * Scale;
         FVector Folded;
         if (U > 0.0)
@@ -224,11 +245,13 @@ void FPillowStarsDrape::Step(const FFrame& Frame, double Dt, const FPillowStarsB
             FVector& A = Samples[L.A].Point;
             FVector& B = Samples[L.B].Point;
             const FVector D = A - B;
-            const double Length = D.Size();
-            if (Length < UE_SMALL_NUMBER) { continue; }
+            const double Sq = D.SizeSquared();
             const double Rest = L.Length * Scale;
-            const double Error = Length - FMath::Clamp(Length, Rest * L.Compression, Rest);
-            if (Error == 0.0) { L.Lambda = 0.0; continue; }
+            const double MinLength = Rest * L.Compression;
+            if (Sq >= MinLength * MinLength && Sq <= Rest * Rest) { L.Lambda = 0.0; continue; }
+            const double Length = FMath::Sqrt(Sq);
+            if (Length < UE_SMALL_NUMBER) { continue; }
+            const double Error = Length - FMath::Clamp(Length, MinLength, Rest);
             const double Alpha = L.Compliance * InvDt2;
             const bool bPinned = L.B < Columns;
             const double DL = -(Error + Alpha * L.Lambda) / ((bPinned ? 1.0 : 2.0) + Alpha);
@@ -272,6 +295,8 @@ void FPillowStarsDrape::Step(const FFrame& Frame, double Dt, const FPillowStarsB
             Contact[I] |= SurfaceBed.Project(P, Margin * Scale);
         }
     }
+    bool bSettled = true;
+    const double ContactFriction = FMath::Exp(-42.0 * Dt);
     for (int32 I = Columns; I < Count; ++I)
     {
         FSample& S = Samples[I];
@@ -284,9 +309,24 @@ void FPillowStarsDrape::Step(const FFrame& Frame, double Dt, const FPillowStarsB
         // projecting away from that patch loses thickness as it is pressed.
         const double Room = SurfaceBed.FoldSpace(S.Point, Scale);
         S.Loft = FMath::Clamp((Room - 0.72) / (4.9 + Pleat), 0.065, 1.0);
-        const double Friction = Contact[I] ? FMath::Exp(-42.0 * Dt) : 1.0;
+        const double Friction = Contact[I] ? ContactFriction : 1.0;
         S.Velocity = ((S.Point - Start[I]) * (Friction / Dt)).GetClampedToMaxSize(240.0);
+        bSettled &= S.Velocity.SizeSquared() < FMath::Square(0.12 * Scale);
     }
+    return bSettled;
+}
+
+bool FPillowStarsDrape::SameSupport(const FFrame& Frame, const FPillowStarsBedOccluder& Bed) const
+{
+    if (PreviousBed.Center != Bed.Center || PreviousBed.HalfExtents != Bed.HalfExtents
+        || PreviousBed.Outward != Bed.Outward || PreviousBed.Up != Bed.Up
+        || !Previous.Waist.Equals(Frame.Waist, 1.e-6)) { return false; }
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        if (!Previous.Hip[Side].Equals(Frame.Hip[Side], 0.001) || !Previous.Knee[Side].Equals(Frame.Knee[Side], 0.001)
+            || !Previous.Ankle[Side].Equals(Frame.Ankle[Side], 0.001)) { return false; }
+    }
+    return true;
 }
 
 void FPillowStarsDrape::Advance(const FFrame& Input, double Seconds, const FPillowStarsBedOccluder& Bed)
@@ -296,12 +336,17 @@ void FPillowStarsDrape::Advance(const FFrame& Input, double Seconds, const FPill
         || Input.Waist.GetRotation().AngularDistance(Previous.Waist.GetRotation()) > 1.3)
     {
         Initialize(Input);
+        PreviousBed = Bed;
         // No free fall from the standing bind pose when spawned directly on a bed.
         for (int32 I = 0; I < 40; ++I) { Step(Input, StepSeconds, Bed); }
         Hold();
         return;
     }
     if (Seconds <= 0.0 || !FMath::IsFinite(Seconds)) { return; }
+    // Only sleep the fully settled cage. Keep the last simulated pins, so a
+    // sequence of sub-threshold movements still wakes it on accumulated motion.
+    bool bQuiet = SameSupport(Input, Bed);
+    if (bQuiet && IsSleeping()) { return; }
     const double Duration = FMath::Clamp(Seconds, 1.0 / 240.0, 1.0 / 15.0);
     const int32 Steps = FMath::CeilToInt(Duration / StepSeconds - 1.e-5);
     for (int32 StepIndex = 1; StepIndex <= Steps; ++StepIndex)
@@ -315,8 +360,10 @@ void FPillowStarsDrape::Advance(const FFrame& Input, double Seconds, const FPill
             Frame.Knee[I] = FMath::Lerp(Previous.Knee[I], Input.Knee[I], T);
             Frame.Ankle[I] = FMath::Lerp(Previous.Ankle[I], Input.Ankle[I], T);
         }
-        Step(Frame, Duration / Steps, Bed);
+        bQuiet &= Step(Frame, Duration / Steps, Bed);
     }
+    QuietSeconds = bQuiet ? QuietSeconds + Duration : 0.0;
+    PreviousBed = Bed;
     Previous = Input;
 }
 

@@ -1310,10 +1310,9 @@ void APillowStarsPawn::InviteGuest(EPillowControl Control)
     auto* Candidate = NewObject<UPillowStarsCompanion>(Host);
     Host->SetRootComponent(Candidate);
     Candidate->RegisterComponent();
-    Candidate->Build();
-    if (auto* Rig = Host->FindComponentByClass<UPillowStarsCompanionRig>()) { Rig->AddTickPrerequisiteActor(this); }
     const FLocalAvatar* Avatar = Algo::FindBy(LocalAvatars, Control, &FLocalAvatar::Control);
-    const bool bLoaded = !Avatar || Candidate->SetAvatarRig(Avatar->Folder);
+    const bool bLoaded = Candidate->BuildGuest(Avatar ? FString(Avatar->Folder) : FString());
+    if (auto* Rig = Host->FindComponentByClass<UPillowStarsCompanionRig>()) { Rig->AddTickPrerequisiteActor(this); }
     const double Unit = GetWorldSettings()->WorldToMeters * 0.01;
     const double Top = CurrentSeatedPose.GetLocation().Z;
     const FVector Viewer = View->GetComponentLocation();

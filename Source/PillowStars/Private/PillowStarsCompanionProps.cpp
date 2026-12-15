@@ -140,13 +140,31 @@ UStaticMesh* BuildBookMesh(UObject* Owner, const TArray<TObjectPtr<UMaterialInst
 }
 }
 
-void UPillowStarsCompanionProps::Build()
+void UPillowStarsCompanionProps::Build(bool bStandingOnly)
 {
     AActor* Owner = GetOwner();
-    if (!Owner || SleepBubble)
+    if (!Owner || InteractionAudio)
     {
         return;
     }
+    const auto MakeSpatialAudio = [Owner, this](FName Name, float Radius, float Falloff)
+    {
+        UAudioComponent* Audio = NewObject<UAudioComponent>(Owner, Name);
+        Audio->SetupAttachment(this);
+        Audio->bAutoActivate = false;
+        Audio->bOverrideAttenuation = true;
+        Audio->AttenuationOverrides.bSpatialize = true;
+        Audio->AttenuationOverrides.AttenuationShapeExtents = FVector(Radius, 0.0, 0.0);
+        Audio->AttenuationOverrides.FalloffDistance = Falloff;
+        Audio->RegisterComponent();
+        return Audio;
+    };
+    InteractionAudio = MakeSpatialAudio(TEXT("PillowCompanionFoley"), 30.0f, 145.0f);
+    HeadStroke = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_PetStroke.S_PetStroke"));
+    ClothTouch = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_ClothTouch.S_ClothTouch"));
+    // The walking guest can respond to touch but never occupies the bed.
+    if (bStandingOnly) { return; }
+
     UMaterialInterface* ReadingMaterial = LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Game/PillowStars/Companion/M_CompanionBook.M_CompanionBook"));
     if (ReadingMaterial)
@@ -211,24 +229,10 @@ void UPillowStarsCompanionProps::Build()
     }
     SleepBubble->SetSlateWidget(Canvas);
     SleepBubble->RegisterComponent();
+    SleepBubble->SetTickMode(ETickMode::Disabled);
 
-    const auto MakeSpatialAudio = [Owner, this](FName Name, float Radius, float Falloff)
-    {
-        UAudioComponent* Audio = NewObject<UAudioComponent>(Owner, Name);
-        Audio->SetupAttachment(this);
-        Audio->bAutoActivate = false;
-        Audio->bOverrideAttenuation = true;
-        Audio->AttenuationOverrides.bSpatialize = true;
-        Audio->AttenuationOverrides.AttenuationShapeExtents = FVector(Radius, 0.0, 0.0);
-        Audio->AttenuationOverrides.FalloffDistance = Falloff;
-        Audio->RegisterComponent();
-        return Audio;
-    };
     SleepBreath = MakeSpatialAudio(TEXT("PillowSleepBreath"), 35.0f, 170.0f);
     SleepBreath->SetSound(LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_CompanionSleep.S_CompanionSleep")));
-    InteractionAudio = MakeSpatialAudio(TEXT("PillowCompanionFoley"), 30.0f, 145.0f);
-    HeadStroke = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_PetStroke.S_PetStroke"));
-    ClothTouch = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_ClothTouch.S_ClothTouch"));
     PageTurn = LoadObject<USoundWave>(nullptr, TEXT("/Game/PillowStars/Audio/S_PageTurn.S_PageTurn"));
     NextPageTurnSeconds = FirstPageTurnSeconds;
 }
@@ -304,11 +308,7 @@ void UPillowStarsCompanionProps::SetBedOccluders(const FPillowStarsBedOccluder& 
 void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewer, const FVector& Head,
     const FVector& LeftHand, const FVector& RightHand, bool bSleeping, bool bReading, float Brightness, float Volume, bool bQuiet)
 {
-    if (!SleepBubble)
-    {
-        return;
-    }
-
+    // No bed props on the guest. Keep touch cooldowns and volume changes live.
     const bool bShowBook = Book && Book->GetStaticMesh() && bReading && !bSleeping && Brightness > UE_KINDA_SMALL_NUMBER
         && !Head.ContainsNaN() && !LeftHand.ContainsNaN() && !RightHand.ContainsNaN()
         && FVector::DistSquared2D(LeftHand, RightHand) > FMath::Square(7.0);
@@ -377,7 +377,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     }
     if (InteractionAudio && InteractionAudio->IsPlaying())
     {
-        const bool bPageSound = InteractionAudio->GetSound() == PageTurn.Get();
+        const bool bPageSound = PageTurn && InteractionAudio->GetSound() == PageTurn.Get();
         if (Volume <= UE_KINDA_SMALL_NUMBER || (bPageSound && (!bShowBook || bQuiet)))
         {
             StopInteractionAudio();
@@ -396,6 +396,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
         }
     }
 
+    if (!SleepBubble) { return; }
     const bool bValidSleep = bSleeping && !Head.ContainsNaN() && !Viewer.ContainsNaN();
     if (bValidSleep && !bQuiet)
     {
@@ -422,6 +423,7 @@ void UPillowStarsCompanionProps::Update(float DeltaSeconds, const FVector& Viewe
     else if (SleepBubble->IsVisible())
     {
         SleepBubble->SetVisibility(false);
+        SleepBubble->SetComponentTickEnabled(false);
         SleepSeconds = 0.0f;
     }
 
@@ -474,6 +476,7 @@ void UPillowStarsCompanionProps::Clear()
     if (SleepBubble)
     {
         SleepBubble->SetVisibility(false);
+        SleepBubble->SetComponentTickEnabled(false);
     }
     if (Book)
     {

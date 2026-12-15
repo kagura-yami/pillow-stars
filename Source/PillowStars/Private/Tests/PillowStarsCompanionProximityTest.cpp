@@ -60,7 +60,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     }
     UMeshComponent* Displayed = MotionRig ? static_cast<UMeshComponent*>(MotionRig) : Awake;
     UMaterialInstanceDynamic* Material = Displayed ? Cast<UMaterialInstanceDynamic>(Displayed->GetMaterial(0)) : nullptr;
-    if (!TestTrue(TEXT("Both seated poses and the opacity material are loaded"), Awake && Resting && Material))
+    const bool bExpectedMeshes = MotionRig ? (!Awake && !Resting && !LyingAwake && !LyingResting) : (Awake && Resting);
+    if (!TestTrue(TEXT("Only the active rig or its static fallback and opacity material are loaded"), bExpectedMeshes && Material))
     {
         Owner->Destroy();
         return false;
@@ -73,7 +74,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
     {
         FVector EyeInPose = Bounds.GetCenter();
         EyeInPose.X = Bounds.Max.X + Gap;
-        const FVector Eye = Awake->GetComponentTransform().TransformPosition(EyeInPose);
+        const FVector Eye = Displayed->GetComponentTransform().TransformPosition(EyeInPose);
         Companion->Advance(DeltaSeconds, Eye, bTracked);
     };
     const auto Opacity = [&] { return Material->K2_GetScalarParameterValue(TEXT("CompanionFade")); };
