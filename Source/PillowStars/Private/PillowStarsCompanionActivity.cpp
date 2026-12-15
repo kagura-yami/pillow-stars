@@ -1,6 +1,7 @@
 #include "PillowStarsCompanion.h"
 
 #include "PillowStarsCompanionProps.h"
+#include "PillowStarsEvening.h"
 #include "PillowStarsBedPosePlacement.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
@@ -129,6 +130,7 @@ bool UPillowStarsCompanion::ConsumeSeatInvitation()
 
 void UPillowStarsCompanion::ResetActivity()
 {
+    EveningRemaining = EveningDuration = 0.0f;
     Social = {};
     if (IdleRandom.GetInitialSeed() == 0)
     {
@@ -470,6 +472,55 @@ void UPillowStarsCompanion::ChooseIdleAction(const FVector& Viewer, const FVecto
     }
 }
 
+bool UPillowStarsCompanion::IsEveningBusy() const
+{
+    return !bPlaced || !bViewerTracked || !bAutonomous || bEntering || bResting || IsTransitioningPose()
+        || CurrentPose != EPillowCompanionPose::Seated || !MotionRig || MotionRig->HasCloseContact()
+        || HandReactionAge < 0.9f || EveningRemaining > 0.0f || GlanceRemaining > 0.0f
+        || Social.Attention > 0.0f || Social.Pending != EPillowSocialSignal::None
+        || ActiveGesture.IsSet() || HasMannerism() || bReclineRequested;
+}
+
+void UPillowStarsCompanion::ReactToEvening(EPillowEveningAction Action, float Duration, const FVector& Target)
+{
+    using EAction = EPillowEveningAction;
+    if (Action == EAction::Yawn || Action == EAction::Stretch)
+    {
+        if (!bStanding && !HasMannerism() && LegMotionTime < 0.0f && ShiftClock <= 0.0f)
+        {
+            if (Action == EAction::Stretch) { RequestGesture(EPillowCompanionGesture::Stretch); }
+            else if (YawnCooldown <= 0.0f) { RequestGesture(EPillowCompanionGesture::Yawn); }
+        }
+        return;
+    }
+    EveningAction = Action;
+    EveningRemaining = EveningDuration = Duration;
+    if (Action == EAction::LookAround || Action == EAction::LookUp || Action == EAction::LookAtFriend
+        || Action == EAction::WatchGlow)
+    {
+        bLookingAtRoom = Action == EAction::LookAround;
+        GlanceRemaining = Duration;
+        GazeLeadTime = 0.095f;
+        if (bLookingAtRoom)
+        {
+            RoomLookDuration = Duration;
+            GlanceTarget = FRotator(0.0, IdleRandom.RandRange(0, 1) ? 17.0 : -17.0, 0.0);
+        }
+        else
+        {
+            if (!GetActionAnchor(EveningEye)) { EveningEye = GetComponentLocation(); }
+            EveningFocus = Target;
+        }
+    }
+}
+
+bool UPillowStarsCompanion::FollowEveningLight(const FVector& Point)
+{
+    if (EveningRemaining <= 0.0f || EveningAction != EPillowEveningAction::WatchGlow) { return false; }
+    EveningFocus = Point;
+    return true;
+}
+
 void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& Viewer)
 {
     const float Step = FMath::Clamp(DeltaSeconds, 0.0f, MaxActivityStep);
@@ -520,6 +571,26 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     SettlingCalm = FMath::FInterpConstantTo(SettlingCalm, CalmTarget, Step, 0.28f);
     const double WindDown = bGradual ? SeatedCalm : (RoomBrightness <= DimBedtime ? FMath::SmoothStep(4.0f, 12.0f, QuietTime) : 0.0);
     const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuiet && !bContact && !bReplying;
+    if (EveningRemaining > 0.0f)
+    {
+        if (!bIdle || ActiveGesture)
+        {
+            EveningRemaining = 0.0f;
+            if (!bReplying) { GlanceRemaining = 0.0f; }
+        }
+        else
+        {
+            EveningRemaining = FMath::Max(0.0f, EveningRemaining - Step);
+            if (EveningAction == EPillowEveningAction::LookUp || EveningAction == EPillowEveningAction::WatchGlow
+                || EveningAction == EPillowEveningAction::LookAtFriend)
+            {
+                // Recompute local yaw through a whole-body turn. Use the initial
+                // eye position so neck animation cannot feed back into the target.
+                const auto Aim = GetComponentTransform().InverseTransformVectorNoScale(EveningFocus - EveningEye).Rotation();
+                GlanceTarget = FRotator(FMath::Clamp(Aim.Pitch, -20.0, 29.0), FMath::Clamp(Aim.Yaw, -48.0, 48.0), 0.0);
+            }
+        }
+    }
     // Settle before the transfer cue. A missing bed must not freeze her indefinitely.
     const float TransferAt = bGradual ? GradualReclineAt : ReclineAt;
     const bool bPreparingForBed = bSeated && (bReclineRequested
@@ -568,6 +639,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     }
     else if (bIdle && !ActiveGesture && bJustApproached && ApproachGlanceCooldown <= 0.0f)
     {
+        EveningRemaining = 0.0f;
         BeginGlance(1.05f);
         ApproachGlanceCooldown = 10.0f;
     }
@@ -575,7 +647,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     // Share a short recovery interval across independent idle clocks. Only
     // spontaneous movements wait here. A new greeting, approach or touch can
     // still elicit an immediate response, and the sleep timer keeps running.
-    const bool bOccupied = !bIdle || ActiveGesture.IsSet() || GlanceRemaining > 0.0f;
+    const bool bOccupied = !bIdle || ActiveGesture.IsSet() || GlanceRemaining > 0.0f || EveningRemaining > 0.0f;
     IdlePause = FMath::Max(0.0f, IdlePause - Step);
     if (!bOccupied && bIdleOccupied)
     {
@@ -732,6 +804,13 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     SmileTarget = FMath::Max3(bGreetingPose ? Envelope * 0.50f : 0.0f,
         static_cast<float>(Activity.Invite) * 0.45f, bAutonomous && bPettingNow ? 0.52f : 0.0f);
     if (bThanking) { SmileTarget = FMath::Max(SmileTarget, Envelope * 0.48f); }
+    if (EveningRemaining > 0.0f && (EveningAction == EPillowEveningAction::Smile
+        || EveningAction == EPillowEveningAction::LookAtFriend || EveningAction == EPillowEveningAction::Nod))
+    {
+        const float Ease = FMath::SmoothStep(0.1f, 0.72f, EveningDuration - EveningRemaining)
+            * FMath::SmoothStep(0.0f, 0.8f, EveningRemaining);
+        SmileTarget = FMath::Max(SmileTarget, Ease * (EveningAction == EPillowEveningAction::Smile ? 0.44f : 0.23f));
+    }
 }
 
 void UPillowStarsCompanion::UpdateActivityPresentation(float DeltaSeconds, const FVector& Viewer, float Blink, float TouchBlink)

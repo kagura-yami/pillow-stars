@@ -10,6 +10,7 @@ param(
     [switch]$QuarterView,
     [switch]$Idle,
     [switch]$Life,
+    [switch]$Evening,
     [ValidateRange(1,2147483647)][int]$LifeSeed = 9307,
     [switch]$Faces,
     [switch]$SkipBuild
@@ -18,8 +19,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($QuarterView -and !$Social) { throw 'QuarterView requires Social.' }
 if ($Reading -and $Avatar -ne 'Victoria') { throw 'The reading capture uses Victoria only.' }
-if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Social.IsPresent + [int]$Idle.IsPresent + [int]$Life.IsPresent + [int]$Faces.IsPresent -gt 1) {
-    throw 'Choose only one of reading, dialogue, social, idle, life or faces.'
+if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Social.IsPresent + [int]$Idle.IsPresent + [int]$Life.IsPresent + [int]$Faces.IsPresent + [int]$Evening.IsPresent -gt 1) {
+    throw 'Choose only one of reading, dialogue, social, idle, life, evening or faces.'
 }
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
@@ -35,13 +36,15 @@ if (!$SkipBuild) {
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
 $name = if ($Social) { "Social-$Avatar" } elseif ($Faces) { "Faces-$Avatar" } elseif ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } elseif ($Life) { "Life-$Avatar" } else { "Expressions-$Avatar" }
 if ($QuarterView) { $name = "Quarter-$Avatar" }
+if ($Evening) { $name = 'Evening' }
+$testName = if ($Evening) { 'PillowCapture.Evening' } else { 'PillowCapture.Expressions' }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
 $arguments = @(
     ('"{0}"' -f $project), '-game', '-NoHMD', '-RenderOffscreen', '-d3d12', '-nosound',
     '-unattended', '-nosplash', '-nop4', '-NoSaveConfig', "-PillowExpressionAvatar=$Avatar",
-    '-ExecCmds="Automation RunTests PillowCapture.Expressions"', '-TestExit="Automation Test Queue Empty"',
+    ('-ExecCmds="Automation RunTests {0}"' -f $testName), '-TestExit="Automation Test Queue Empty"',
     ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
 )
 if ($Reading) { $arguments += '-PillowReading' }
@@ -60,7 +63,7 @@ $checks = Join-Path $root 'Saved\DesktopChecks'
 $raw = Join-Path $checks "$name.bgra"
 $trace = Join-Path $checks "$name.csv"
 $stream = Get-Item -LiteralPath $raw -ErrorAction SilentlyContinue
-$expectedFrames = if ($Life) { 720 } elseif ($Social) { 360 } else { 280 }
+$expectedFrames = if ($Life -or $Evening) { 720 } elseif ($Social) { 360 } else { 280 }
 $samples = Get-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 if (!$stream -or !$samples -or $stream.LastWriteTime -lt $start -or $samples.LastWriteTime -lt $start -or
     $stream.Length -ne ($expectedFrames * 960L * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne $expectedFrames) {
@@ -76,6 +79,6 @@ $frames = & ffprobe -v error -select_streams v:0 -count_frames -show_entries str
 if ($LASTEXITCODE -ne 0 -or $frames -ne [string]$expectedFrames) { throw "Incomplete video. Raw frames retained at $raw." }
 Remove-Item -LiteralPath $raw
 Write-Output $video
-if ($process.ExitCode -ne 0 -or $result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains 'PillowCapture.Expressions') {
+if ($process.ExitCode -ne 0 -or $result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains $testName) {
     throw "Expression capture assertions failed. See $index."
 }

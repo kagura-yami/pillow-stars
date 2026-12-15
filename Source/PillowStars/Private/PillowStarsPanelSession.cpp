@@ -9,12 +9,14 @@
 
 void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 {
-    if (PanelPage != Page || bChoosingTimer || IsInSettings() || IsMiniPanel())
+    if (PanelPage != Page || bChoosingTimer || bChoosingGuest || IsInSettings() || IsMiniPanel())
     {
         ResetRoutinePrompt();
         bMiniPanel = false;
         SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
+        bChoosingGuest = false;
+        GuestFeedback = FText::GetEmpty();
         PanelPage = Page;
         AvatarSelectionError = FText::GetEmpty();
         if (Page != EPillowPanelPage::Companion)
@@ -28,6 +30,11 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 
 void APillowStarsPawn::ActivateControl(EPillowControl Control)
 {
+    // A name only invites someone during an explicit invitation. Never leave this armed under an overlay.
+    if (bChoosingGuest && (Control == EPillowControl::Settings || Control == EPillowControl::Timer))
+    {
+        SetPanelPage(EPillowPanelPage::Companion);
+    }
     if (Control == EPillowControl::OpenCompanionPreferences ||
         PillowPanelLayout::GetControlPage(Control) == EPillowPanelPage::CompanionPreferences)
     {
@@ -94,7 +101,29 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::AvatarEku:
     case EPillowControl::AvatarLime:
     case EPillowControl::AvatarChiffon:
-    case EPillowControl::AvatarChocolat: SelectCompanionAvatar(Control); break;
+    case EPillowControl::AvatarChocolat:
+        if (!IsControlVisible(Control)) { break; }
+        if (bChoosingGuest)
+        {
+            if (HasGuest() && Control == GetGuestAvatar()) { SetPanelPage(EPillowPanelPage::Companion); }
+            else { InviteGuest(Control); }
+        }
+        else { SelectCompanionAvatar(Control); }
+        break;
+    case EPillowControl::GuestPicker:
+        if (!IsControlVisible(Control)) { break; }
+        if (bChoosingGuest) { SetPanelPage(EPillowPanelPage::Companion); }
+        else
+        {
+            bChoosingGuest = true;
+            GuestFeedback = FText::GetEmpty();
+            AvatarSelectionError = FText::GetEmpty();
+            Panel->RequestRenderUpdate();
+        }
+        break;
+    case EPillowControl::DismissGuest:
+        if (IsControlVisible(Control)) { DismissGuest(); }
+        break;
     case EPillowControl::Constellations: ToggleConstellations(); break;
     case EPillowControl::Meteors: PlayMeteorShower(); break;
     case EPillowControl::Rain: ToggleRain(); break;
@@ -209,7 +238,8 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::AvatarEku:
     case EPillowControl::AvatarLime:
     case EPillowControl::AvatarChiffon:
-    case EPillowControl::AvatarChocolat: return SelectedAvatar == Control;
+    case EPillowControl::AvatarChocolat:
+        return bChoosingGuest ? HasGuest() && GetGuestAvatar() == Control : SelectedAvatar == Control;
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland: return NightCollection == Control;
     case EPillowControl::Timer5: return TimerMinutes == 5;
@@ -239,7 +269,7 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     if (Control == EPillowControl::OpenCompanionPreferences)
     {
         return GetPanelPage() == EPillowPanelPage::CompanionPreferences
-            || (GetPanelPage() == EPillowPanelPage::Companion && !IsPlacingCompanion() && !IsWaitingForRoom());
+            || (GetPanelPage() == EPillowPanelPage::Companion && !bChoosingGuest && !IsPlacingCompanion() && !IsWaitingForRoom());
     }
     if (Control == EPillowControl::QuickMix)
     {
@@ -298,7 +328,8 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
     }
     if (PillowPanelLayout::IsAvatar(Control))
     {
-        return HasAvatarChoices() && !IsPlacingCompanion() && AvailableAvatars.Contains(Control);
+        if (!HasAvatarChoices() || IsPlacingCompanion() || !AvailableAvatars.Contains(Control)) { return false; }
+        return bChoosingGuest ? Control != SelectedAvatar : !HasGuest() || Control != GetGuestAvatar();
     }
     if (IsPlacingCompanion())
     {
@@ -312,9 +343,14 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
         }
         return Control == (IsMeasuringBed() ? EPillowControl::MeasureBed : EPillowControl::BedsidePlacement);
     }
+    if (bChoosingGuest)
+    {
+        return Control == EPillowControl::GuestPicker || (Control == EPillowControl::DismissGuest && HasGuest());
+    }
     switch (Control)
     {
     case EPillowControl::Companion: return bCompanion || IsWaitingForRoom() || bBedsideViewValid;
+    case EPillowControl::GuestPicker: return HasGuest() || CanInviteGuest();
     case EPillowControl::BedsidePlacement: return bBedsideViewValid && !Companion->IsEntering();
     case EPillowControl::MeasureBed: return bDeviceXR && !bSimulatorRoom && bBedsideViewValid && !Companion->IsEntering();
     case EPillowControl::SceneScan:
@@ -398,6 +434,13 @@ FText APillowStarsPawn::GetCompanionPlacementHint() const
     if (!AvatarSelectionError.IsEmpty())
     {
         return AvatarSelectionError;
+    }
+    if (!GuestFeedback.IsEmpty()) { return GuestFeedback; }
+    if (bChoosingGuest)
+    {
+        if (!HasGuest()) { return LOCTEXT("InviteByName", "点击名字邀请她加入，主角会留在原处"); }
+        return AvailableAvatars.Num() > 2 ? LOCTEXT("SwapGuest", "选择其他名字更换同伴，主角会留在原处")
+            : LOCTEXT("OnlyGuest", "收回同伴后，主角会继续陪你");
     }
     if (IsWaitingForRoom() || SceneScan->IsBusy())
     {

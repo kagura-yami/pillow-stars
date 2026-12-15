@@ -25,6 +25,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedPlayerInput.h"
 #include "GameFramework/PlayerController.h"
@@ -42,7 +43,6 @@
 #if PLATFORM_ANDROID
 #include "Android/AndroidPlatformMisc.h"
 #include "Engine/Engine.h"
-#include "Engine/World.h"
 #include "HeadMountedDisplayFunctionLibrary.h"
 #include "IOpenXRHMD.h"
 #include "IXRTrackingSystem.h"
@@ -278,6 +278,7 @@ void APillowStarsPawn::BeginPlay()
 
 void APillowStarsPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    if (Guest && !GetWorld()->bIsTearingDown) { DismissGuest(); }
     CancelRecordingLoad();
     Super::EndPlay(EndPlayReason);
 }
@@ -384,6 +385,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         Sky->SetSessionFade(Fade * NightLightGain);
         Atmosphere->SetSessionFade(Fade * NightLightGain * SkyBrightness);
         Companion->SetSessionFade(Fade);
+        if (Guest) { Guest->SetSessionFade(Fade); }
         if (Remaining == 0.0f)
         {
             FadeDeadline = 0.0;
@@ -505,10 +507,16 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         Hand->RegisterComponent();
         return Hand;
     };
-    FPillowHandContactTargets ContactTargets;
-    const bool bCanTouchCompanion = bCompanion && bBedsideViewValid && !bEnding && !IsPlacingCompanion()
-        && Companion->GetHandContactTargets(ContactTargets.Head, ContactTargets.Chest);
-    FPillowHandContactEvent Contact;
+    UPillowStarsCompanion* People[] = {Companion.Get(), Guest.Get()};
+    const int32 Count = Guest ? 2 : 1;
+    FPillowHandContactTargets Targets[2];
+    FPillowHandContactEvent Contacts[2];
+    bool CanTouch[2]{};
+    for (int32 Person = 0; Person < Count; ++Person)
+    {
+        CanTouch[Person] = bCompanion && bBedsideViewValid && !bEnding && !IsPlacingCompanion()
+            && People[Person]->GetHandContactTargets(Targets[Person].Head, Targets[Person].Chest);
+    }
     int32 SelectingHand = INDEX_NONE;
     bool bRevealPanel = false;
     bool bRecenterPanel = false;
@@ -597,8 +605,10 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         if (UPillowStarsTrackedHand* Hand = Index == 0 ? LeftTrackedHand.Get() : RightTrackedHand.Get())
         {
             bool bWithinCompanionReach = false;
-            if (bCanTouchCompanion && bHandTracked)
+            for (int32 Person = 0; bHandTracked && !bWithinCompanionReach && Person < Count; ++Person)
             {
+                if (!CanTouch[Person]) { continue; }
+                const auto& ContactTargets = Targets[Person];
                 // Keep the user's camera view clear until their hand is close enough to touch.
                 const double Reach = (Hand->bHiddenInGame ? 47.0 : 55.0) * UnitsPerCentimeter;
                 const FVector& Tip = Tracking.HandKeyLocations[Finger];
@@ -640,17 +650,21 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
             }
         }
 
-        if (bCanTouchCompanion && bFreeHand)
+        for (int32 Person = 0; Person < Count; ++Person)
         {
+            auto& Detector = Person == 0 ? HandInput.CompanionContact : HandInput.GuestContact;
+            if (!CanTouch[Person] || !bFreeHand) { Detector = {}; continue; }
+            auto& Contact = Contacts[Person];
+            const auto& ContactTargets = Targets[Person];
             FPillowHandContactSample Sample;
             Sample.IndexTip = Tracking.HandKeyLocations[Finger];
             Sample.IndexDistal = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::IndexDistal)];
             Sample.IndexKnuckle = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::IndexProximal)];
             Sample.Palm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
-            Sample.bTipExposed = !Companion->IsHandContactInsideBed(Sample.IndexTip);
-            Sample.bPalmExposed = !Companion->IsHandContactInsideBed(Sample.Palm);
-            Companion->SetHandCollisionProbe(Index, Sample.IndexTip, Sample.Palm, true);
-            const FPillowHandContactEvent HandContact = HandInput.CompanionContact.Update(Sample, ContactTargets,
+            Sample.bTipExposed = !People[Person]->IsHandContactInsideBed(Sample.IndexTip);
+            Sample.bPalmExposed = !People[Person]->IsHandContactInsideBed(Sample.Palm);
+            People[Person]->SetHandCollisionProbe(Index, Sample.IndexTip, Sample.Palm, true);
+            const FPillowHandContactEvent HandContact = Detector.Update(Sample, ContactTargets,
                 UnitsPerCentimeter, Now);
             if (Contact.Type == EPillowHandContact::None || HandContact.Type == EPillowHandContact::Poke)
             {
@@ -662,10 +676,6 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
                 HandInput.SocialPalm.Reset();
                 if (bPanelVisible) { Ray.bTracked = false; }
             }
-        }
-        else
-        {
-            HandInput.CompanionContact = {};
         }
 
         Ray.bOnCompanion = CapturedHand == INDEX_NONE && Ray.bTracked
@@ -720,12 +730,14 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         if (bHasStick && bCanAdjust) { AdjustMiniVolume(StickY, Now); }
         else { bMiniVolumeArmed = false; }
     }
-    if (Contact.Type != EPillowHandContact::None)
+    for (int32 Person = 0; Person < Count; ++Person)
     {
+        const auto& Contact = Contacts[Person];
+        if (Contact.Type == EPillowHandContact::None) { continue; }
         UE_LOG(LogPillowPanel, Display, TEXT("Tracked hand triggered a companion %s."),
             Contact.Type == EPillowHandContact::Stroke ? TEXT("stroke") : TEXT("poke"));
-        Companion->ReactToHandContact(Contact.Type == EPillowHandContact::Stroke, Contact.Position);
-        DeferCompanionRest();
+        People[Person]->ReactToHandContact(Contact.Type == EPillowHandContact::Stroke, Contact.Position);
+        People[Person]->DeferAutonomousRest();
     }
     const bool bRecenterRequested = bRecenterPanel && SelectingHand == INDEX_NONE && CapturedHand == INDEX_NONE;
     if (bRecenterRequested)
@@ -889,9 +901,16 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         }
         if (bReleased)
         {
-            if (bCompanionPressActive && PressedCompanionTarget.bBody && CompanionHit.bBody)
+            if (bCompanionPressActive && PressedCompanionTarget.bBody && CompanionHit.bBody
+                && PressedCompanionTarget.bGuest == CompanionHit.bGuest)
             {
-                CompanionDialogue->Open(Companion->IsStanding(), Companion->GetCompanionPose());
+                if (CompanionHit.bGuest && Guest)
+                {
+                    GuestDialogue->Dismiss();
+                    GuestDialogue->Respond(EPillowCompanionDirective::Greet);
+                    Guest->RequestGesture(EPillowCompanionGesture::Greet);
+                }
+                else { CompanionDialogue->Open(Companion->IsStanding(), Companion->GetCompanionPose()); }
             }
             else if (bCompanionPressActive && PressedCompanionTarget.Directive == CompanionHit.Directive && CompanionHit.IsValid()
                 && !CompanionHit.bBody)
@@ -1258,13 +1277,109 @@ void APillowStarsPawn::SaveCompanionPreferences()
     }
 }
 
-void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
+bool APillowStarsPawn::CanInviteGuest() const
 {
-    if (Control == SelectedAvatar || !AvailableAvatars.Contains(Control))
+    return HasAvatarChoices() && bCompanion && bBedsideViewValid && !IsPlacingCompanion() && !bEnding
+        && !Companion->IsEntering() && !Companion->IsStanding();
+}
+
+void APillowStarsPawn::InviteGuest(EPillowControl Control)
+{
+    if (!CanInviteGuest())
+    {
+        GuestFeedback = LOCTEXT("GuestWait", "请等床位和追踪稳定后再试");
+        Panel->RequestRenderUpdate();
+        return;
+    }
+    if (!AvailableAvatars.Contains(Control) || Control == SelectedAvatar || Control == GuestAvatar)
     {
         return;
     }
-    const bool bReplaceAtBed = bCompanion && ConfirmedBedsideSeat.IsSet() && bBedsideViewValid
+    // Give all guest meshes, props and widgets one transient lifetime. Keep the
+    // previous guest intact until the replacement has a rig and a clear spot.
+    FActorSpawnParameters Params;
+    Params.Owner = this;
+    Params.ObjectFlags |= RF_Transient;
+    AActor* Host = GetWorld()->SpawnActor<AActor>(Params);
+    if (!Host)
+    {
+        GuestFeedback = LOCTEXT("GuestSpawnFailed", "暂时无法邀请同伴");
+        Panel->RequestRenderUpdate();
+        return;
+    }
+    auto* Candidate = NewObject<UPillowStarsCompanion>(Host);
+    Host->SetRootComponent(Candidate);
+    Candidate->RegisterComponent();
+    Candidate->Build();
+    if (auto* Rig = Host->FindComponentByClass<UPillowStarsCompanionRig>()) { Rig->AddTickPrerequisiteActor(this); }
+    const FLocalAvatar* Avatar = Algo::FindBy(LocalAvatars, Control, &FLocalAvatar::Control);
+    const bool bLoaded = !Avatar || Candidate->SetAvatarRig(Avatar->Folder);
+    const double Unit = GetWorldSettings()->WorldToMeters * 0.01;
+    const double Top = CurrentSeatedPose.GetLocation().Z;
+    const FVector Viewer = View->GetComponentLocation();
+    FPillowStarsDoorway Door;
+    double Floor = Top - 48.0 * Unit;
+    const auto PlausibleFloor = [&](double Z) { return Top - Z >= 23.0 * Unit && Top - Z <= 85.0 * Unit; };
+    if (SceneScan->TryGetDoor(Viewer, Door) && PlausibleFloor(Door.Threshold.Z))
+    {
+        Floor = Door.Threshold.Z;
+    }
+    else if (CurrentBedOccluder.IsValid())
+    {
+        const double Bottom = CurrentBedOccluder.Center.Z - CurrentBedOccluder.HalfExtents.Z;
+        if (PlausibleFloor(Bottom)) { Floor = Bottom; }
+    }
+    FPillowGuestWalk Route;
+    const auto& Bed = CurrentBedOccluder.IsValid() ? CurrentBedOccluder : CurrentMattress;
+    if (!bLoaded || !Route.Place(*Candidate, CurrentSeatedPose, Floor, Bed, SceneScan->GetObstacles(), Viewer, Unit))
+    {
+        Host->Destroy();
+        GuestFeedback = bLoaded ? LOCTEXT("GuestBlocked", "床边空间不足，请换个位置再试")
+            : LOCTEXT("GuestLoadFailed", "同伴加载失败");
+        Panel->RequestRenderUpdate();
+        return;
+    }
+    auto* Bubble = NewObject<UPillowStarsCompanionDialogue>(Host);
+    Bubble->SetupAttachment(Candidate);
+    Bubble->RegisterComponent();
+    Bubble->Build();
+    DismissGuest();
+    Guest = Candidate;
+    GuestWalk = MoveTemp(Route);
+    GuestDialogue = Bubble;
+    GuestAvatar = Control;
+    Guest->SetRoomBrightness(Brightness);
+    Guest->SetPace(CompanionPreferences.Pace);
+    SyncSkyVisibility();
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::DismissGuest()
+{
+    bChoosingGuest = bAddressGuest = false;
+    GuestFeedback = FText::GetEmpty();
+    FollowedLight = INDEX_NONE;
+    Evening.Reset();
+    if (!Guest) { return; }
+    if (FootstepAudio) { FootstepAudio->Stop(); }
+    GuestDialogue->Dismiss();
+    Guest->Clear();
+    Guest->GetOwner()->Destroy();
+    Guest = nullptr;
+    GuestDialogue = nullptr;
+    GuestWalk = {};
+    GuestAvatar = EPillowControl::None;
+    for (auto& Hand : HandInputs) { Hand.GuestContact = {}; }
+    Panel->RequestRenderUpdate();
+}
+
+void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
+{
+    if (Control == SelectedAvatar || Control == GuestAvatar || !AvailableAvatars.Contains(Control))
+    {
+        return;
+    }
+    const bool bReplaceAtBed = bCompanion && (ConfirmedBedsideSeat.IsSet() || HasGuest()) && bBedsideViewValid
         && !Companion->IsEntering() && !Companion->IsStanding() && !IsPlacingCompanion();
     if (ApplyCompanionAvatar(Control))
     {
@@ -1276,11 +1391,14 @@ void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
             SaveCompanionPreferences();
         }
         AvatarSelectionError = FText::GetEmpty();
-        ClearCompanion();
         if (bReplaceAtBed)
         {
-            PlaceConfirmedBedsideSeat();
+            CompanionDialogue->Dismiss();
+            CancelDoorArrival();
+            Evening.Reset();
+            ApplyCompanionPose(CurrentSeatedPose, EPillowCompanionPose::Seated, true);
         }
+        else { ClearCompanion(); }
     }
     else
     {
@@ -1463,8 +1581,10 @@ void APillowStarsPawn::SynchronizeMode()
 void APillowStarsPawn::SyncSkyVisibility()
 {
     // Keep the room exposure and the sky intensity slider independent.
-    Companion->SetLightWarmth(Scene == EPillowScene::Embers ? 1.0f : Scene == EPillowScene::Fireflies ? 0.46f :
-        Scene == EPillowScene::Moon ? -0.88f : Scene == EPillowScene::Rain ? -0.42f : 0.0f);
+    const float Warmth = Scene == EPillowScene::Embers ? 1.0f : Scene == EPillowScene::Fireflies ? 0.46f :
+        Scene == EPillowScene::Moon ? -0.88f : Scene == EPillowScene::Rain ? -0.42f : 0.0f;
+    Companion->SetLightWarmth(Warmth);
+    if (Guest) { Guest->SetLightWarmth(Warmth); }
     const bool bLit = SkyBrightness > 0.0f;
     Sky->SetSkyVisibility(bLit && IsStarMode(), bConstellations);
     Atmosphere->Show(bLit && Scene == EPillowScene::Rain, bLit && Scene == EPillowScene::Moon,
@@ -1474,6 +1594,7 @@ void APillowStarsPawn::SyncSkyVisibility()
 void APillowStarsPawn::ApplyEnvironmentBrightness()
 {
     Companion->SetRoomBrightness(Brightness);
+    if (Guest) { Guest->SetRoomBrightness(Brightness); }
     const bool bUseTranslucentShade = TranslucentShade && RoomShade->GetMaterial(0) == TranslucentShade;
     RoomShade->SetVisibility((!PassthroughLayer || bOS6Preview) && (!bUseTranslucentShade || Brightness < 1.0f));
     const bool bCool = Scene == EPillowScene::Rain || Scene == EPillowScene::Moon;
@@ -1651,6 +1772,8 @@ void APillowStarsPawn::RequestSummon(ESummonRequest Request)
 
 void APillowStarsPawn::CancelPendingSummon()
 {
+    bChoosingGuest = false;
+    GuestFeedback = FText::GetEmpty();
     if (IsWaitingForRoom())
     {
         PendingSummon = ESummonRequest::None;
@@ -2043,6 +2166,7 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
 void APillowStarsPawn::SetCompanionPlacement(const FVector& Seat, const FVector& Facing, const FPillowStarsBedOccluder* Bed,
     const FPillowStarsBedOccluder* Mattress, const FPillowStarsBedOccluder* Pillow)
 {
+    DismissGuest();
     bBedSurfaceMeasured = bBedSurfaceMeasured && Mattress
         && Mattress->Center.Equals(CurrentMattress.Center) && Mattress->HalfExtents.Equals(CurrentMattress.HalfExtents)
         && Mattress->Outward.Equals(CurrentMattress.Outward);
@@ -2092,6 +2216,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
 
 void APillowStarsPawn::ClearCompanion()
 {
+    DismissGuest();
     CancelPendingSummon();
     if (!bEnding)
     {
@@ -2187,6 +2312,7 @@ bool APillowStarsPawn::RefreshBedsideTrackingReference(IOpenXRHMD& Hmd, double N
         DoorArrival.FloorPose = LastFloorPose;
         UE_LOG(LogPillowPanel, Display, TEXT("Held companion at the last pose after an unresolved XR reference change."));
     }
+    if (!Delta && bChanged && Guest) { DismissGuest(); }
     if (!Delta && bChanged && (IsMeasuringBed() || bBedSurfaceMeasured))
     {
         CancelBedsidePlacement();
@@ -2261,6 +2387,12 @@ void APillowStarsPawn::RebaseBedsidePlacement(const FTransform& Delta)
         *DoorArrival.Seat *= Delta;
     }
     Companion->RebaseWorldAnchors(Delta);
+    if (Guest)
+    {
+        for (auto& Hand : HandInputs) { Hand.GuestContact = {}; }
+        Guest->RebaseWorldAnchors(Delta);
+        GuestWalk.Rebase(Delta);
+    }
     Purr->SetWorldLocation(Delta.TransformPosition(Purr->GetComponentLocation()));
 }
 

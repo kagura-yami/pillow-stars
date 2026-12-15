@@ -739,6 +739,104 @@ struct FPillowStarsPanelTestAccess
             Pawn.IsControlSelected(Button::PaceNatural) && (!bHasChoices || Pawn.IsControlSelected(Button::RememberAvatar)));
     }
 
+    static void CheckGuestPicker(FAutomationTestBase& Test, APillowStarsPawn& Pawn,
+        TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using Button = EPillowControl;
+        const auto Press = [&](Button Control) { PressVisible(Test, Pawn, Control); };
+        const auto Snapshot = [&](const TCHAR* Name)
+        {
+            Pawn.CancelPanelPointer();
+            Pawn.Panel->RequestRenderUpdate();
+            Capture(Name);
+        };
+        const Button Main = Pawn.GetMainAvatar();
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const FVector Seat = Eye + FVector(186.0, -160.0, -68.0);
+        Test.TestFalse(TEXT("An invitation requires a summoned companion"), Pawn.IsControlVisible(Button::GuestPicker));
+        Pawn.ConfirmedBedsideSeat = Seat;
+        Pawn.ConfirmedBedsideFacing = (Eye - Seat).GetSafeNormal2D();
+        Pawn.PlaceConfirmedBedsideSeat();
+        {
+            TGuardValue<TSet<Button>> SingleAvatar(Pawn.AvailableAvatars, TSet<Button>{Main});
+            Test.TestTrue(TEXT("A single-avatar build keeps placement but has no invitation controls"),
+                !Pawn.IsControlVisible(Button::GuestPicker) && !Pawn.IsControlVisible(Button::DismissGuest)
+                && Pawn.IsControlVisible(Button::BedsidePlacement));
+        }
+        TArray<Button> Choices;
+        for (Button Avatar : PillowPanelLayout::Avatars)
+        {
+            if (Avatar != Main && Pawn.IsControlVisible(Avatar)) { Choices.Add(Avatar); }
+        }
+        if (!Choices.IsEmpty())
+        {
+            {
+                TGuardValue<bool> HeadsetMode(Pawn.bDeviceXR, true);
+                TGuardValue<bool> PhysicalRoom(Pawn.bSimulatorRoom, false);
+                Test.TestTrue(TEXT("The headset keeps measurement alongside the invitation"),
+                    Pawn.IsControlVisible(Button::MeasureBed) && Pawn.IsControlVisible(Button::GuestPicker));
+                for (Button Action : PillowPanelLayout::CompanionActions)
+                {
+                    if (!Pawn.IsControlVisible(Action)) { continue; }
+                    const FVector Direction = (Center(Pawn, Action) - Eye).GetSafeNormal();
+                    Test.TestTrue(TEXT("Each packed action has its own ray target"), Pawn.TracePanel(Eye, Direction).Control == Action);
+                }
+            }
+            Press(Button::GuestPicker);
+            Test.TestTrue(TEXT("Invitation excludes the main avatar and hides unrelated controls"),
+                Pawn.IsChoosingGuest() && !Pawn.IsControlVisible(Main) && Pawn.IsControlVisible(Choices[0])
+                && !Pawn.IsControlVisible(Button::Companion) && !Pawn.IsControlVisible(Button::BedsidePlacement)
+                && !Pawn.IsControlVisible(Button::DismissGuest) && !Pawn.IsControlVisible(Button::OpenCompanionPreferences));
+            Snapshot(TEXT("GuestPicker.png"));
+            Press(Button::GuestPicker);
+            Test.TestTrue(TEXT("Back leaves the original selection untouched"),
+                !Pawn.IsChoosingGuest() && !Pawn.HasGuest() && Pawn.IsControlSelected(Main));
+            Press(Button::GuestPicker);
+            Press(Button::Settings);
+            Press(Button::Settings);
+            Test.TestTrue(TEXT("Returning from settings never leaves invitations armed"),
+                !Pawn.IsChoosingGuest() && Pawn.IsControlVisible(Main));
+            Press(Button::GuestPicker);
+            Press(Choices[0]);
+            Test.TestTrue(TEXT("The guest joins independently without replacing the remembered main companion"),
+                !Pawn.IsChoosingGuest() && Pawn.GetGuestAvatar() == Choices[0] && Pawn.Guest && Pawn.Guest->IsStanding()
+                && Pawn.IsControlSelected(Main) && Pawn.CompanionPreferences.Avatar == Main && !Pawn.IsControlVisible(Choices[0])
+                && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
+            Snapshot(TEXT("GuestPair.png"));
+            Press(Button::GuestPicker);
+            Test.TestTrue(TEXT("Manage highlights the current guest and allows a separate dismissal"),
+                Pawn.IsControlSelected(Choices[0]) && Pawn.IsControlVisible(Button::DismissGuest));
+            Snapshot(TEXT("GuestManage.png"));
+            if (Choices.Num() > 1)
+            {
+                Press(Choices[1]);
+                Test.TestTrue(TEXT("Replacing the guest keeps the main avatar seated"),
+                    Pawn.GetGuestAvatar() == Choices[1] && Pawn.Guest && Pawn.IsControlSelected(Main)
+                    && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
+                const auto* Visitor = Pawn.Guest.Get();
+                Press(Choices[0]);
+                Test.TestTrue(TEXT("Switching the main avatar leaves the guest intact"),
+                    Pawn.GetMainAvatar() == Choices[0] && Pawn.Guest.Get() == Visitor && Pawn.GetGuestAvatar() == Choices[1]);
+                Press(Main);
+                Press(Button::GuestPicker);
+            }
+            Press(Button::DismissGuest);
+            Test.TestTrue(TEXT("Dismissing only the guest preserves the seat and restores the picker"),
+                !Pawn.HasGuest() && !Pawn.Guest && !Pawn.IsChoosingGuest() && Pawn.IsCompanionOn()
+                && Pawn.IsControlSelected(Main) && Pawn.IsControlVisible(Choices[0]) && Pawn.IsControlVisible(Button::GuestPicker)
+                && Pawn.Companion->GetComponentLocation().Equals(Seat, 0.01));
+            Press(Button::GuestPicker);
+            Press(Choices[0]);
+            Test.TestTrue(TEXT("A dismissed guest can be invited again"), Pawn.HasGuest());
+            Press(Button::Companion);
+            Test.TestTrue(TEXT("Dismiss all releases both companions and the guest dialogue"),
+                !Pawn.HasGuest() && !Pawn.Guest && !Pawn.GuestDialogue && !Pawn.IsCompanionOn() && !Pawn.IsControlVisible(Button::GuestPicker));
+        }
+        Pawn.CancelPanelPointer();
+        Pawn.ConfirmedBedsideSeat.Reset();
+        Pawn.ClearCompanion();
+    }
+
     static bool IsLoadingRecording(const APillowStarsPawn& Pawn)
     {
         return Pawn.PendingRecordingLoad.IsValid();
@@ -3200,10 +3298,12 @@ bool FCheckDesktopSession::Update()
         {
             Check->TestTrue(TEXT("The one-avatar version renders"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelPublic.png")));
         });
-        PanelTest::CheckCompanionPreferences(*Check, *Pawn, [&](const TCHAR* Name)
+        const auto CaptureCompanionPanel = [&](const TCHAR* Name)
         {
             Check->TestTrue(FString::Printf(TEXT("Companion panel capture %s"), Name), CapturePanelPreview(*Player, *Pawn, Name));
-        });
+        };
+        PanelTest::CheckCompanionPreferences(*Check, *Pawn, CaptureCompanionPanel);
+        PanelTest::CheckGuestPicker(*Check, *Pawn, CaptureCompanionPanel);
         PanelTest::CheckLocalAvatars(*Check, *Pawn);
         PanelTest::CheckBedsidePlacement(*Check, *Pawn, [&]
         {

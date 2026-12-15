@@ -1,6 +1,7 @@
 #include "PillowStarsGameMode.h"
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsAtmosphere.h"
 #include "PillowStarsMotionLibrary.h"
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsEntranceDoor.h"
@@ -531,6 +532,70 @@ void APillowStarsPawn::DeferCompanionRest()
     Companion->DeferAutonomousRest();
 }
 
+void APillowStarsPawn::AdvanceEvening(float Step, const FVector& Viewer, bool bQuiet)
+{
+    if (!bCompanion) { return; }
+    using EAction = EPillowEveningAction;
+    using EBed = EPillowCompanionBedAction;
+    FPillowEveningContext Context;
+    Context.Avatar = SelectedAvatar;
+    Context.GuestAvatar = GuestAvatar;
+    Context.bHasGuest = Guest != nullptr;
+    Context.Scene = SkyBrightness > 0.0f ? Scene : EPillowScene::Night;
+    Context.Brightness = Brightness;
+    Context.bSeated = !Companion->IsLyingDown() && !Companion->IsStanding() && !Companion->IsEntering();
+    Context.bReading = Companion->GetBedAction() == EBed::Read;
+    Context.bSleeping = Companion->GetBedAction() == EBed::Sleep || Companion->GetBedAction() == EBed::Settling;
+    Context.bYawning = Companion->IsYawning();
+    Context.bPrimaryBusy = Companion->IsEveningBusy() || CompanionDialogue->GetLine() != EPillowCompanionLine::None;
+    Context.bGuestBusy = Guest && (GuestWalk.IsMoving() || Guest->IsEveningBusy()
+        || GuestDialogue->GetLine() != EPillowCompanionLine::None);
+    Context.bQuiet = bQuiet || Companion->IsEntering() || Companion->IsTransitioningPose();
+    FVector Glow;
+    if (FollowedLight != INDEX_NONE)
+    {
+        bool bWatching = false;
+        if (!Context.bQuiet && FollowedScene == Context.Scene && Atmosphere->GetEveningLight(FollowedLight, Glow))
+        {
+            bWatching = Companion->FollowEveningLight(Glow);
+            if (Guest) { bWatching |= Guest->FollowEveningLight(Glow); }
+        }
+        if (!bWatching) { FollowedLight = INDEX_NONE; }
+    }
+    const auto Beat = Evening.Advance(FMath::Min(Step, 0.1f), Context);
+    if (!Beat || (Beat->bGuest && !Guest)) { return; }
+    auto* Person = Beat->bGuest ? Guest.Get() : Companion.Get();
+    auto* Other = Beat->bGuest ? Companion.Get() : Guest.Get();
+    auto* Bubble = Beat->bGuest ? GuestDialogue.Get() : CompanionDialogue.Get();
+    EAction Action = Beat->Action;
+    if (Action == EAction::Stroll)
+    {
+        if (Guest && GuestWalk.TryStroll(*Guest, Viewer, SceneScan->GetObstacles())) { return; }
+        Action = EAction::LookAround;
+    }
+    // Both take a bearing on the same patch of sky, independent of head tracking.
+    const double Unit = GetWorldSettings()->WorldToMeters * 0.01;
+    FVector Focus = CurrentSeatedPose.TransformPositionNoScale(FVector(410.0, 45.0, 320.0) * Unit);
+    if (Action == EAction::WatchGlow)
+    {
+        if (FollowedLight == INDEX_NONE)
+        {
+            FollowedScene = Context.Scene;
+            FollowedLight = Atmosphere->FindEveningLight(CurrentSeatedPose.GetLocation() + FVector::UpVector * (74.0 * Unit),
+                CurrentSeatedPose.GetUnitAxis(EAxis::X));
+        }
+        if (!Atmosphere->GetEveningLight(FollowedLight, Focus)) { Action = EAction::LookAround; }
+    }
+    if (Action == EAction::LookAtFriend && (!Other || !Other->GetActionAnchor(Focus))) { return; }
+    if (Beat->bGuest && (Action == EAction::LookAtFriend || Action == EAction::LookUp || Action == EAction::WatchGlow))
+    {
+        const FVector Direction = (Focus - Guest->GetComponentLocation()).GetSafeNormal2D();
+        if ((Direction | Guest->GetForwardVector()) < 0.74) { GuestWalk.Face(Focus); }
+    }
+    Person->ReactToEvening(Action, Beat->Duration, Focus);
+    if (!Beat->Message.IsEmpty()) { Bubble->Say(Beat->Message); }
+}
+
 void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid,
     const FVector& HeadForward)
 {
@@ -555,10 +620,48 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing,
         HeadForward.IsNearlyZero() ? View->GetForwardVector() : HeadForward, Routine, bAllowSleepTurn);
     const auto Busy = [](const FHandInput& Hand) { return Hand.Trigger.bDown || Hand.Grip.bDown || Hand.bPinchDown; };
-    const bool bFreeToReply = bViewValid && bCompanion && !bUserInteracting && !Panel->IsVisible()
+    const bool bGuestTalking = GuestDialogue && GuestDialogue->IsConversing();
+    const bool bUnoccupied = bViewValid && bCompanion && !bUserInteracting && !bGuestTalking
         && CapturedHand == INDEX_NONE && !Busy(HandInputs[0]) && !Busy(HandInputs[1]) && !IsWaitingForRoom();
+    const bool bFreeToReply = bUnoccupied && !Panel->IsVisible();
+    const bool bStill = Routine != EPillowCompanionRoutine::Normal || CompanionPreferences.Pace == EPillowCompanionPace::Quiet;
+    if (Guest)
+    {
+        const FVector Forward = HeadForward.IsNearlyZero() ? View->GetForwardVector() : HeadForward;
+        Guest->SetPace(CompanionPreferences.Pace);
+        Guest->SetActivityContext({}, bUserInteracting, CompanionVolume(), bGuestTalking, Forward, Routine, false);
+        // A small angular dead band keeps a single greeting addressed to one person.
+        FVector A, B;
+        if (GuestWalk.IsMoving() || !bViewValid || !Guest->GetActionAnchor(B)) { bAddressGuest = false; }
+        else if (!Companion->GetActionAnchor(A) || Companion->IsLyingDown()) { bAddressGuest = true; }
+        else
+        {
+            const double Bias = Forward | ((B - Viewer).GetSafeNormal() - (A - Viewer).GetSafeNormal());
+            if (FMath::Abs(Bias) > 0.014) { bAddressGuest = Bias > 0.0; }
+        }
+        Guest->AdvanceSocialExchange(DeltaSeconds, Viewer, HandInputs[0].SocialPalm, HandInputs[1].SocialPalm,
+            *GuestDialogue, bFreeToReply && bAddressGuest);
+    }
     Companion->AdvanceSocialExchange(DeltaSeconds, Viewer, HandInputs[0].SocialPalm, HandInputs[1].SocialPalm,
-        *CompanionDialogue, bFreeToReply);
+        *CompanionDialogue, bFreeToReply && !bAddressGuest);
+    AdvanceEvening(DeltaSeconds, Viewer, bStill || !bUnoccupied);
+    if (Guest)
+    {
+        if (bViewValid)
+        {
+            const bool bSleeping = Companion->GetBedAction() == EPillowCompanionBedAction::Sleep;
+            const bool bStop = bStill || bUserInteracting || bGuestTalking
+                || (!Guest->IsStanding() && (bSleeping || Brightness <= 0.28f));
+            GuestWalk.Advance(*Guest, DeltaSeconds, Viewer, bStop);
+            if (!bStop && !bSleeping && Brightness > 0.28f) { PlayArrivalFootstep(GuestWalk.GetFootfall()); }
+        }
+        const bool bShow = bViewValid && !bEnding && !bPlacing;
+        Guest->SetDialogueExpression(bShow ? GuestDialogue.Get() : nullptr);
+        Guest->Advance(DeltaSeconds, Viewer, bViewValid, View->GetUpVector());
+        FVector Anchor = FVector::ZeroVector;
+        const bool bTarget = bShow && Guest->GetActionAnchor(Anchor);
+        GuestDialogue->Advance(DeltaSeconds, Anchor, Viewer, bTarget);
+    }
     Companion->SetDialogueExpression(bViewValid && !bEnding && !bPlacing ? CompanionDialogue.Get() : nullptr);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid, View->GetUpVector());
     FVector Head;
@@ -616,6 +719,13 @@ APillowStarsPawn::FCompanionHit APillowStarsPawn::TraceCompanion(const FVector& 
     }
     double Distance = 0.0;
     Hit.bBody = Companion->RayHit(Origin, Direction, Distance) && Distance <= FMath::Min(RayReach, MaxDistance);
+    double GuestDistance = 0.0;
+    if (Guest && !GuestWalk.IsMoving() && Guest->RayHit(Origin, Direction, GuestDistance)
+        && GuestDistance <= FMath::Min(RayReach, MaxDistance) && (!Hit.bBody || GuestDistance < Distance))
+    {
+        Hit.bBody = Hit.bGuest = true;
+        Distance = GuestDistance;
+    }
     if (Hit.bBody)
     {
         Hit.Point = Origin + Direction * Distance;

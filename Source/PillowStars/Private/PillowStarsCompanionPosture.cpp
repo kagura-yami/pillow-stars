@@ -1,6 +1,7 @@
 #include "PillowStarsCompanion.h"
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsMotionLibrary.h"
+#include "PillowStarsEvening.h"
 
 namespace
 {
@@ -126,6 +127,31 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     FRotator RestEyes = FRotator::ZeroRotator;
     const bool bBetween = bFree && bAwake && bUpright && !bLook && Line == EPillowCompanionLine::None;
     AdvanceMannerisms(Step, bSeated, bBetween, Ribs, Accent, RestEyes);
+    if (bSocial && EveningRemaining > 0.0f)
+    {
+        const double Phase = 1.0 - EveningRemaining / EveningDuration;
+        const double Ease = FMath::SmoothStep(0.04, 0.34, Phase) * (1.0 - FMath::SmoothStep(0.72, 1.0, Phase));
+        if (EveningAction == EPillowEveningAction::Nod)
+        {
+            const double Dip = FMath::SmoothStep(0.11, 0.36, Phase) * (1.0 - FMath::SmoothStep(0.39, 0.76, Phase));
+            Accent.Pitch -= 10.0 * Dip;
+            Ribs.Pitch -= 2.6 * Dip;
+        }
+        else if (EveningAction == EPillowEveningAction::Listen)
+        {
+            // Settle one shoulder and tip an ear toward the rain.
+            Accent.Roll += 8.0 * ShiftSide * Ease;
+            Accent.Pitch -= 3.5 * Ease;
+            Ribs.Roll += 2.0 * ShiftSide * Ease;
+            RestEyes.Pitch -= 2.1 * Ease;
+        }
+        else if (EveningAction == EPillowEveningAction::LookAtFriend)
+        {
+            Ribs.Yaw += 0.21 * Pose.Glance.Yaw * Ease;
+        }
+        else if (EveningAction == EPillowEveningAction::LookUp) { Ribs.Pitch += 3.0 * Ease; }
+        else if (EveningAction == EPillowEveningAction::Smile) { Accent.Roll += 3.0 * ShiftSide * Ease; }
+    }
     if (bUpright && bAutonomous)
     {
         // Change support once after sitting down, then leave real pauses. An

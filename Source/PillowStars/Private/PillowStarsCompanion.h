@@ -19,6 +19,7 @@ class UStaticMeshComponent;
 class UPillowStarsCompanionProps;
 class UPillowStarsCompanionDialogue;
 enum class EPillowCompanionLine : uint8;
+enum class EPillowEveningAction : uint8;
 
 enum class EPillowCompanionGesture : uint8
 {
@@ -305,6 +306,11 @@ public:
     bool SetAvatarRig(const FString& AssetFolder);
     void Place(const FVector& SeatLocation, const FVector& FacingDirection, bool bShowBedPreview = false, bool bLieDown = false);
     bool BeginDoorEntrance(const FTransform& FloorPose, const FPillowStarsBedOccluder& Bed = {});
+    bool BeginGuestWalk();
+    bool IsEveningBusy() const;
+    bool IsYawning() const { return ActiveGesture == EPillowCompanionGesture::Yawn; }
+    void ReactToEvening(EPillowEveningAction Action, float Duration, const FVector& Target);
+    bool FollowEveningLight(const FVector& Point);
     TOptional<FVector> SetDoorEntranceFrame(const FTransform& FloorPose, double TurnStep, double MotionWeight, double PeekAlpha,
         double WaveAlpha, const TOptional<FVector>& DoorHandle = {}, bool bTurningInPlace = false,
         const TOptional<FTransform>& AnticipatedFloor = {}, bool bClosingDoor = false, double RemainingTurn = 0.0);
@@ -363,6 +369,7 @@ public:
 private:
     friend struct FPillowStarsPanelTestAccess;
     friend class FPillowStarsMannerismsTest;
+    friend class FPillowStarsEveningCapture;
     void BuildAuthoredModel(UStaticMesh* AwakeMesh, UStaticMesh* RestMesh);
     void BuildMotionRig();
     void RebuildAuthoredMaterials();
@@ -478,6 +485,11 @@ private:
     float ApproachGlanceCooldown = 0.0f;
     float InvitationCooldown = 0.0f;
     float GlanceRemaining = 0.0f;
+    float EveningRemaining = 0.0f;
+    float EveningDuration = 0.0f;
+    EPillowEveningAction EveningAction{};
+    FVector EveningEye = FVector::ZeroVector;
+    FVector EveningFocus = FVector::ZeroVector;
     float RoomLookDuration = 0.0f;
     float GazeLeadTime = 0.0f;
     float ShiftClock = 0.0f;

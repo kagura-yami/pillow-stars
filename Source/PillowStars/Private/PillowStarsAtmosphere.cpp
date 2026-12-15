@@ -323,6 +323,32 @@ void UPillowStarsAtmosphere::PrepareFirelight()
     UpdateFirelight(0.0f);
 }
 
+int32 UPillowStarsAtmosphere::FindEveningLight(const FVector& Eye, const FVector& Forward) const
+{
+    if (!Firelight || SelectedFirelight == EFirelight::None || SelectedFirelight != PreparedFirelight) { return INDEX_NONE; }
+    const FTransform& Frame = Firelight->GetComponentTransform();
+    int32 Chosen = INDEX_NONE;
+    double Best = 0.0;
+    for (int32 Index = 0; Index < MoteTransforms.Num(); ++Index)
+    {
+        const FVector Point = Frame.TransformPosition(MoteTransforms[Index].GetLocation());
+        const FVector Direction = (Point - Eye).GetSafeNormal();
+        const double Facing = Direction | Forward;
+        if (Facing < 0.79 || FMath::Abs(Direction.Z) > 0.42) { continue; }
+        const double Score = Facing + 0.36 * MotePulses[Index];
+        if (Score > Best) { Chosen = Index; Best = Score; }
+    }
+    return Chosen;
+}
+
+bool UPillowStarsAtmosphere::GetEveningLight(int32 Index, FVector& OutPoint) const
+{
+    if (!Firelight || SelectedFirelight == EFirelight::None || SelectedFirelight != PreparedFirelight
+        || !MoteTransforms.IsValidIndex(Index)) { return false; }
+    OutPoint = Firelight->GetComponentTransform().TransformPosition(MoteTransforms[Index].GetLocation());
+    return true;
+}
+
 void UPillowStarsAtmosphere::UpdateFirelight(float DeltaSeconds)
 {
     const bool bEmbers = PreparedFirelight == EFirelight::Embers;

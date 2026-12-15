@@ -1534,6 +1534,19 @@ void UPillowStarsCompanion::BeginArrivalSit(const FTransform& Seat, const FPillo
     SetMotionFrame(PoseClips[0], 0.0f);
 }
 
+bool UPillowStarsCompanion::BeginGuestWalk()
+{
+    if (!bPlaced || !bStanding || bEntering || bArrivalSitting || !MotionRig || !NaturalWalk || bResting)
+    {
+        return false;
+    }
+    // Resume from the standing feet, including the last turn's support foot.
+    bStanding = false;
+    bEntering = true;
+    EntranceStep = INDEX_NONE;
+    return true;
+}
+
 void UPillowStarsCompanion::FinishEntranceStanding()
 {
     if (!bEntering || bArrivalSitting)
@@ -1737,6 +1750,8 @@ void UPillowStarsCompanion::RebaseWorldAnchors(const FTransform& Delta)
     }
 
     SetWorldTransform(GetComponentTransform() * Delta);
+    EveningEye = Delta.TransformPosition(EveningEye);
+    EveningFocus = Delta.TransformPosition(EveningFocus);
     Social.Signals.Reset();
     SeatedPlacement *= Delta;
     RestPlacement *= Delta;

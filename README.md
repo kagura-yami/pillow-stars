@@ -46,6 +46,14 @@
 
 有多个角色时，「记住角色」默认开启。关掉它会清除保存的角色选择，本次继续使用当前角色，下次从维多利亚开始。上次的模型暂时不可用时，也会先选中维多利亚。陪伴偏好单独保存在本机，里面只有节奏、角色选择和校验信息，不保存房间、床位或互动记录。
 
+## 再邀一位同伴
+
+同时最多两位。装有至少两个不同角色时，先在「陪伴」里召唤主角，等她在床边坐好，再点「再邀一位」选同伴。点主角可以选动作，点站着的同伴可以打招呼。两人都能回应触碰，挥手时朝向想招呼的那位即可。
+
+主角使用床位，能坐下、阅读或躺下。另一位在床外找落脚点，有空地才会散步。她们会先后抬头看星星、侧耳听雨、用目光追随同一只萤火虫，也会在对方打哈欠时轻轻点头。不同角色偏好不同，动作之间有停顿。选择「安静陪伴」、进入呼吸引导或点「我困了」会暂停这些主动情景。
+
+「管理同伴」可以单独更换或收回第二位。换主角会保留同伴，重新确认床位时会收回同伴。应用只记住主角。没有可靠的地面数据时，脚下高度按座位低 48 厘米估算。未扫描的家具无法参与避让。GitHub Release 随附的 APK 只有维多利亚，保留单人情景，隐藏双人入口。
+
 ## 困了，还想听一会儿
 
 在睡前简控或完整面板的「定时」页点「我困了」。面板随即收起，呼吸引导结束，虚拟光效在约 25 秒内降到原来的 24%。当前混音和定时继续。若原先没有定时，按钮会标明默认的 10 分钟。点「退出安静」可让光效逐渐恢复，定时仍然有效。这个模式由你主动开启，应用不会判断你是否睡着。
@@ -182,6 +190,7 @@
 | 召唤与定位 | [会话](Source/PillowStars/Private/PillowStarsGameMode.cpp) · [房间数据](Source/PillowStars/Private/PillowStarsSceneScan.cpp) | 同一时间只有一个待处理的召唤。取消、选位或离开页面后，不再根据旧请求移动角色。用户主动打开的系统扫描有独立生命周期。 |
 | 进门和就坐 | [门候选](Source/PillowStars/Private/PillowStarsDoorway.h) · [进门](Source/PillowStars/Private/PillowStarsArrival.cpp) · [扫描床沿](Source/PillowStars/Private/PillowStarsScannedBedPlacement.h) | 优先找能走到床边的门，其次只进屋。床沿按当前位置、腿部空间及扫描家具边界选点。 |
 | 对话与自主动作 | [角色气泡](Source/PillowStars/Private/PillowStarsCompanionDialogue.cpp) · [手部施力](Source/PillowStars/Private/PillowStarsBodyPhysics.cpp) | 指令显示与射线使用同一组槽位。指针移开后，气泡到时收起。手部离开且回弹稳定后暂停关节积分。 |
+| 双人陪伴 | [情景选择](Source/PillowStars/Private/PillowStarsEvening.cpp) · [同伴落脚和散步](Source/PillowStars/Private/PillowStarsGuestWalk.cpp) | 两个独立骨架共享房间坐标。短程路线避开床位、扫描障碍和玩家。触碰、交谈和休息优先，取消过时的回应。 |
 | 混音收藏 | [文件格式和校验](Source/PillowStars/Private/PillowStarsMix.cpp) · [读写测试](Source/PillowStars/Private/Tests/PillowStarsMixTest.cpp) | 仅用户主动收藏时写入 Saved/PillowStars/Favorite.mix，使用稳定的录音编号、整数百分比和 CRC。损坏或未知版本会忽略。 |
 | 自然声切换 | [音轨加载与混音](Source/PillowStars/Private/PillowStarsAudio.cpp) | 选中的录音和正在播放的录音分别记录。新录音就绪才切换，失败时恢复原选择。 |
 
@@ -290,6 +299,8 @@ gh release view "v$Version" --json url,isDraft,assets
 ```powershell
 blender -b --factory-startup --python-exit-code 1 --python Scripts/CheckCompanionCloth.py -- Saved/VRMCompanion/Motion/CompanionRig.fbx Saved/DesktopChecks/Cloth-Victoria-Front.csv Saved/DesktopChecks/ApproachProfile-Victoria.csv
 ```
+
+本地已安装 Chiffon 和 Chocolat 时，用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot -Evening` 生成双人离屏录像和逐帧 CSV。用例在 36 秒内检查抬头的时间差、同伴短途移动、主角自主躺下，并在录制结束后检查点击同伴的响应。测试使用简化床面，隐藏对话气泡。
 
 近景验证用 `.\Scripts\CaptureExpressions.ps1 -EngineRoot $EngineRoot`。用 `-Avatar Eku` 等参数选择本地角色。加 `-Faces` 逐秒预览 14 组表情及复位，加 `-Idle` 观察无指令时的坐姿，加 `-Dialogue` 检查对话表情，或用 `-Reading` 录制内置角色的两次翻页。每次录制会在 `Saved/DesktopReports` 输出 14 秒无声视频和逐帧表情权重、视线与胸腔角度、手腕及头部位置。个人角色预览仅保留在本地。
 

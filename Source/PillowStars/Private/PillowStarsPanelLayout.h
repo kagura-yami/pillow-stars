@@ -112,6 +112,8 @@ enum class EPillowControl : uint8
     PaceGradual,
     PaceQuiet,
     RememberAvatar,
+    GuestPicker,
+    DismissGuest,
 };
 
 struct FPillowControlBounds
@@ -286,10 +288,12 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::AvatarLime,      446, 146, 187, 74},
     {EPillowControl::AvatarChiffon,   646, 146, 187, 74},
     {EPillowControl::AvatarChocolat,  846, 146, 188, 74},
-    {EPillowControl::Companion,        46, 232, 230, 68},
-    {EPillowControl::BedsidePlacement, 294, 232, 230, 68},
-    {EPillowControl::MeasureBed,      542, 232, 230, 68},
-    {EPillowControl::SceneScan,       790, 232, 244, 68},
+    {EPillowControl::Companion,        46, 232, 186, 68},
+    {EPillowControl::GuestPicker,     246, 232, 186, 68},
+    {EPillowControl::DismissGuest,    547, 232, 487, 68},
+    {EPillowControl::BedsidePlacement, 446, 232, 186, 68},
+    {EPillowControl::MeasureBed,      646, 232, 186, 68},
+    {EPillowControl::SceneScan,       846, 232, 188, 68},
     {EPillowControl::BedsideLower,    542, 232, 230, 68},
     {EPillowControl::BedsideHigher,   790, 232, 244, 68},
     {EPillowControl::UndoCorner,      542, 232, 230, 68},
@@ -380,6 +384,8 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::AvatarChiffon:
     case EPillowControl::AvatarChocolat:
     case EPillowControl::Companion:
+    case EPillowControl::GuestPicker:
+    case EPillowControl::DismissGuest:
     case EPillowControl::BedsidePlacement:
     case EPillowControl::BedsideLower:
     case EPillowControl::BedsideHigher:
@@ -433,7 +439,8 @@ inline constexpr EPillowControl Avatars[] = {
 };
 
 inline constexpr EPillowControl CompanionActions[] = {
-    EPillowControl::Companion, EPillowControl::BedsidePlacement, EPillowControl::MeasureBed,
+    EPillowControl::Companion, EPillowControl::GuestPicker, EPillowControl::DismissGuest,
+    EPillowControl::BedsidePlacement, EPillowControl::MeasureBed,
     EPillowControl::SceneScan, EPillowControl::BedsideLower, EPillowControl::BedsideHigher, EPillowControl::UndoCorner
 };
 

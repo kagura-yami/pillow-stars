@@ -18,6 +18,8 @@ public:
     void PositionMoon(const FVector& Eye, const FRotator& ViewRotation);
     void SetSessionFade(float Fade);
     void Advance(float DeltaSeconds);
+    int32 FindEveningLight(const FVector& Eye, const FVector& Forward) const;
+    bool GetEveningLight(int32 Index, FVector& OutPoint) const;
 
 private:
     struct FRainDrop

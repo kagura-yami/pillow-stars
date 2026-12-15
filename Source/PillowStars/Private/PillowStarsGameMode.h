@@ -8,6 +8,8 @@
 #include "PillowStarsCompanionPose.h"
 #include "PillowStarsCompanionPreferences.h"
 #include "PillowStarsEntrancePath.h"
+#include "PillowStarsEvening.h"
+#include "PillowStarsGuestWalk.h"
 #include "PillowStarsHandContact.h"
 #include "PillowStarsBedtime.h"
 #include "PillowStarsRoutine.h"
@@ -89,6 +91,12 @@ public:
     bool IsPlacingLyingPose() const { return IsPlacingCompanion() && PlacementPose != EPillowCompanionPose::Seated; }
     bool IsCompanionLying() const;
     bool HasAvatarChoices() const { return AvailableAvatars.Num() > 1; }
+    bool IsChoosingGuest() const { return bChoosingGuest; }
+    bool HasGuest() const { return GuestAvatar != EPillowControl::None; }
+    bool CanInviteGuest() const;
+    EPillowControl GetGuestAvatar() const { return GuestAvatar; }
+    EPillowControl GetMainAvatar() const { return SelectedAvatar; }
+    const FText& GetGuestFeedback() const { return GuestFeedback; }
     FText GetCompanionPaceLabel() const;
     const FText& GetCompanionPreferenceFeedback() const { return CompanionPreferenceFeedback; }
     bool IsControlVisible(EPillowControl Control) const;
@@ -132,6 +140,7 @@ private:
     friend struct FPillowStarsPanelTestAccess;
     friend class FPillowStarsApproachCapture;
     friend class FPillowStarsCompositionCapture;
+    friend class FPillowStarsEveningCapture;
 
     enum class ESummonRequest : uint8 { None, Bedside, Doorway };
 
@@ -150,6 +159,7 @@ private:
         FVector Point = FVector::ZeroVector;
         EPillowCompanionDirective Directive{};
         bool bBody = false;
+        bool bGuest = false;
         bool IsValid() const { return bBody || static_cast<uint8>(Directive) != 0; }
     };
 
@@ -182,6 +192,9 @@ private:
     void ActivateSettings(EPillowControl Control);
     void RestorePanelSizeAndPosition();
     void SelectCompanionAvatar(EPillowControl Control);
+    void InviteGuest(EPillowControl Control);
+    void DismissGuest();
+    void AdvanceEvening(float Step, const FVector& Viewer, bool bQuiet);
     bool ApplyCompanionAvatar(EPillowControl Control);
     void LoadCompanionPreferences();
     void SaveCompanionPreferences();
@@ -302,6 +315,8 @@ private:
     UPROPERTY() TObjectPtr<UPillowStarsAtmosphere> Atmosphere;
     UPROPERTY() TObjectPtr<UPillowStarsCompanion> Companion;
     UPROPERTY() TObjectPtr<UPillowStarsCompanionDialogue> CompanionDialogue;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanion> Guest;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanionDialogue> GuestDialogue;
     UPROPERTY() TObjectPtr<UPillowStarsEntranceDoor> EntranceDoor;
     UPROPERTY() TObjectPtr<UPillowStarsSceneScan> SceneScan;
     UPROPERTY() TObjectPtr<UPillowStarsGoodnight> Goodnight;
@@ -339,6 +354,7 @@ private:
         FAnalogPanelButton Trigger;
         FAnalogPanelButton Grip;
         FPillowHandContact CompanionContact;
+        FPillowHandContact GuestContact;
         TOptional<FVector> SocialPalm;
         enum class ESource : uint8 { None, Palm, Grip, Aim };
         ESource SocialSource = ESource::None;
@@ -401,6 +417,14 @@ private:
     float NightGain = 1.0f;
     float NightLightGain = 1.0f;
     EPillowControl SelectedAvatar = EPillowControl::AvatarVictoria;
+    EPillowControl GuestAvatar = EPillowControl::None;
+    bool bChoosingGuest = false;
+    bool bAddressGuest = false;
+    FText GuestFeedback;
+    FPillowGuestWalk GuestWalk;
+    FPillowEvening Evening;
+    int32 FollowedLight = INDEX_NONE;
+    EPillowScene FollowedScene = EPillowScene::Night;
     FPillowCompanionPreferences CompanionPreferences;
     FString CompanionPreferenceFile;
     FText CompanionPreferenceFeedback;

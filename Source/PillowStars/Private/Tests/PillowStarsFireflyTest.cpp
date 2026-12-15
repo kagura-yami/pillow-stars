@@ -52,6 +52,10 @@ bool FPillowStarsFireflyTest::RunTest(const FString& Parameters)
         return Pose.GetLocation();
     };
     const FVector Start = Position(0);
+    const int32 Watched = Atmosphere->FindEveningLight(FVector::ZeroVector, FVector::ForwardVector);
+    FVector First, Second;
+    TestTrue(TEXT("A companion notices a real, forward light"), Atmosphere->GetEveningLight(Watched, First)
+        && First.X > 0.0 && First.Equals(Position(Watched), 0.01));
     const TArray<float> Pulses = Lights->PerInstanceSMCustomData;
     Camera->SetRelativeLocationAndRotation(FVector(75, 22, 14), FRotator(17, 112, 0));
     Atmosphere->Show(false, false, true);
@@ -59,6 +63,8 @@ bool FPillowStarsFireflyTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Turning and moving the head does not reposition fireflies"), Start.Equals(Position(0)));
     Atmosphere->Advance(0.5f);
     const FVector Hover = Position(0);
+    TestTrue(TEXT("The same light carries the gaze as it moves"), Atmosphere->GetEveningLight(Watched, Second)
+        && !First.Equals(Second) && Second.Equals(Position(Watched), 0.01));
     TestTrue(TEXT("A firefly drifts slowly"), !Start.Equals(Hover) && FVector::Distance(Hover, Start) < 12.0);
     bool bBrighter = false;
     bool bDimmer = false;
@@ -71,6 +77,7 @@ bool FPillowStarsFireflyTest::RunTest(const FString& Parameters)
     Atmosphere->SetSessionFade(0.35f);
     TestEqual(TEXT("The sky slider attenuates the shared material"), Material->K2_GetScalarParameterValue(TEXT("StarFade")), 0.35f);
     Atmosphere->Show(false, false);
+    TestFalse(TEXT("Switching the effect off releases the target"), Atmosphere->GetEveningLight(Watched, Second));
     Atmosphere->SetSessionFade(0.7f);
     Atmosphere->Advance(8.0f);
     TestTrue(TEXT("Deselected lights suspend motion and material changes"), !Lights->IsVisible()
