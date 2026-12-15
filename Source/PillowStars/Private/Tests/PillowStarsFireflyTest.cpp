@@ -117,4 +117,67 @@ bool FPillowStarsFireflyTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsAtmosphereBenchmark, "PillowPerf.Atmosphere",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+bool FPillowStarsAtmosphereBenchmark::RunTest(const FString& Parameters)
+{
+    UWorld* World = nullptr;
+    for (const FWorldContext& Context : GEngine->GetWorldContexts())
+    {
+        if (Context.World() && Context.World()->IsGameWorld()) { World = Context.World(); break; }
+    }
+    if (!TestNotNull(TEXT("Active desktop session"), World)) { return false; }
+    AActor* Owner = World->SpawnActor<AActor>();
+    auto* Weather = NewObject<UPillowStarsAtmosphere>(Owner);
+    Owner->SetRootComponent(Weather);
+    Weather->RegisterComponent();
+    Weather->Build();
+    // Measure the game thread including the instance and custom data submissions.
+    // Compare every light outside the timer. Switch order each frame and sample
+    // both a fresh session and an eight-hour continuous session.
+    constexpr int32 Count = 4096;
+    for (bool bEmbers : {false, true})
+    {
+        Weather->Show(false, false, !bEmbers, bEmbers);
+        if (!TestEqual(TEXT("All lights loaded"), Weather->MoteTransforms.Num(), 126)) { break; }
+        double& Time = bEmbers ? Weather->EmberTime : Weather->FireflyTime;
+        TArray<FTransform> First;
+        TArray<float> Pulses;
+        TArray<uint64> Timings[2];
+        double PeakDistance = 0.0;
+        float PeakPulse = 0.0f;
+        for (int32 Frame = 0; Frame < Count; ++Frame)
+        {
+            const double At = Frame / 72.0 + (Frame >= Count / 2 ? 28800.0 : 0.0);
+            for (int32 Pass = 0; Pass < 2; ++Pass)
+            {
+                const int32 Mode = (Pass + Frame) % 2;
+                Time = At;
+                const uint64 Start = FPlatformTime::Cycles64();
+                if (Mode == 0) { Weather->UpdateFirelight<true>(0.0f); }
+                else { Weather->UpdateFirelight<false>(0.0f); }
+                const uint64 End = FPlatformTime::Cycles64();
+                Timings[Mode].Add(End - Start);
+                if (Pass == 0) { First = Weather->MoteTransforms; Pulses = Weather->MotePulses; }
+            }
+            for (int32 I = 0; I < First.Num(); ++I)
+            {
+                PeakDistance = FMath::Max(PeakDistance, FVector::Dist(First[I].GetLocation(), Weather->MoteTransforms[I].GetLocation()));
+                PeakPulse = FMath::Max(PeakPulse, FMath::Abs(Pulses[I] - Weather->MotePulses[I]));
+            }
+        }
+        const double Us = FPlatformTime::GetSecondsPerCycle64() * 1.e6;
+        for (auto& Times : Timings) { Times.Sort(); }
+        AddInfo(FString::Printf(TEXT("%s %d paired frames. Direct vs table median %.2f/%.2f us, P95 %.2f/%.2f us. Peak error %.3g cm, pulse %.3g."),
+            bEmbers ? TEXT("Embers") : TEXT("Fireflies"), Count,
+            Timings[0][Count / 2] * Us, Timings[1][Count / 2] * Us, Timings[0][Count * 95 / 100] * Us,
+            Timings[1][Count * 95 / 100] * Us, PeakDistance, PeakPulse));
+        TestTrue(TEXT("Light trajectories and independent pulses match direct evaluation"),
+            PeakDistance < 1.e-6 && PeakPulse <= 1.e-7f);
+    }
+    Owner->Destroy();
+    return true;
+}
+
 #endif

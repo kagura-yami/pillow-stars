@@ -20,6 +20,32 @@ constexpr double MoonDistanceScale = 96.0;
 constexpr double MoonDistance = 5100.0 * MoonDistanceScale;
 const FVector RainSlant(0.08, -0.14, -1.0);
 
+// Up to four waves per light. Evaluate a short arc around the nearest sample,
+// always from absolute time so frame skips and long sessions cannot accumulate error.
+struct FLightWaves
+{
+    static constexpr int32 Count = 256;
+    static constexpr double Step = UE_DOUBLE_TWO_PI / Count;
+    FVector2D Samples[Count];
+
+    FLightWaves()
+    {
+        for (int32 I = 0; I < Count; ++I)
+        {
+            Samples[I] = FVector2D(FMath::Sin(I * Step), FMath::Cos(I * Step));
+        }
+    }
+
+    double Sin(double Angle) const
+    {
+        const int64 Index = FMath::TruncToInt64(Angle * (1.0 / Step) + 0.5);
+        const FVector2D& Base = Samples[Index & (Count - 1)];
+        // |X| <= pi/256, so the cubic remainder is below 1e-9.
+        const double X = Angle - Index * Step;
+        return Base.X + X * (Base.Y - X * (0.5 * Base.X + X * (1.0 / 6.0) * Base.Y));
+    }
+};
+
 FTransform MoonTransform(const FVector& Center, const FVector& Direction, double Size = 1.0)
 {
     const FVector Horizontal = FVector::CrossProduct(FVector::UpVector, Direction).GetSafeNormal();
@@ -268,7 +294,7 @@ void UPillowStarsAtmosphere::ApplyVisibleLight()
 
 void UPillowStarsAtmosphere::Advance(float DeltaSeconds)
 {
-    if (DeltaSeconds <= 0.0f)
+    if (DeltaSeconds <= 0.0f || !FMath::IsFinite(DeltaSeconds))
     {
         return;
     }
@@ -349,8 +375,11 @@ bool UPillowStarsAtmosphere::GetEveningLight(int32 Index, FVector& OutPoint) con
     return true;
 }
 
+template<bool bReference>
 void UPillowStarsAtmosphere::UpdateFirelight(float DeltaSeconds)
 {
+    static const FLightWaves Waves;
+    const auto Sin = [](double Angle) { return bReference ? FMath::Sin(Angle) : Waves.Sin(Angle); };
     const bool bEmbers = PreparedFirelight == EFirelight::Embers;
     double& Time = bEmbers ? EmberTime : FireflyTime;
     Time += DeltaSeconds;
@@ -365,7 +394,7 @@ void UPillowStarsAtmosphere::UpdateFirelight(float DeltaSeconds)
         {
             const double Age = FMath::Frac(Cycle);
             Position.Z += Mote.Lift * Age;
-            Position += Mote.Side * ((9.0 + 19.0 * Age) * FMath::Sin(1.63 * Phase) + 21.0 * Age);
+            Position += Mote.Side * ((9.0 + 19.0 * Age) * Sin(1.63 * Phase) + 21.0 * Age);
             Scale.X *= 0.68 - 0.22 * Age;
             Scale.Y *= 1.43 - 0.56 * Age;
             // Complete the fade before recycling, even for a missed frame at the loop boundary.
@@ -373,9 +402,9 @@ void UPillowStarsAtmosphere::UpdateFirelight(float DeltaSeconds)
         }
         else
         {
-            Position.Z += Mote.Lift * FMath::Sin(0.47 * Phase);
-            Position += Mote.Side * (25.0 * FMath::Sin(0.34 * Phase) + 6.0 * FMath::Sin(0.84 * Phase));
-            const double Wave = 0.5 + 0.5 * FMath::Sin(Phase);
+            Position.Z += Mote.Lift * Sin(0.47 * Phase);
+            Position += Mote.Side * (25.0 * Sin(0.34 * Phase) + 6.0 * Sin(0.84 * Phase));
+            const double Wave = 0.5 + 0.5 * Sin(Phase);
             MotePulses[Index] = 0.065 + 0.935 * Wave * (0.45 + 0.55 * Wave);
         }
         MoteTransforms[Index] = FTransform(Mote.Rotation, Position, Scale);
@@ -391,6 +420,11 @@ void UPillowStarsAtmosphere::UpdateFirelight(float DeltaSeconds)
     }
     Firelight->SetCustomData(0, Motes.Num() - 1, MotePulses, false);
 }
+
+#if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
+template void UPillowStarsAtmosphere::UpdateFirelight<false>(float);
+template void UPillowStarsAtmosphere::UpdateFirelight<true>(float);
+#endif
 
 void UPillowStarsAtmosphere::UpdateRainTransforms(float DeltaSeconds)
 {

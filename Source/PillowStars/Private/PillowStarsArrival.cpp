@@ -314,7 +314,7 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
     const auto FinishWalk = [this, &Arrival](bool bSit)
     {
         Arrival.bWalking = false;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         if (bSit)
         {
             Companion->BeginArrivalSit(Arrival.Seat.GetValue(), CurrentBedOccluder);

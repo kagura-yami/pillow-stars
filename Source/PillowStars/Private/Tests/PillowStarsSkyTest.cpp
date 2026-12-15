@@ -43,6 +43,8 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
     UInstancedStaticMeshComponent* Guides = nullptr;
     UInstancedStaticMeshComponent* Tail = nullptr;
     double MaxDriftDegrees = 0.0;
+    TArray<int32> BatchCounts;
+    bool bFacingCenter = true;
     for (USceneComponent* Child : Children)
     {
         UInstancedStaticMeshComponent* Batch = Cast<UInstancedStaticMeshComponent>(Child);
@@ -62,18 +64,25 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
         }
 
         StarBatches.Add(Batch);
+        BatchCounts.Add(Batch->GetInstanceCount());
         for (int32 Index = 0; Index < Batch->GetInstanceCount(); ++Index)
         {
             FTransform Star;
             Batch->GetInstanceTransform(Index, Star, true);
             OriginalStars.Add(Star);
             const FVector Start = (Star.GetLocation() - SkyCenter).GetSafeNormal();
+            bFacingCenter &= Star.GetRotation().GetAxisZ().Equals(-Start, 0.00001);
             const FVector End = (Star.GetLocation() - TranslatedEye).GetSafeNormal();
             const double Angle = FMath::Atan2(FVector::CrossProduct(Start, End).Length(), FVector::DotProduct(Start, End));
             MaxDriftDegrees = FMath::Max(MaxDriftDegrees, FMath::RadiansToDegrees(Angle));
         }
     }
-    TestTrue(TEXT("The catalog contains a full sky of actual render instances"), OriginalStars.Num() > 1000);
+    BatchCounts.Sort();
+    // Reference counts from the bundled winter catalogue, in ascending group size.
+    TestTrue(TEXT("Catalog parsing preserves every magnitude band"),
+        BatchCounts == TArray<int32>{7, 13, 46, 132, 316, 1111});
+    TestTrue(TEXT("Star planes face the sky centre"), bFacingCenter);
+    TestEqual(TEXT("The winter sky contains all visible catalogue stars"), OriginalStars.Num(), 1625);
     TestTrue(FString::Printf(TEXT("A 1.5 metre lateral move shifts any star by at most 0.02 degrees (%.4f degrees)"), MaxDriftDegrees),
         MaxDriftDegrees <= 0.02);
 
@@ -83,7 +92,7 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Constellation guides are toggleable and on the distant sky shell"), bGuideVisible
         && FVector::Distance(GuideBefore.GetLocation(), SkyCenter) > UPillowStarsSky::OuterRadius * 0.9);
     TestTrue(TEXT("The sky includes the added Auriga, Perseus and Winter Triangle segments"),
-        Guides && Guides->GetInstanceCount() >= 40);
+        Guides && Guides->GetInstanceCount() == 44);
     TestTrue(TEXT("The batched meteor tail stays hidden until a meteor starts"), Tail && !Tail->IsVisible());
 
     Sky->StartShower();

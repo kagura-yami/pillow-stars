@@ -6,6 +6,7 @@
 #include "PillowStarsCompanion.h"
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsCompanionProps.h"
+#include "PillowStarsPanelPlacement.h"
 #include "PillowStarsEntranceDoor.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsGoodnight.h"
@@ -386,6 +387,7 @@ struct FPillowStarsPanelTestAccess
                 break;
             case EPillowPanelPage::Timer: ClickVisible(EPillowControl::Timer); break;
             case EPillowPanelPage::Settings: ClickVisible(EPillowControl::Settings); break;
+            case EPillowPanelPage::Count: checkNoEntry(); break;
             }
         }
         ClickVisible(Control);
@@ -488,6 +490,20 @@ struct FPillowStarsPanelTestAccess
         Pawn.FollowPanelView(Eye, Turn.Quaternion(), 1.0f / 90.0f);
         Test.TestTrue(TEXT("Releasing a grab keeps its placement relative to the latest view"),
             !Pawn.bDragging && Pawn.Controls->GetComponentTransform().Equals(Grabbed));
+        const auto GrabOffset = Grabbed.GetRelativeTransform(Pawn.PanelViewFrame);
+        const auto Reopened = GrabOffset * PillowPanelPlacement::ViewFrame(Camera.GetLocation(), Camera.GetRotation());
+        Pawn.TogglePanel();
+        for (int32 Frame = 0; Frame < 90; ++Frame)
+        {
+            Pawn.FollowPanelView(Camera.GetLocation(), Camera.GetRotation(), 1.0f / 90.0f);
+        }
+        Test.TestTrue(TEXT("A hidden custom panel has no ticks or tracking transform updates"),
+            !Pawn.Panel->IsComponentTickEnabled() && Pawn.Controls->GetComponentTransform().Equals(Grabbed));
+        Pawn.TogglePanel();
+        Test.TestTrue(TEXT("Reopening in a new view restores the user's offset and size immediately"),
+            Pawn.Controls->GetComponentTransform().Equals(Reopened, 0.01)
+            && Pawn.Panel->GetRelativeScale3D().Equals(Scale) && Pawn.View->GetComponentTransform().Equals(Camera));
+        ExpandPlaybackPanel(Test, Pawn);
     }
 
     static void RebaseGrab(APillowStarsPawn& Pawn, const FTransform& Pose)
@@ -1215,6 +1231,19 @@ struct FPillowStarsPanelTestAccess
 
     static void CheckTriggerRearm(FAutomationTestBase& Test)
     {
+        APillowStarsPawn::FHandInput Hand;
+        auto& Valid = Hand.BeginSample(EControllerHand::Left);
+        Valid.bValid = true;
+        Valid.TrackingStatus = ETrackingStatus::Tracked;
+        Valid.HandKeyLocations.AddZeroed(EHandKeypointCount);
+        Valid.HandKeyRotations.AddDefaulted(EHandKeypointCount);
+        Valid.HandKeyRadii.AddZeroed(EHandKeypointCount);
+        const auto* PreviousStorage = Valid.HandKeyLocations.GetData();
+        const auto& Empty = Hand.BeginSample(EControllerHand::Left);
+        Test.TestTrue(TEXT("A missing hand sample preserves storage but never prior joint data"),
+            !Empty.bValid && Empty.TrackingStatus == ETrackingStatus::NotTracked && Empty.HandKeyLocations.IsEmpty()
+            && Empty.HandKeyRotations.IsEmpty() && Empty.HandKeyRadii.IsEmpty()
+            && Empty.HandKeyLocations.GetData() == PreviousStorage);
         APillowStarsPawn::FAnalogPanelButton Button;
         Test.TestFalse(TEXT("A controller tracking in with its trigger held does not press"), Button.Update(1.0f, true, 10.0));
         Button.Update(0.0f, true, 10.01);
@@ -1298,8 +1327,10 @@ struct FPillowStarsPanelTestAccess
         Pawn.AdvanceBedtime(Start + 2.0, true);
         Test.TestTrue(TEXT("Guide is visible in the room"), Pawn.BreathGuide->IsVisible());
         Pawn.BreathGuide->TickComponent(0.0f, LEVELTICK_All, &Pawn.BreathGuide->PrimaryComponentTick);
+        Test.TestFalse(TEXT("A rendered breath frame does not keep ticking"), Pawn.BreathGuide->IsComponentTickEnabled());
         Capture(TEXT("BreathIn.png"), false);
         Pawn.AdvanceBedtime(Start + 4.1, true);
+        Test.TestTrue(TEXT("The next breath sample wakes its widget"), Pawn.BreathGuide->IsComponentTickEnabled());
         Pawn.BreathGuide->TickComponent(0.0f, LEVELTICK_All, &Pawn.BreathGuide->PrimaryComponentTick);
         Capture(TEXT("BreathOut.png"), false);
         Pawn.AdvanceBedtime(Start + 5.0, false);
@@ -2985,6 +3016,13 @@ bool FCheckDesktopSession::Update()
             Panel->IsVisible() && Pawn->GetPanelPage() == EPillowPanelPage::Scene
             && Pawn->IsControlSelected(EPillowControl::PageScene));
         Check->TestTrue(TEXT("The revealed scene controls render"), CapturePanelPreview(*Player, *Pawn, TEXT("PanelScene.png")));
+        Check->TestFalse(TEXT("The panel sleeps after its requested redraw"), Panel->IsComponentTickEnabled());
+        Pawn->TogglePanel();
+        Tap(*Player, EKeys::Two);
+        Tap(*Player, EKeys::One);
+        Check->TestFalse(TEXT("Changes while hidden do not wake the panel"), Panel->IsComponentTickEnabled());
+        Pawn->TogglePanel();
+        Check->TestTrue(TEXT("Reopening always requests current content"), Panel->IsComponentTickEnabled());
         const FVector2D DesiredSize = Panel->GetSlateWidget()->GetDesiredSize();
         const FVector2D DrawSize = Panel->GetDrawSize();
         Check->TestTrue(TEXT("The panel fits its draw surface"), DesiredSize.X <= DrawSize.X && DesiredSize.Y <= DrawSize.Y);

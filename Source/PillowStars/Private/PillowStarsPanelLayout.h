@@ -14,6 +14,7 @@ enum class EPillowPanelPage : uint8
     Settings,
     Routines,
     CompanionPreferences,
+    Count,
 };
 
 enum class EPillowControl : uint8
@@ -410,6 +411,14 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     default:
         return {};
     }
+}
+
+// The full panel only repacks companion rows and widens unused save slots.
+// Mini controls live on a separate canvas with their own fixed rectangles.
+inline bool HasVariableBounds(EPillowControl Control)
+{
+    return (Control >= EPillowControl::SaveRoutine1 && Control <= EPillowControl::SaveRoutine3)
+        || GetControlPage(Control) == EPillowPanelPage::Companion;
 }
 
 inline bool IsMixerSlider(EPillowControl Control)

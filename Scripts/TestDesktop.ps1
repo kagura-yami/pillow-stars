@@ -5,12 +5,17 @@ param(
     [switch]$RequireLocalAvatars,
     [switch]$SkipBuild,
     [switch]$CaptureWoodland,
-    [switch]$MeasureCompanions
+    [switch]$MeasureCompanions,
+    [ValidateSet('Panel','Atmosphere','Companions')][string]$Benchmark
 )
 
 $ErrorActionPreference = 'Stop'
-if ($MeasureCompanions -and ($RequireLocalAvatars -or $CaptureWoodland)) {
-    throw 'Run the companion benchmark separately from regression or recording.'
+if ($MeasureCompanions) {
+    if ($Benchmark) { throw 'Choose one benchmark per run.' }
+    $Benchmark = 'Companions'
+}
+if ($Benchmark -and ($RequireLocalAvatars -or $CaptureWoodland)) {
+    throw 'Run benchmarks separately from regression or recording.'
 }
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
@@ -36,8 +41,8 @@ if (!$SkipBuild) {
 $report = Join-Path $root ('Saved\DesktopReports\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Desktop.log'
-$suite = if ($MeasureCompanions) { 'PillowPerf.Companions' } else { 'PillowStars' }
-$requiredTest = if ($MeasureCompanions) { $suite } else { 'PillowStars.Desktop.Session' }
+$suite = if ($Benchmark) { "PillowPerf.$Benchmark" } else { 'PillowStars' }
+$requiredTest = if ($Benchmark) { $suite } else { 'PillowStars.Desktop.Session' }
 $arguments = @(
     ('"{0}"' -f $project), '-game', '-NoHMD', '-RenderOffscreen', '-d3d12', '-nosound',
     '-unattended', '-nosplash', '-nop4', '-NoSaveConfig', ('-ExecCmds="Automation RunTests {0}"' -f $suite),
@@ -61,10 +66,19 @@ if ($result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontain
 }
 $result | Select-Object succeeded, succeededWithWarnings, failed, notRun
 Write-Output $index
-if ($MeasureCompanions) {
-    $file = Get-Item -LiteralPath (Join-Path $root 'Saved\DesktopChecks\CompanionCPU.csv')
+if ($Benchmark -eq 'Atmosphere') {
+    Select-String -LiteralPath $log -SimpleMatch 'paired frames' | ForEach-Object { $_.Line }
+}
+if ($Benchmark -in 'Panel','Companions') {
+    $samples = if ($Benchmark -eq 'Panel') { 'PanelCPU.csv' } else { 'CompanionCPU.csv' }
+    $file = Get-Item -LiteralPath (Join-Path $root "Saved\DesktopChecks\$samples")
     if ($file.LastWriteTime -lt $start) { throw "Stale CPU samples. See $log." }
     $csv = (Copy-Item -LiteralPath $file.FullName -Destination $report -PassThru).FullName
+    if ($Benchmark -eq 'Panel') {
+        Import-Csv -LiteralPath $csv | Format-Table -AutoSize
+        Write-Output $csv
+        return
+    }
     $frames = Import-Csv -LiteralPath $csv | Where-Object phase -ne 'warmup'
     $stats = foreach ($mode in ($frames | Group-Object people, mode)) {
         $phases = $mode.Group | Group-Object phase

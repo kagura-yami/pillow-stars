@@ -255,6 +255,7 @@ void APillowStarsPawn::BeginPlay()
     RoutineDirectory = FPaths::ProjectSavedDir() / TEXT("PillowStars/Routines");
     LoadRoutines();
     Panel->SetSlateWidget(SNew(SPillowStarsPanel).Session(this));
+    Panel->SetTickMode(ETickMode::Disabled);
     InitializeAudio();
 
 #if !PLATFORM_ANDROID
@@ -315,7 +316,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         && (!(IsPlacingCompanion() || ConfirmedBedsideSeat || bUsingXRBedSeat) || RefreshBedsideTrackingReference(*Hmd, Now));
     if (bBedsideViewValid != bWasBedsideViewValid && Panel->IsVisible())
     {
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     if (!bXRHasFocus)
     {
@@ -375,7 +376,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         if (PresentedTimerSeconds != SecondsLeft)
         {
             PresentedTimerSeconds = SecondsLeft;
-            Panel->RequestRenderUpdate();
+            RequestPanelRefresh();
         }
     }
     if (FadeDeadline > 0.0)
@@ -538,7 +539,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         const bool bGripPressed = UpdateButton(GripActions[Index], HandInput.Grip, bControllerTracked);
         bool bPinchPressed = false;
 
-        FXRHandTrackingState Tracking;
+        FXRHandTrackingState& Tracking = HandInput.BeginSample(Hands[Index]);
         UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
         const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
         const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
@@ -690,7 +691,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
             bRevealPanel = true;
         }
         if (bGripPressed && bPanelVisible && Ray.bTracked && !Ray.bFromHand
-            && TracePanel(Ray.Origin, Ray.Direction).bOnPanel)
+            && TracePanel(Ray.Origin, Ray.Direction, false).bOnPanel)
         {
             Ray.Pressed = EPanelPress::Grip;
         }
@@ -859,10 +860,34 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
             }
             return Hit;
         }
-        for (const FPillowControlBounds& Bounds : PillowPanelLayout::Controls)
+        // Keep declaration order (overlapping choices), but never hit-test other pages.
+        // Visibility and live row positions are still evaluated for each ray.
+        struct FCandidate { FPillowControlBounds Bounds; bool bVariable; };
+        static const auto ByPage = []
         {
-            if (Hit.Pixel.Y >= Bounds.Y && Hit.Pixel.Y < Bounds.Y + Bounds.Height
-                && IsControlVisible(Bounds.Control) && GetPanelBounds(Bounds).Contains(Hit.Pixel))
+            TStaticArray<TArray<FCandidate>, static_cast<int32>(EPillowPanelPage::Count)> Pages;
+            for (const auto& Bounds : PillowPanelLayout::Controls)
+            {
+                if (Bounds.Control == EPillowControl::ExpandPanel) { continue; }
+                const FCandidate Item{Bounds, PillowPanelLayout::HasVariableBounds(Bounds.Control)};
+                if (const auto Page = PillowPanelLayout::GetControlPage(Bounds.Control))
+                {
+                    Pages[static_cast<int32>(*Page)].Add(Item);
+                }
+                else
+                {
+                    for (auto& Row : Pages) { Row.Add(Item); }
+                }
+            }
+            return Pages;
+        }();
+        for (const auto& Item : ByPage[static_cast<int32>(GetPanelPage())])
+        {
+            const FPillowControlBounds& Bounds = Item.Bounds;
+            if (Hit.Pixel.Y < Bounds.Y || Hit.Pixel.Y >= Bounds.Y + Bounds.Height) { continue; }
+            if (Item.bVariable
+                ? IsControlVisible(Bounds.Control) && GetPanelBounds(Bounds).Contains(Hit.Pixel)
+                : Bounds.Contains(Hit.Pixel) && IsControlVisible(Bounds.Control))
             {
                 Hit.Control = Bounds.Control;
                 break;
@@ -883,7 +908,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         if (Panel->IsVisible() && (HoveredControl != PreviousHover || PressedControl != PreviousPress))
         {
             if (IsMiniPanel()) { MiniPanelDeadline = FPlatformTime::Seconds() + MiniPanelTimeout; }
-            Panel->RequestRenderUpdate();
+            RequestPanelRefresh();
         }
     };
     FPanelHit Hit = Panel->IsVisible() && (!bDragging || bReleased) ? TracePanel(Origin, Direction) : FPanelHit{};
@@ -1175,6 +1200,12 @@ void APillowStarsPawn::DrawPointer(const FVector& Origin, const FVector& Directi
     }
 }
 
+void APillowStarsPawn::RequestPanelRefresh()
+{
+    // A hidden Slate widget cannot finish its pending draw. Reopening always paints current state.
+    if (Panel->IsVisible() && !Panel->IsComponentTickEnabled()) { Panel->RequestRenderUpdate(); }
+}
+
 void APillowStarsPawn::SetPanelDragging(bool bActive)
 {
     if (bDragging == bActive)
@@ -1182,7 +1213,7 @@ void APillowStarsPawn::SetPanelDragging(bool bActive)
         return;
     }
     bDragging = bActive;
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::RebasePanelGrab(const FTransform& TrackingPose)
@@ -1229,7 +1260,7 @@ void APillowStarsPawn::CancelPanelPointer()
     PointerBeam->SetVisibility(false);
     if (bPointerStateChanged && Panel->IsVisible())
     {
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
 }
 
@@ -1238,7 +1269,7 @@ void APillowStarsPawn::SetBedsideTargetReady(bool bReady)
     if (bBedsideTargetReady != bReady)
     {
         bBedsideTargetReady = bReady;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
 }
 
@@ -1288,7 +1319,7 @@ void APillowStarsPawn::InviteGuest(EPillowControl Control)
     if (!CanInviteGuest())
     {
         GuestFeedback = LOCTEXT("GuestWait", "请等床位和追踪稳定后再试");
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     if (!AvailableAvatars.Contains(Control) || Control == SelectedAvatar || Control == GuestAvatar)
@@ -1304,7 +1335,7 @@ void APillowStarsPawn::InviteGuest(EPillowControl Control)
     if (!Host)
     {
         GuestFeedback = LOCTEXT("GuestSpawnFailed", "暂时无法邀请同伴");
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     auto* Candidate = NewObject<UPillowStarsCompanion>(Host);
@@ -1335,7 +1366,7 @@ void APillowStarsPawn::InviteGuest(EPillowControl Control)
         Host->Destroy();
         GuestFeedback = bLoaded ? LOCTEXT("GuestBlocked", "床边空间不足，请换个位置再试")
             : LOCTEXT("GuestLoadFailed", "同伴加载失败");
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     auto* Bubble = NewObject<UPillowStarsCompanionDialogue>(Host);
@@ -1350,7 +1381,7 @@ void APillowStarsPawn::InviteGuest(EPillowControl Control)
     Guest->SetRoomBrightness(Brightness);
     Guest->SetPace(CompanionPreferences.Pace);
     SyncSkyVisibility();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::DismissGuest()
@@ -1369,7 +1400,7 @@ void APillowStarsPawn::DismissGuest()
     GuestWalk = {};
     GuestAvatar = EPillowControl::None;
     for (auto& Hand : HandInputs) { Hand.GuestContact = {}; }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
@@ -1403,7 +1434,7 @@ void APillowStarsPawn::SelectCompanionAvatar(EPillowControl Control)
     {
         AvatarSelectionError = LOCTEXT("AvatarUnavailable", "角色加载失败");
     }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::SetupPlayerInputComponent(UInputComponent* Input)
@@ -1530,11 +1561,10 @@ void APillowStarsPawn::PositionControls()
 
 void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds)
 {
-    if (!bFollowPanel)
+    if (!bFollowPanel || !Panel->IsVisible())
     {
         return;
     }
-    if (!Panel->IsVisible() && !bPanelMoved) { return; }
     const FTransform Target = PillowPanelPlacement::ViewFrame(Viewer, Orientation);
     if (bDragging)
     {
@@ -1550,11 +1580,16 @@ void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orien
 
     const FTransform Followed = PillowPanelPlacement::Follow(PanelViewFrame, Target, DeltaSeconds, bPanelFollowing,
         HoveredControl != EPillowControl::None);
-    if (Followed.Equals(PanelViewFrame, 1.0e-7)) { return; }
+    ApplyPanelViewFrame(Followed);
+}
+
+void APillowStarsPawn::ApplyPanelViewFrame(const FTransform& Frame)
+{
+    if (Frame.Equals(PanelViewFrame, 1.0e-7)) { return; }
     const FTransform Offset = Controls->GetComponentTransform().GetRelativeTransform(PanelViewFrame);
-    const FTransform Placement = Offset * Followed;
+    const FTransform Placement = Offset * Frame;
     Controls->SetWorldLocationAndRotation(Placement.GetLocation(), Placement.GetRotation());
-    PanelViewFrame = Followed;
+    PanelViewFrame = Frame;
 }
 
 void APillowStarsPawn::SynchronizeMode()
@@ -1566,7 +1601,7 @@ void APillowStarsPawn::SynchronizeMode()
     RoomShade->SetMaterial(0, bUseRoomDimmer && TranslucentShade ? TranslucentShade : PreviewShade);
     SyncSkyVisibility();
     ApplyEnvironmentBrightness();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 #if PLATFORM_ANDROID
     if (bDeviceXR)
     {
@@ -1630,13 +1665,13 @@ void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
         Sky->SetExposureScale((bOS6Preview ? 1.8f : 1.0f) * SkyBrightness);
         Atmosphere->SetSessionFade(NightLightGain * SkyBrightness);
         if (bVisibilityChanged) { SyncSkyVisibility(); }
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     else if (Control == EPillowControl::BrightnessSlider && Brightness != Rounded)
     {
         Brightness = Rounded;
         ApplyEnvironmentBrightness();
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         if (bOS6Preview)
         {
             UE_LOG(LogPillowPanel, Display, TEXT("OS 6 room transmission %.0f%%"), Brightness * 100.0f);
@@ -1762,7 +1797,7 @@ void APillowStarsPawn::RequestSummon(ESummonRequest Request)
         if (SceneScan->IsBusy())
         {
             PendingSummon = Request;
-            Panel->RequestRenderUpdate();
+            RequestPanelRefresh();
             return;
         }
     }
@@ -1777,7 +1812,7 @@ void APillowStarsPawn::CancelPendingSummon()
     {
         PendingSummon = ESummonRequest::None;
         SceneScan->CancelRoomQuery();
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
 }
 
@@ -1804,7 +1839,7 @@ void APillowStarsPawn::UpdateSceneScan()
     if (!PresentedSceneScanStatus.IsSet() || PresentedSceneScanStatus.GetValue() != Status)
     {
         PresentedSceneScanStatus = Status;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     if (!IsWaitingForRoom() || !bBedsideViewValid || SceneScan->IsBusy())
     {
@@ -1813,7 +1848,7 @@ void APillowStarsPawn::UpdateSceneScan()
 
     const ESummonRequest Request = PendingSummon;
     PendingSummon = ESummonRequest::None;
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
     if (bCompanion || bEnding || IsPlacingCompanion())
     {
         return;
@@ -1958,7 +1993,7 @@ void APillowStarsPawn::ToggleBedsidePlacement()
     {
         BeginBedsidePlacement(EPillowCompanionPose::Seated);
     }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ToggleBedMeasurement()
@@ -1966,7 +2001,7 @@ void APillowStarsPawn::ToggleBedMeasurement()
     if (IsMeasuringBed())
     {
         CancelBedsidePlacement();
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     else if (bDeviceXR && !bSimulatorRoom && bBedsideViewValid && !Companion->IsEntering())
     {
@@ -1990,7 +2025,7 @@ void APillowStarsPawn::ConfirmBedMeasurement(const FVector& Point, const FPillow
     {
         BedMeasurementCorners.Add(Point);
         SetBedsideTargetReady(false);
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     if (!Surface.IsValid())
@@ -2018,7 +2053,7 @@ void APillowStarsPawn::ConfirmBedMeasurement(const FVector& Point, const FPillow
     }
     bBedSurfaceMeasured = true;
     PreferredFootDirection = Feet;
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
     UE_LOG(LogPillowPanel, Display, TEXT("Measured mattress surface from three room points."));
 }
 
@@ -2048,7 +2083,7 @@ void APillowStarsPawn::BeginBedsidePlacement(EPillowCompanionPose Pose)
         CaptureBedsideTrackingReference();
     }
     UE_LOG(LogPillowPanel, Display, TEXT("Companion placement awaits a room position (pose %d)."), static_cast<int32>(Pose));
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ToggleCompanionPose()
@@ -2056,7 +2091,7 @@ void APillowStarsPawn::ToggleCompanionPose()
     if (IsPlacingLyingPose())
     {
         CancelBedsidePlacement();
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     RequestCompanionPose(IsCompanionLying() ? EPillowCompanionPose::Seated : EPillowCompanionPose::Supine);
@@ -2096,7 +2131,7 @@ void APillowStarsPawn::RequestCompanionPose(EPillowCompanionPose Pose)
                 Position, Facing, PreferredFootDirection))
             {
                 bBedTooSmallForLying = true;
-                Panel->RequestRenderUpdate();
+                RequestPanelRefresh();
                 return;
             }
             CurrentLyingPose.Emplace(Facing.Rotation(), Position);
@@ -2156,7 +2191,7 @@ void APillowStarsPawn::PlaceCompanion(const FVector& Seat, const FVector& Facing
         Companion->SetPillowOccluder(CurrentPillow);
         Companion->BeginArrivalSit(CurrentSeatedPose, CurrentBedOccluder);
         BedsidePlaneZ.Reset();
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     ApplyCompanionPose(CurrentSeatedPose, EPillowCompanionPose::Seated, true);
@@ -2210,7 +2245,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
     Companion->SetPillowOccluder(CurrentPillow);
     Purr->SetWorldLocation(Placement.GetLocation());
     StartTrack(Purr, true);
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ClearCompanion()
@@ -2240,7 +2275,7 @@ void APillowStarsPawn::ClearCompanion()
     CurrentLyingPose.Reset();
     bBedTooSmallForLying = false;
     Companion->Clear();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::RequestBedsideReferenceRefresh()
@@ -2320,7 +2355,7 @@ bool APillowStarsPawn::RefreshBedsideTrackingReference(IOpenXRHMD& Hmd, double N
             ConfirmedBedsideSeat.Reset();
             ClearCompanion();
         }
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     BedsideTrackingReference = MoveTemp(Current);
     BedsideReferenceRefreshAt = 0.0;
@@ -2412,7 +2447,7 @@ void APillowStarsPawn::SetSleepTimer(int32 Minutes)
     const double Now = FPlatformTime::Seconds();
     TimerDeadline = TimerMinutes > 0 ? Now + TimerMinutes * 60.0 : 0.0;
     if (!bEnding) { UpdateNightGains(Now); }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ExtendSleepTimer()
@@ -2427,7 +2462,7 @@ void APillowStarsPawn::ExtendSleepTimer()
     TimerDeadline += 5.0 * 60.0;
     UpdateNightGains(Now);
     bChoosingTimer = false;
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::Recenter()
@@ -2456,6 +2491,12 @@ void APillowStarsPawn::TogglePanel()
     {
         PositionControls();
     }
+    else if (bShow)
+    {
+        // Reapply the user's offset once, before making the previously hidden panel visible.
+        ApplyPanelViewFrame(PillowPanelPlacement::ViewFrame(View->GetComponentLocation(), View->GetComponentQuat()));
+        bPanelFollowing = false;
+    }
     Panel->SetVisibility(bShow);
     if (bShow)
     {
@@ -2463,6 +2504,7 @@ void APillowStarsPawn::TogglePanel()
     }
     else
     {
+        Panel->SetComponentTickEnabled(false);
         ResetRoutinePrompt();
         SettingsSection = EPillowControl::None;
         bChoosingTimer = false;
@@ -2494,7 +2536,7 @@ void APillowStarsPawn::AdvanceMiniPanel(double Now)
     if (MiniFeedbackDeadline > 0.0 && Now >= MiniFeedbackDeadline)
     {
         MiniFeedbackDeadline = 0.0;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     if (bPanelPressActive || bDragging || bCompanionPressActive || PanelShortcutDeadline > 0.0)
     {

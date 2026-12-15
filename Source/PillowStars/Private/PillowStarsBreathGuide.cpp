@@ -153,7 +153,7 @@ UPillowStarsBreathGuide::UPillowStarsBreathGuide(const FObjectInitializer& Objec
 void UPillowStarsBreathGuide::Build()
 {
     SetSlateWidget(SNew(SPillowBreathLamp).Visibility(EVisibility::HitTestInvisible));
-    SetComponentTickEnabled(false);
+    SetTickMode(ETickMode::Disabled);
     PresentedFrame = INDEX_NONE;
 }
 
@@ -179,7 +179,6 @@ void UPillowStarsBreathGuide::ShowCue(double ElapsedSeconds, bool bShow)
     if (PresentedFrame == INDEX_NONE)
     {
         SetVisibility(true);
-        SetComponentTickEnabled(true);
     }
     PresentedFrame = Frame;
     RequestRenderUpdate();

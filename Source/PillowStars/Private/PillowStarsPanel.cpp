@@ -1313,9 +1313,20 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         const APillowStarsPawn* Pawn = WeakSession.Get();
         return Pawn && Pawn->GetPanelPage() == Page ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
     };
-    AddTonight(Canvas);
-    AddRoutines(Canvas);
-    AddSettings(Canvas);
+    // Collapse each inactive subtree once, before Slate visits its labels, tiles and controls.
+    TMap<EPillowPanelPage, TSharedRef<SCanvas>> Pages;
+    const auto LayerFor = [&](EPillowPanelPage Page)
+    {
+        if (const auto* Existing = Pages.Find(Page)) { return *Existing; }
+        TSharedRef<SCanvas> Layer = SNew(SCanvas)
+            .Visibility_Lambda([PageVisibility, Page] { return PageVisibility(Page); });
+        Canvas->AddSlot().Position(FVector2D::ZeroVector).Size(Size) [ Layer ];
+        Pages.Add(Page, Layer);
+        return Layer;
+    };
+    AddTonight(LayerFor(EPillowPanelPage::Tonight));
+    AddRoutines(LayerFor(EPillowPanelPage::Routines));
+    AddSettings(LayerFor(EPillowPanelPage::Settings));
     const auto AddSectionLabel = [&](double X, EPillowPanelPage Page, const FText& Text)
     {
         Canvas->AddSlot().Position(FVector2D(X, Page == EPillowPanelPage::Scene ? 100 : 105)).Size(FVector2D(214, 36))
@@ -1548,22 +1559,32 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     for (const FPillowControlBounds& Bounds : Controls)
     {
         const EPillowControl Control = Bounds.Control;
-        const auto Resolve = [WeakSession = Session, Bounds]
+        if (Control == EPillowControl::ExpandPanel) { continue; }
+        const auto Page = GetControlPage(Control);
+        const auto Parent = Page ? LayerFor(*Page) : Canvas;
+        const auto Button = SNew(SBox).Visibility_Lambda([WeakSession = Session, Control]
         {
             const APillowStarsPawn* Pawn = WeakSession.Get();
-            return Pawn ? Pawn->GetPanelBounds(Bounds) : Bounds;
-        };
-        Canvas->AddSlot()
-        .Position_Lambda([Resolve] { const auto Rect = Resolve(); return FVector2D(Rect.X, Rect.Y); })
-        .Size_Lambda([Resolve] { const auto Rect = Resolve(); return FVector2D(Rect.Width, Rect.Height); })
-        [
-            SNew(SBox).Visibility_Lambda([WeakSession = Session, Control]
+            return Pawn && Pawn->IsControlVisible(Control) ? EVisibility::Visible : EVisibility::Collapsed;
+        })
+        [ PillowPanelLayout::IsSlider(Control) ? MakeSlider(Bounds) : MakeControl(Control) ];
+        if (HasVariableBounds(Control))
+        {
+            const auto Resolve = [WeakSession = Session, Bounds]
             {
                 const APillowStarsPawn* Pawn = WeakSession.Get();
-                return Pawn && Pawn->IsControlVisible(Control) ? EVisibility::Visible : EVisibility::Collapsed;
-            })
-            [ PillowPanelLayout::IsSlider(Control) ? MakeSlider(Bounds) : MakeControl(Control) ]
-        ];
+                return Pawn ? Pawn->GetPanelBounds(Bounds) : Bounds;
+            };
+            Parent->AddSlot()
+            .Position_Lambda([Resolve] { const auto Rect = Resolve(); return FVector2D(Rect.X, Rect.Y); })
+            .Size_Lambda([Resolve] { const auto Rect = Resolve(); return FVector2D(Rect.Width, Rect.Height); })
+            [ Button ];
+        }
+        else
+        {
+            Parent->AddSlot().Position(FVector2D(Bounds.X, Bounds.Y)).Size(FVector2D(Bounds.Width, Bounds.Height))
+            [ Button ];
+        }
     }
 
     Canvas->AddSlot().Position_Lambda([WeakSession = Session]

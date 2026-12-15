@@ -45,6 +45,7 @@ void UPillowStarsGoodnight::Build()
             .ColorAndOpacity(TextColor)
         ]
     );
+    SetTickMode(ETickMode::Disabled);
 }
 
 void UPillowStarsGoodnight::SetHintVisible(bool bShow)
@@ -53,6 +54,10 @@ void UPillowStarsGoodnight::SetHintVisible(bool bShow)
     if (bShow)
     {
         RequestRenderUpdate();
+    }
+    else
+    {
+        SetComponentTickEnabled(false);
     }
 }
 

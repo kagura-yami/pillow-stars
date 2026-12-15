@@ -79,7 +79,7 @@ void APillowStarsPawn::ActivateRoutineControl(EPillowControl Control)
         ResetRoutinePrompt();
         bSaveWithBreath = !bSaveWithBreath;
         RoutineFeedback = bSaveWithBreath ? LOCTEXT("Include", "保存时加入呼吸引导") : LOCTEXT("Omit", "保存时跳过呼吸引导");
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         return;
     }
     const int32 Index = PillowPanelLayout::RoutineIndex(Control);
@@ -113,7 +113,7 @@ void APillowStarsPawn::ActivateRoutineControl(EPillowControl Control)
         ConfirmRoutineIndex = Index;
         bDeleteRoutine = Control >= EPillowControl::DeleteRoutine1;
     }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::SaveRoutine(int32 Index)

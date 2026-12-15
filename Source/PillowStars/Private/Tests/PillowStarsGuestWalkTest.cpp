@@ -7,8 +7,18 @@
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsGuestWalkTest, "PillowStars.Companion.GuestWalk",
+IMPLEMENT_COMPLEX_AUTOMATION_TEST(FPillowStarsGuestWalkTest, "PillowStars.Companion.GuestWalk",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+
+void FPillowStarsGuestWalkTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
+{
+    // Different departure and post-yield headings, including the long turn back into the room.
+    for (int32 Seed : {0, 4, 13, 14, 41, 50, 59})
+    {
+        Names.Add(FString::Printf(TEXT("Route%d"), Seed));
+        Commands.Add(FString::FromInt(Seed));
+    }
+}
 
 bool FPillowStarsGuestWalkTest::RunTest(const FString& Parameters)
 {
@@ -22,7 +32,7 @@ bool FPillowStarsGuestWalkTest::RunTest(const FString& Parameters)
     UPillowStarsCompanion* Guest = NewObject<UPillowStarsCompanion>(Owner);
     Owner->SetRootComponent(Guest);
     Guest->RegisterComponent();
-    Guest->Build();
+    if (!TestTrue(TEXT("Load the walking guest rig"), Guest->BuildGuest(FString()))) { Owner->Destroy(); return false; }
     UPillowStarsCompanionRig* Rig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
     if (!TestNotNull(TEXT("Authored walking rig"), Rig)) { Owner->Destroy(); return false; }
 
@@ -41,6 +51,7 @@ bool FPillowStarsGuestWalkTest::RunTest(const FString& Parameters)
         Owner->Destroy();
         return false;
     }
+    Walk.RouteRandom.Initialize(FCString::Atoi(*Parameters));
     const FVector Start = Guest->GetComponentLocation();
     const double Separation = (Start - Viewer).GetSafeNormal2D() | (Seat.GetLocation() - Viewer).GetSafeNormal2D();
     TestTrue(TEXT("Two distinct silhouettes in the same view"), Separation > 0.82 && Separation < 0.96);
@@ -120,16 +131,29 @@ bool FPillowStarsGuestWalkTest::RunTest(const FString& Parameters)
     const FVector NewStart = Guest->GetComponentLocation();
     double MaxStep = 0.0;
     bool bClear = true;
-    for (int32 I = 0; Walk.IsMoving() && I < 380; ++I)
+    int32 ArrivalFrame = INDEX_NONE;
+    int32 Frames = 0;
+    // At 60 Hz the final pause (0.78 s) and five possible 0.46 s pivot steps
+    // can outlast the walk itself. Check travel and reorientation separately.
+    for (; Walk.IsMoving() && Frames < 380 + 186; ++Frames)
     {
         const FVector Before = Guest->GetComponentLocation();
         Tick(NewViewer);
         const FVector After = Guest->GetComponentLocation();
+        if (ArrivalFrame == INDEX_NONE && Walk.Phase == FPillowGuestWalk::EPhase::Pause)
+        {
+            ArrivalFrame = Frames + 1;
+        }
         MaxStep = FMath::Max(MaxStep, FVector::Dist(Before, After));
         const FVector Local = Delta.InverseTransformPosition(After);
         bClear &= Local.X > 27.0 && Local.Y < -60.0 && FMath::Abs(Local.Z) < 0.01;
     }
     TestTrue(TEXT("Rebasing preserves floor height, a free approach and continuous speed"), bClear && MaxStep < 1.4);
+    AddInfo(FString::Printf(TEXT("Route %s reached stop %d in %d frames, settled in %d total"),
+        *Parameters, Walk.Station, ArrivalFrame, Frames));
+    TestTrue(TEXT("The guest reaches the intended station within the walk budget"),
+        ArrivalFrame > 0 && ArrivalFrame <= 380 && FMath::IsNearlyEqual(Walk.Travel, Walk.Path.Length, 0.01));
+    TestTrue(TEXT("Only the pause and pivot remain after arrival"), Frames - ArrivalFrame <= 186);
     TestTrue(TEXT("A short trip ends on another station"), !Walk.IsMoving() && Guest->IsStanding()
         && FVector::Dist2D(NewStart, Guest->GetComponentLocation()) > 55.0);
     TestTrue(TEXT("A new outing is possible"), Walk.TryStroll(*Guest, NewViewer, Furniture));

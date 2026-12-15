@@ -2,7 +2,6 @@
 
 #include "Algo/IndexOf.h"
 #include "Components/AudioComponent.h"
-#include "Components/WidgetComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
 #include "Misc/Paths.h"
@@ -33,9 +32,13 @@ FString SoundAssetPath(const TCHAR* Name)
     return FString::Printf(TEXT("/Game/PillowStars/Audio/%s.%s"), Name, Name);
 }
 
-void SetSound(UAudioComponent* Audio, const TCHAR* Name)
+void CancelSoundLoad(TSharedPtr<FStreamableHandle>& Pending)
 {
-    Audio->SetSound(LoadObject<USoundWave>(nullptr, *SoundAssetPath(Name)));
+    if (Pending)
+    {
+        Pending->CancelHandle();
+        Pending.Reset();
+    }
 }
 
 }
@@ -44,9 +47,7 @@ void APillowStarsPawn::InitializeAudio()
 {
     MixFile = FPaths::ProjectSavedDir() / TEXT("PillowStars/Favorite.mix");
     SavedMix = FPillowSavedMix::Load(MixFile);
-    SetSound(Noise, TEXT("S_WhiteNoise"));
-    SetSound(Rain, TEXT("S_Rain"));
-    SetSound(Purr, TEXT("S_Purr"));
+    Purr->SetSound(LoadObject<USoundWave>(nullptr, *SoundAssetPath(TEXT("S_Purr"))));
     for (int32 Index = 0; Index < UE_ARRAY_COUNT(AmbienceRecordings); ++Index)
     {
         UAudioComponent* Recording = NewObject<UAudioComponent>(this);
@@ -70,7 +71,7 @@ void APillowStarsPawn::ApplyTrackVolume()
 {
     const auto Apply = [this](UAudioComponent* Track, bool bOutgoing)
     {
-        if (!Track || !Track->Sound)
+        if (!Track || (!Track->Sound && !(Track == Rain && bRain) && !(Track == Noise && bNoise)))
         {
             return;
         }
@@ -116,13 +117,57 @@ void APillowStarsPawn::StartTrack(UAudioComponent* Track, bool bEnabled)
     }
 }
 
+void APillowStarsPawn::SyncLoop(EPillowControl Layer)
+{
+    // Rain and white noise can overlap one another and a nature recording.
+    // Keep a separate request for each, then retain the wave for instant replays.
+    const bool bIsRain = Layer == EPillowControl::Rain;
+    UAudioComponent* Track = bIsRain ? Rain.Get() : Noise.Get();
+    const bool bEnabled = bIsRain ? bRain : bNoise;
+    auto& Pending = bIsRain ? PendingRainLoad : PendingNoiseLoad;
+    if (!bEnabled || Track->Sound)
+    {
+        CancelSoundLoad(Pending);
+        StartTrack(Track, bEnabled);
+        return;
+    }
+    if (Pending) { return; }
+    Track->SetVolumeMultiplier(TrackVolume(Track));
+    bRecordingFailed = false;
+    const auto Finish = [this, bIsRain](TSharedPtr<FStreamableHandle> Handle)
+    {
+        auto& Latest = bIsRain ? PendingRainLoad : PendingNoiseLoad;
+        if (Latest != Handle) { return; }
+        Latest.Reset();
+        bool& bWanted = bIsRain ? bRain : bNoise;
+        if (bEnding || !bWanted) { return; }
+        UAudioComponent* Loop = bIsRain ? Rain.Get() : Noise.Get();
+        if (USoundWave* Wave = Handle ? Handle->GetLoadedAsset<USoundWave>() : nullptr)
+        {
+            Loop->SetSound(Wave);
+            // Read the current mix, including any slider or bedtime changes during loading.
+            StartTrack(Loop, true);
+            RequestPanelRefresh();
+            return;
+        }
+        bWanted = false;
+        bRecordingFailed = true;
+        UE_LOG(LogPillowAudio, Warning, TEXT("Could not load %s."), *Loop->GetName());
+        RequestPanelRefresh();
+    };
+    const FSoftObjectPath Path(SoundAssetPath(bIsRain ? TEXT("S_Rain") : TEXT("S_WhiteNoise")));
+    Pending = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path,
+        FStreamableDelegateWithHandle::CreateWeakLambda(this, Finish));
+    if (!Pending) { Finish(nullptr); }
+}
+
 void APillowStarsPawn::ToggleNoise()
 {
     LeaveGoodnight();
     bMixSaveFailed = false;
     bNoise = !bNoise;
-    StartTrack(Noise, bNoise);
-    Panel->RequestRenderUpdate();
+    SyncLoop(EPillowControl::Noise);
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ToggleRain()
@@ -130,8 +175,8 @@ void APillowStarsPawn::ToggleRain()
     LeaveGoodnight();
     bMixSaveFailed = false;
     bRain = !bRain;
-    StartTrack(Rain, bRain);
-    Panel->RequestRenderUpdate();
+    SyncLoop(EPillowControl::Rain);
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ToggleRecording(EPillowControl Control)
@@ -139,7 +184,7 @@ void APillowStarsPawn::ToggleRecording(EPillowControl Control)
     LeaveGoodnight();
     bMixSaveFailed = false;
     bRecordingFailed = false;
-    CancelRecordingLoad();
+    CancelSoundLoad(PendingRecordingLoad);
     SelectedRecording = SelectedRecording == Control ? EPillowControl::None : Control;
     if (SelectedRecording == EPillowControl::None)
     {
@@ -170,7 +215,7 @@ void APillowStarsPawn::ToggleRecording(EPillowControl Control)
             }
         }
     }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::SwitchPlayingRecording(int32 Index)
@@ -196,11 +241,9 @@ void APillowStarsPawn::SwitchPlayingRecording(int32 Index)
 
 void APillowStarsPawn::CancelRecordingLoad()
 {
-    if (PendingRecordingLoad)
-    {
-        PendingRecordingLoad->CancelHandle();
-        PendingRecordingLoad.Reset();
-    }
+    CancelSoundLoad(PendingRecordingLoad);
+    CancelSoundLoad(PendingNoiseLoad);
+    CancelSoundLoad(PendingRainLoad);
 }
 
 void APillowStarsPawn::FinishLoadingRecording(int32 Index, FSoftObjectPath Path)
@@ -228,7 +271,7 @@ void APillowStarsPawn::FinishLoadingRecording(int32 Index, FSoftObjectPath Path)
         UE_LOG(LogPillowAudio, Warning, TEXT("Could not load ambience %s."), *Path.ToString());
     }
     PendingRecordingLoad.Reset();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index)
@@ -269,7 +312,7 @@ void APillowStarsPawn::SetVolume(float Value)
 {
     Volume = FMath::Clamp(Value, 0.0f, 1.0f);
     ApplyTrackVolume();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::IncreaseVolume()
@@ -327,7 +370,7 @@ void APillowStarsPawn::SetMixerLevel(EPillowControl Control, float Value)
         return;
     }
     ApplyTrackVolume();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 FPillowSavedMix APillowStarsPawn::CaptureMix() const
@@ -345,7 +388,7 @@ void APillowStarsPawn::ApplyMix(const FPillowSavedMix& Mix)
     if (Mix.bNoise != bNoise) { ToggleNoise(); }
     if (Mix.Recording != SelectedRecording) { ToggleRecording(Mix.Recording); }
     ApplyTrackVolume();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 bool APillowStarsPawn::MatchesSavedMix() const
@@ -369,7 +412,7 @@ void APillowStarsPawn::SaveCurrentMix()
     {
         SavedMix = Mix;
     }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::PlaySavedMix()
@@ -384,7 +427,7 @@ void APillowStarsPawn::PlaySavedMix()
 FText APillowStarsPawn::GetMixerStatus() const
 {
     if (bMixSaveFailed) { return LOCTEXT("SaveError", "收藏失败，请重试"); }
-    if (bRecordingFailed || PendingRecordingLoad) { return GetAudioStatus(); }
+    if (bRecordingFailed || HasPendingAudio()) { return GetAudioStatus(); }
     if (Volume <= 0.0f) { return LOCTEXT("MasterMuted", "总音量已静音"); }
     if (MatchesSavedMix()) { return LOCTEXT("FavoriteActive", "正在听收藏的混音"); }
     if (!CaptureMix().HasAudibleLayer()) { return LOCTEXT("MixerHelp", "拖动滑块，开启想听的声音"); }

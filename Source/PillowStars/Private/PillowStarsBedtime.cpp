@@ -138,7 +138,7 @@ void APillowStarsPawn::ExitBedtime()
     TimerDeadline = bRestore ? Saved.PreviousDeadline : 0.0;
     WindDown = bRestore ? Saved.PreviousWindDown : FPillowWindDown{};
     UpdateNightGains(Now);
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 void APillowStarsPawn::ToggleNightSky()
@@ -189,7 +189,7 @@ void APillowStarsPawn::ToggleDrowsy()
     }
     Bedtime.SetDrowsy(!IsDrowsy(), FPlatformTime::Seconds());
     if (IsDrowsy() && Panel->IsVisible()) { TogglePanel(); }
-    else { Panel->RequestRenderUpdate(); }
+    else { RequestPanelRefresh(); }
 }
 
 void APillowStarsPawn::UpdateNightGains(double Now)
@@ -213,7 +213,7 @@ void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
     if (Bedtime.bGuiding && Elapsed >= PillowStarsBreath::DurationSeconds)
     {
         Bedtime.bGuiding = false;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
     const bool bShow = Bedtime.bGuiding && bViewValid && !Panel->IsVisible() && !IsPlacingCompanion();
     if (bShow && !BreathGuide->IsVisible())

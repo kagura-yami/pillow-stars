@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
+#include "HeadMountedDisplayTypes.h"
 #include "PillowStarsBedOcclusion.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsCompanionPose.h"
@@ -142,6 +143,7 @@ private:
     friend class FPillowStarsCompositionCapture;
     friend class FPillowStarsEveningCapture;
     friend class FPillowStarsCompanionBenchmark;
+    friend class FPillowStarsPanelBenchmark;
 
     enum class ESummonRequest : uint8 { None, Bedside, Doorway };
 
@@ -185,6 +187,7 @@ private:
         double DotScale, bool bTargeted, bool bShowBeam);
     void CancelPanelPointer();
     void SetPanelDragging(bool bActive);
+    void RequestPanelRefresh();
     void SetPanelPage(EPillowPanelPage Page);
     void AdvanceMiniPanel(double Now);
     void AdjustMiniVolume(double StickY, double Now);
@@ -203,6 +206,7 @@ private:
     void SetBedsideTargetReady(bool bReady);
     void RebasePanelGrab(const FTransform& TrackingPose);
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
+    void ApplyPanelViewFrame(const FTransform& Frame);
     int32 GetTimerSeconds(double Now) const;
     void SetSleepTimer(int32 Minutes);
     void ExtendSleepTimer();
@@ -281,6 +285,8 @@ private:
     void StartTrack(UAudioComponent* Track, bool bEnabled);
     void ToggleRecording(EPillowControl Control);
     void CancelRecordingLoad();
+    void SyncLoop(EPillowControl Layer);
+    bool HasPendingAudio() const { return PendingRecordingLoad || PendingRainLoad || PendingNoiseLoad; }
     void SwitchPlayingRecording(int32 Index);
     void FinishLoadingRecording(int32 Index, FSoftObjectPath Path);
     void ReleaseStoppedRecording(UAudioComponent* Recording, int32 Index);
@@ -337,6 +343,9 @@ private:
     UPROPERTY() TArray<TObjectPtr<USoundWave>> FootstepSounds;
     UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Recordings;
     TSharedPtr<FStreamableHandle> PendingRecordingLoad;
+    TSharedPtr<FStreamableHandle> PendingNoiseLoad;
+    TSharedPtr<FStreamableHandle> PendingRainLoad;
+    friend class FPillowStarsAudioTest;
     UPROPERTY() TObjectPtr<UMaterialInterface> TintMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PreviewShade;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TranslucentShade;
@@ -352,6 +361,18 @@ private:
     };
     struct FHandInput
     {
+        // Keep the three joint arrays allocated, but never reuse last frame's tracking validity.
+        FXRHandTrackingState Joints;
+        FXRHandTrackingState& BeginSample(EControllerHand Side)
+        {
+            Joints.bValid = false;
+            Joints.TrackingStatus = ETrackingStatus::NotTracked;
+            Joints.Hand = Side;
+            Joints.HandKeyLocations.Reset();
+            Joints.HandKeyRotations.Reset();
+            Joints.HandKeyRadii.Reset();
+            return Joints;
+        }
         FAnalogPanelButton Trigger;
         FAnalogPanelButton Grip;
         FPillowHandContact CompanionContact;

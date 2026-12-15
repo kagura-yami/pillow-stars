@@ -47,6 +47,8 @@ private:
 
     void UpdateRainTransforms(float DeltaSeconds);
     void PrepareFirelight();
+    friend class FPillowStarsAtmosphereBenchmark;
+    template<bool bReference = false>
     void UpdateFirelight(float DeltaSeconds);
     void ApplyVisibleLight();
 

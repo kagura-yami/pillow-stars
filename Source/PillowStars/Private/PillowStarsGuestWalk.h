@@ -20,6 +20,7 @@ struct FPillowGuestWalk
 
 private:
     friend class FPillowStarsCompanionBenchmark;
+    friend class FPillowStarsGuestWalkTest;
     FRandomStream RouteRandom;
     enum class EPhase : uint8 { Idle, Face, Align, Walk, Pause };
     EPhase Phase = EPhase::Idle;

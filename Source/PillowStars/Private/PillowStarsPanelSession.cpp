@@ -24,7 +24,7 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
             CancelPendingSummon();
             CancelBedsidePlacement();
         }
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
     }
 }
 
@@ -69,7 +69,7 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     {
     case EPillowControl::ExpandPanel:
         bMiniPanel = false;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         break;
     case EPillowControl::Drowsy: ToggleDrowsy(); break;
     case EPillowControl::PageTonight: SetPanelPage(EPillowPanelPage::Tonight); break;
@@ -80,7 +80,7 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland:
         NightCollection = Control;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         break;
     case EPillowControl::ExitBedtime: ExitBedtime(); break;
     case EPillowControl::ResumeBedtime: TogglePanel(); break;
@@ -118,7 +118,7 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
             bChoosingGuest = true;
             GuestFeedback = FText::GetEmpty();
             AvatarSelectionError = FText::GetEmpty();
-            Panel->RequestRenderUpdate();
+            RequestPanelRefresh();
         }
         break;
     case EPillowControl::DismissGuest:
@@ -143,14 +143,14 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         {
             BedMeasurementCorners.Pop();
             SetBedsideTargetReady(false);
-            Panel->RequestRenderUpdate();
+            RequestPanelRefresh();
         }
         break;
     case EPillowControl::Timer:
         CancelPendingSummon();
         bChoosingTimer = IsInSettings() || !bChoosingTimer;
         SettingsSection = EPillowControl::None;
-        Panel->RequestRenderUpdate();
+        RequestPanelRefresh();
         break;
     case EPillowControl::ExtendTimer:
         if (IsMiniPanel()) { MiniFeedbackDeadline = FPlatformTime::Seconds() + 2.2; }
@@ -193,7 +193,7 @@ void APillowStarsPawn::ActivateCompanionPreference(EPillowControl Control)
     }
     Companion->SetPace(CompanionPreferences.Pace);
     SaveCompanionPreferences();
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 FText APillowStarsPawn::GetCompanionPaceLabel() const
@@ -486,7 +486,7 @@ FText APillowStarsPawn::GetAudioStatus() const
     {
         return LOCTEXT("AudioFailed", "加载失败，请重试");
     }
-    return PendingRecordingLoad ? LOCTEXT("AudioLoading", "加载中…") : FText::GetEmpty();
+    return HasPendingAudio() ? LOCTEXT("AudioLoading", "加载中…") : FText::GetEmpty();
 }
 
 #undef LOCTEXT_NAMESPACE

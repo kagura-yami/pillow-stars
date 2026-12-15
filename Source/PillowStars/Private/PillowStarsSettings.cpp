@@ -92,7 +92,7 @@ void APillowStarsPawn::ActivateSettings(EPillowControl Control)
         break;
     default: return;
     }
-    Panel->RequestRenderUpdate();
+    RequestPanelRefresh();
 }
 
 #undef LOCTEXT_NAMESPACE

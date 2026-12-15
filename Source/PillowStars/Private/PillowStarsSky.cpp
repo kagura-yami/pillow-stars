@@ -20,13 +20,16 @@ const FName StarFade(TEXT("StarFade"));
 // A fixed winter observing preset. The south-facing sky is turned toward Orion at startup.
 FVector ToLocalHorizon(double RightAscension, double Declination)
 {
-    const double Latitude = FMath::DegreesToRadians(34.0);
+    static const double SinLatitude = FMath::Sin(FMath::DegreesToRadians(34.0));
+    static const double CosLatitude = FMath::Cos(FMath::DegreesToRadians(34.0));
+    static const FQuat Facing = FRotator(0.0, -47.0, 0.0).Quaternion();
     const double HourAngle = FMath::DegreesToRadians(119.0) - RightAscension;
-    const double Parallel = FMath::Cos(Declination) * FMath::Cos(HourAngle);
-    const double North = FMath::Cos(Latitude) * FMath::Sin(Declination) - FMath::Sin(Latitude) * Parallel;
-    const double West = FMath::Cos(Declination) * FMath::Sin(HourAngle);
-    const double Up = FMath::Sin(Latitude) * FMath::Sin(Declination) + FMath::Cos(Latitude) * Parallel;
-    return FRotator(0.0, -47.0, 0.0).RotateVector(FVector(-North, West, Up));
+    const double CosDec = FMath::Cos(Declination), SinDec = FMath::Sin(Declination);
+    const double Parallel = CosDec * FMath::Cos(HourAngle);
+    const double North = CosLatitude * SinDec - SinLatitude * Parallel;
+    const double West = CosDec * FMath::Sin(HourAngle);
+    const double Up = SinLatitude * SinDec + CosLatitude * Parallel;
+    return Facing.RotateVector(FVector(-North, West, Up));
 }
 
 // International Meteor Organization Geminid radiant at maximum.
@@ -71,9 +74,9 @@ void UPillowStarsSky::Build()
     UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
     UMaterialInterface* Stars = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_CelestialStars.M_CelestialStars"));
     UMaterialInterface* Disc = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/PillowStars/Room/M_Stars.M_Stars"));
-    TArray<FString> Rows;
+    TArray<uint8> Catalog;
     if (!Plane || !Stars || !Disc
-        || !FFileHelper::LoadFileToStringArray(Rows, *(FPaths::ProjectContentDir() / TEXT("Sky/BrightStars.csv"))))
+        || !FFileHelper::LoadFileToArray(Catalog, *(FPaths::ProjectContentDir() / TEXT("Sky/BrightStars.csv"))))
     {
         UE_LOG(LogTemp, Error, TEXT("Pillow Stars: the local sky catalog or one of its materials could not be loaded."));
         return;
@@ -81,24 +84,42 @@ void UPillowStarsSky::Build()
 
     TArray<FTransform> Instances[UE_ARRAY_COUNT(MagnitudeLimits)];
     TMap<int32, FVector> Directions;
-    for (int32 RowIndex = 1; RowIndex < Rows.Num(); ++RowIndex)
+    Directions.Reserve(2 * UE_ARRAY_COUNT(ConstellationEdges));
+    for (const auto& Edge : ConstellationEdges)
     {
-        TArray<FString> Fields;
-        Rows[RowIndex].ParseIntoArray(Fields, TEXT(","));
-        if (Fields.Num() != 4)
+        Directions.Add(Edge[0], FVector::ZeroVector);
+        Directions.Add(Edge[1], FVector::ZeroVector);
+    }
+    // BuildStarCatalog.py writes four unquoted ASCII numbers per row. Split the single
+    // buffer in place so Android never needs a wide-string allocation per field.
+    Catalog.Add(0);
+    int32 VisibleStars = 0;
+    ANSICHAR* Next = reinterpret_cast<ANSICHAR*>(Catalog.GetData());
+    while (*Next)
+    {
+        ANSICHAR* Fields[4] = {Next};
+        int32 Count = 1;
+        while (*Next && *Next != '\n')
         {
-            continue;
+            if (*Next == ',')
+            {
+                *Next = 0;
+                if (Count < 4) { Fields[Count] = Next + 1; }
+                ++Count;
+            }
+            ++Next;
         }
-
-        const int32 Hip = FCString::Atoi(*Fields[0]);
-        const FVector Direction = ToLocalHorizon(FCString::Atod(*Fields[1]), FCString::Atod(*Fields[2]));
+        if (*Next) { *Next++ = 0; }
+        if (Count != 4 || !FCharAnsi::IsDigit(*Fields[0]) || !*Fields[1] || !*Fields[2] || !*Fields[3]) { continue; }
+        const FVector Direction = ToLocalHorizon(FCStringAnsi::Atod(Fields[1]), FCStringAnsi::Atod(Fields[2]));
         if (Direction.Z <= 0.0)
         {
             continue;
         }
 
-        Directions.Add(Hip, Direction);
-        const float Magnitude = FCString::Atof(*Fields[3]);
+        ++VisibleStars;
+        if (FVector* Endpoint = Directions.Find(FCStringAnsi::Atoi(Fields[0]))) { *Endpoint = Direction; }
+        const float Magnitude = FCStringAnsi::Atof(Fields[3]);
         int32 Group = 0;
         while (Group < UE_ARRAY_COUNT(MagnitudeLimits) - 1 && Magnitude > MagnitudeLimits[Group])
         {
@@ -106,7 +127,7 @@ void UPillowStarsSky::Build()
         }
         const float Size = FMath::Lerp(0.49f, 0.065f, FMath::Clamp((Magnitude + 1.5f) / 7.8f, 0.0f, 1.0f));
         // Give the antialiasing falloff space around the bright core.
-        Instances[Group].Emplace(FRotationMatrix::MakeFromZ(-Direction).Rotator(), Direction * Radius,
+        Instances[Group].Emplace(FRotationMatrix::MakeFromZ(-Direction).ToQuat(), Direction * Radius,
             FVector(Size * StarQuadPadding));
     }
 
@@ -133,11 +154,12 @@ void UPillowStarsSky::Build()
     }
 
     TArray<FTransform> GuideTransforms;
+    GuideTransforms.Reserve(UE_ARRAY_COUNT(ConstellationEdges));
     for (const auto& Edge : ConstellationEdges)
     {
         const FVector* First = Directions.Find(Edge[0]);
         const FVector* Second = Directions.Find(Edge[1]);
-        if (First && Second)
+        if (First && Second && !First->IsZero() && !Second->IsZero())
         {
             const FVector From = *First * (Radius + 15.0);
             const FVector To = *Second * (Radius + 15.0);
@@ -168,7 +190,7 @@ void UPillowStarsSky::Build()
     MeteorTail->SetVisibility(false);
 
     UE_LOG(LogTemp, Display, TEXT("Pillow Stars: %d catalog stars and %d constellation segments loaded."),
-        Directions.Num(), GuideTransforms.Num());
+        VisibleStars, GuideTransforms.Num());
 }
 
 void UPillowStarsSky::SetSkyVisibility(bool bSkyVisible, bool bShowConstellations)
