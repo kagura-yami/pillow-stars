@@ -123,7 +123,7 @@ void APillowStarsPawn::SaveRoutine(int32 Index)
         RoutineFeedback = LOCTEXT("Loading", "声音加载中，请稍后再保存");
         return;
     }
-    const FPillowRoutine Current{Scene, CaptureMix(), SkyBrightness, TimerMinutes, bConstellations, bSaveWithBreath};
+    const FPillowRoutine Current{Scene, CaptureMix(), SkyBrightness, TimerMinutes, bConstellations, bSaveWithBreath, WindDown.FadeMinutes};
     if (!Current.Save(RoutinePath(Index)))
     {
         RoutineFeedback = LOCTEXT("SaveError", "保存失败，请重试");
@@ -161,8 +161,14 @@ int32 APillowStarsPawn::GetRoutineArt(int32 Index) const
 FText APillowStarsPawn::GetRoutineName(int32 Index) const
 {
     if (!Routines[Index]) { return RoutineSlotName(Index); }
-    const FText Name = RoutineTitle(Index, *Routines[Index]);
-    return Routines[Index]->bBreath ? FText::Format(LOCTEXT("WithBreath", "{0} · 呼吸"), Name) : Name;
+    const FPillowRoutine& Routine = *Routines[Index];
+    FText Name = RoutineTitle(Index, Routine);
+    if (Routine.bBreath) { Name = FText::Format(LOCTEXT("WithBreath", "{0} · 呼吸"), Name); }
+    if (Routine.FadeMinutes && !IsTimeHidden())
+    {
+        Name = FText::Format(LOCTEXT("WithFade", "{0} · {1} 分钟渐暗"), Name, Routine.FadeMinutes);
+    }
+    return Name;
 }
 
 FText APillowStarsPawn::GetRoutineDetail(int32 Index) const

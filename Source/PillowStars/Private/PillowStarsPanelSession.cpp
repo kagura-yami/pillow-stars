@@ -7,6 +7,26 @@
 
 #define LOCTEXT_NAMESPACE "PillowStars"
 
+FText APillowStarsPawn::GetTimerSetting(EPillowControl Control) const
+{
+    if (Control == EPillowControl::TimerCustom)
+    {
+        return !IsTimeHidden() && IsControlSelected(Control)
+            ? FText::Format(LOCTEXT("CustomDuration", "自定义 · {0} 分钟"), TimerMinutes)
+            : LOCTEXT("ChooseTimer", "自定义 · 1–120 分钟");
+    }
+    if (!TimerDraft) { return FText::GetEmpty(); }
+    if (Control == EPillowControl::TimerDuration)
+    {
+        return FText::Format(LOCTEXT("TimerDurationValue", "{0} 分钟"), TimerDraft->Minutes);
+    }
+    if (TimerDraft->FadeMinutes > 0)
+    {
+        return FText::Format(LOCTEXT("TimerFadeValue", "提前 {0} 分钟"), TimerDraft->FadeMinutes);
+    }
+    return TimerDraft->Minutes == 1 ? LOCTEXT("ShortFade", "全程 · 60 秒") : LOCTEXT("StandardFade", "标准 · 75 秒");
+}
+
 void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
 {
     if (PanelPage != Page || bChoosingTimer || bChoosingGuest || IsInSettings() || IsMiniPanel())
@@ -14,7 +34,7 @@ void APillowStarsPawn::SetPanelPage(EPillowPanelPage Page)
         ResetRoutinePrompt();
         bMiniPanel = false;
         SettingsSection = EPillowControl::None;
-        bChoosingTimer = false;
+        SetTimerPicker(false);
         bChoosingGuest = false;
         GuestFeedback = FText::GetEmpty();
         PanelPage = Page;
@@ -148,9 +168,28 @@ void APillowStarsPawn::ActivateControl(EPillowControl Control)
         break;
     case EPillowControl::Timer:
         CancelPendingSummon();
-        bChoosingTimer = IsInSettings() || !bChoosingTimer;
+        SetTimerPicker(IsInSettings() || TimerDraft.IsSet() || !bChoosingTimer);
         SettingsSection = EPillowControl::None;
         RequestPanelRefresh();
+        break;
+    case EPillowControl::TimerCustom:
+        if (!IsControlVisible(Control)) { break; }
+        TimerDraft.Emplace();
+        if (TimerMinutes > 0)
+        {
+            TimerDraft->FadeMinutes = WindDown.FadeMinutes;
+            TimerDraft->SetMinutes(TimerMinutes);
+        }
+        RequestPanelRefresh();
+        break;
+    case EPillowControl::MinuteLess:
+    case EPillowControl::MinuteMore:
+        if (!IsControlVisible(Control)) { break; }
+        TimerDraft->SetMinutes(TimerDraft->Minutes + (Control == EPillowControl::MinuteLess ? -1 : 1));
+        RequestPanelRefresh();
+        break;
+    case EPillowControl::TimerApply:
+        if (IsControlVisible(Control)) { SetSleepTimer(TimerDraft->Minutes, TimerDraft->FadeMinutes); }
         break;
     case EPillowControl::ExtendTimer:
         if (IsMiniPanel()) { MiniFeedbackDeadline = FPlatformTime::Seconds() + 2.2; }
@@ -242,17 +281,20 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
         return bChoosingGuest ? HasGuest() && GetGuestAvatar() == Control : SelectedAvatar == Control;
     case EPillowControl::TonightClassic:
     case EPillowControl::TonightWoodland: return NightCollection == Control;
-    case EPillowControl::Timer5: return TimerMinutes == 5;
     case EPillowControl::Constellations: return AreConstellationsVisible();
     case EPillowControl::Rain: return IsRainOn();
     case EPillowControl::Noise: return IsNoiseOn();
     case EPillowControl::Companion: return IsCompanionOn();
-    case EPillowControl::Timer: return TimerMinutes > 0 || GetPanelPage() == EPillowPanelPage::Timer;
+    case EPillowControl::Timer: return TimerMinutes > 0 || (bChoosingTimer && !IsInSettings());
     case EPillowControl::TimerOff: return TimerMinutes == 0;
-    case EPillowControl::Timer10: return TimerMinutes == 10;
-    case EPillowControl::Timer15: return TimerMinutes == 15;
-    case EPillowControl::Timer20: return TimerMinutes == 20;
-    case EPillowControl::Timer30: return TimerMinutes == 30;
+    case EPillowControl::Timer5: return TimerMinutes == 5 && !WindDown.FadeMinutes;
+    case EPillowControl::Timer10: return TimerMinutes == 10 && !WindDown.FadeMinutes;
+    case EPillowControl::Timer15: return TimerMinutes == 15 && !WindDown.FadeMinutes;
+    case EPillowControl::Timer20: return TimerMinutes == 20 && !WindDown.FadeMinutes;
+    case EPillowControl::Timer30: return TimerMinutes == 30 && !WindDown.FadeMinutes;
+    case EPillowControl::TimerCustom:
+        return TimerMinutes > 0 && (WindDown.FadeMinutes || (TimerMinutes != 5 && TimerMinutes != 10
+            && TimerMinutes != 15 && TimerMinutes != 20 && TimerMinutes != 30));
     case EPillowControl::Ocean:
     case EPillowControl::Brook:
     case EPillowControl::Crickets:
@@ -289,6 +331,14 @@ bool APillowStarsPawn::IsControlVisible(EPillowControl Control) const
         return false;
     }
     if (*Page == EPillowPanelPage::Routines) { return IsRoutineControlVisible(Control); }
+    if (*Page == EPillowPanelPage::CustomTimer)
+    {
+        if (!TimerDraft) { return false; }
+        if (Control == EPillowControl::TimerFade) { return TimerDraft->MaxFadeIndex() > 0; }
+        if (Control == EPillowControl::MinuteLess) { return TimerDraft->Minutes > 1; }
+        if (Control == EPillowControl::MinuteMore) { return TimerDraft->Minutes < FPillowTimerDraft::MaxMinutes; }
+        return true;
+    }
     if (*Page == EPillowPanelPage::CompanionPreferences)
     {
         return Control != EPillowControl::RememberAvatar || HasAvatarChoices();

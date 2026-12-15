@@ -370,7 +370,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     {
         EndSession();
     }
-    if (Panel->IsVisible() && !IsMiniPanel() && !IsTimeHidden())
+    if (Panel->IsVisible() && !IsMiniPanel() && !IsTimeHidden() && GetPanelPage() != EPillowPanelPage::CustomTimer)
     {
         const int32 SecondsLeft = GetTimerSeconds(Now);
         if (PresentedTimerSeconds != SecondsLeft)
@@ -1649,6 +1649,17 @@ void APillowStarsPawn::ApplyEnvironmentBrightness()
 
 void APillowStarsPawn::SetSliderValue(EPillowControl Control, float Value)
 {
+    // 120 whole minutes cannot be represented by the 101 percentage stops.
+    if (Control == EPillowControl::TimerDuration || Control == EPillowControl::TimerFade)
+    {
+        if (!TimerDraft || !IsControlVisible(Control)) { return; }
+        const int32 Minutes = TimerDraft->Minutes;
+        const int32 Fade = TimerDraft->FadeMinutes;
+        if (Control == EPillowControl::TimerDuration) { TimerDraft->SetDurationFraction(Value); }
+        else { TimerDraft->SetFadeFraction(Value); }
+        if (Minutes != TimerDraft->Minutes || Fade != TimerDraft->FadeMinutes) { RequestPanelRefresh(); }
+        return;
+    }
     const float Rounded = FMath::RoundToFloat(FMath::Clamp(Value, 0.0f, 1.0f) * 100.0f) / 100.0f;
     if (PillowPanelLayout::IsMixerSlider(Control))
     {
@@ -2435,14 +2446,14 @@ void APillowStarsPawn::CycleTimer()
     SetSleepTimer(TimerMinutes < 15 ? 15 : (TimerMinutes < 30 ? 30 : 0));
 }
 
-void APillowStarsPawn::SetSleepTimer(int32 Minutes)
+void APillowStarsPawn::SetSleepTimer(int32 Minutes, int32 FadeMinutes)
 {
     if (Minutes > 0)
     {
         LeaveGoodnight();
     }
-    bChoosingTimer = false;
-    WindDown = {};
+    SetTimerPicker(false);
+    WindDown.Configure(Minutes, FadeMinutes);
     TimerMinutes = Minutes;
     const double Now = FPlatformTime::Seconds();
     TimerDeadline = TimerMinutes > 0 ? Now + TimerMinutes * 60.0 : 0.0;
@@ -2458,10 +2469,10 @@ void APillowStarsPawn::ExtendSleepTimer()
         return;
     }
     WindDown.ExtendAt(TimerDeadline - Now);
-    TimerMinutes += 5;
-    TimerDeadline += 5.0 * 60.0;
+    TimerMinutes += FPillowWindDown::ExtensionMinutes;
+    TimerDeadline += FPillowWindDown::ExtensionMinutes * 60.0;
     UpdateNightGains(Now);
-    bChoosingTimer = false;
+    SetTimerPicker(false);
     RequestPanelRefresh();
 }
 
@@ -2507,7 +2518,7 @@ void APillowStarsPawn::TogglePanel()
         Panel->SetComponentTickEnabled(false);
         ResetRoutinePrompt();
         SettingsSection = EPillowControl::None;
-        bChoosingTimer = false;
+        SetTimerPicker(false);
         CancelPendingSummon();
         CancelBedsidePlacement();
         CancelPanelPointer();
@@ -2598,7 +2609,7 @@ void APillowStarsPawn::EndSession()
     BreathGuide->ShowCue(0.0, false);
     PanelPage = EPillowPanelPage::Tonight;
     SettingsSection = EPillowControl::None;
-    bChoosingTimer = false;
+    SetTimerPicker(false);
     CancelPendingSummon();
     if (DoorArrival.bWalking)
     {

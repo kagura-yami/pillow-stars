@@ -14,6 +14,7 @@ enum class EPillowPanelPage : uint8
     Settings,
     Routines,
     CompanionPreferences,
+    CustomTimer,
     Count,
 };
 
@@ -115,6 +116,12 @@ enum class EPillowControl : uint8
     RememberAvatar,
     GuestPicker,
     DismissGuest,
+    TimerCustom,
+    TimerDuration,
+    TimerFade,
+    MinuteLess,
+    MinuteMore,
+    TimerApply,
 };
 
 struct FPillowControlBounds
@@ -159,6 +166,8 @@ inline const FPillowPanelSurface MiniWindow{FVector2D(162, 124), FVector2D(756, 
 inline constexpr FPillowControlBounds BrightnessSlider{EPillowControl::BrightnessSlider, 46, 382, 310, 72};
 inline constexpr FPillowControlBounds VolumeSlider{EPillowControl::VolumeSlider, 381, 382, 286, 72};
 inline constexpr FPillowControlBounds SkySlider{EPillowControl::SkyLevel, 650, 287, 384, 72};
+inline constexpr FPillowControlBounds DurationSlider{EPillowControl::TimerDuration, 46, 172, 469, 84};
+inline constexpr FPillowControlBounds FadeSlider{EPillowControl::TimerFade, 565, 172, 469, 84};
 inline constexpr FPillowControlBounds MixerSliders[] = {
     {EPillowControl::RainLevel,        46, 111, 469, 76},
     {EPillowControl::NoiseLevel,      565, 111, 469, 76},
@@ -310,8 +319,15 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::Timer15,        547, 161, 153, 106},
     {EPillowControl::Timer20,        714, 161, 153, 106},
     {EPillowControl::Timer30,        881, 161, 153, 106},
+    {EPillowControl::TimerCustom,     46, 288, 403,  66},
     {EPillowControl::ExtendTimer,    753, 288, 281,  66},
     {EPillowControl::Drowsy,        465, 288, 272,  66},
+
+    DurationSlider,
+    FadeSlider,
+    {EPillowControl::MinuteLess,      46, 276, 226,  78},
+    {EPillowControl::MinuteMore,     289, 276, 226,  78},
+    {EPillowControl::TimerApply,     565, 276, 469,  78},
 
     BrightnessSlider,
     VolumeSlider,
@@ -399,6 +415,13 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::PaceQuiet:
     case EPillowControl::RememberAvatar:
         return EPillowPanelPage::CompanionPreferences;
+    case EPillowControl::TimerDuration:
+    case EPillowControl::TimerFade:
+    case EPillowControl::MinuteLess:
+    case EPillowControl::MinuteMore:
+    case EPillowControl::TimerApply:
+        return EPillowPanelPage::CustomTimer;
+    case EPillowControl::TimerCustom:
     case EPillowControl::Timer5:
     case EPillowControl::Drowsy:
     case EPillowControl::ExtendTimer:
@@ -429,7 +452,8 @@ inline bool IsMixerSlider(EPillowControl Control)
 inline bool IsSlider(EPillowControl Control)
 {
     return Control == EPillowControl::BrightnessSlider || Control == EPillowControl::VolumeSlider
-        || Control == EPillowControl::SkyLevel || IsMixerSlider(Control);
+        || Control == EPillowControl::SkyLevel || IsMixerSlider(Control)
+        || Control == EPillowControl::TimerDuration || Control == EPillowControl::TimerFade;
 }
 
 inline bool IsBedsideHeightControl(EPillowControl Control)
@@ -461,6 +485,8 @@ inline float SliderFraction(EPillowControl Control, double X, bool bMini = false
     };
     if (bMini && Control == EPillowControl::VolumeSlider) { return Fraction(MiniVolume); }
     if (Control == EPillowControl::SkyLevel) { return Fraction(SkySlider); }
+    if (Control == EPillowControl::TimerDuration) { return Fraction(DurationSlider); }
+    if (Control == EPillowControl::TimerFade) { return Fraction(FadeSlider); }
     for (const auto& Bounds : MixerSliders)
     {
         if (Bounds.Control == Control)

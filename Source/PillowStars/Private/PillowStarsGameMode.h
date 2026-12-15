@@ -106,6 +106,7 @@ public:
     EPillowPanelPage GetPanelPage() const
     {
         if (IsInSettings()) { return EPillowPanelPage::Settings; }
+        if (TimerDraft) { return EPillowPanelPage::CustomTimer; }
         return bChoosingTimer ? EPillowPanelPage::Timer : PanelPage;
     }
     const FText& GetSettingsFeedback() const { return SettingsFeedback; }
@@ -115,6 +116,7 @@ public:
     FText GetSceneScanLabel() const;
     FText GetTimerLabel() const;
     FText GetTimerSummary() const;
+    FText GetTimerSetting(EPillowControl Control) const;
     FText GetVolumeLabel() const;
     FText GetBrightnessLabel() const;
     float GetSliderValue(EPillowControl Control) const;
@@ -208,7 +210,8 @@ private:
     void FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds);
     void ApplyPanelViewFrame(const FTransform& Frame);
     int32 GetTimerSeconds(double Now) const;
-    void SetSleepTimer(int32 Minutes);
+    void SetTimerPicker(bool bOpen) { TimerDraft.Reset(); bChoosingTimer = bOpen; }
+    void SetSleepTimer(int32 Minutes, int32 FadeMinutes = 0);
     void ExtendSleepTimer();
     void BeginBedtime(const FPillowNightProgram& Program, const FPillowRoutine* Routine = nullptr);
     void LoadRoutines();
@@ -516,6 +519,7 @@ private:
     EPillowControl NightCollection = EPillowControl::TonightClassic;
     float SkyBrightness = 1.0f;
     bool bChoosingTimer = false;
+    TOptional<FPillowTimerDraft> TimerDraft;
     int32 TimerMinutes = 0;
     float Volume = 0.45f;
     float Brightness = 1.0f;

@@ -28,11 +28,13 @@ constexpr uint8 NoiseFlag = 2;
 constexpr uint8 ConstellationsFlag = 4;
 constexpr uint8 BreathFlag = 8;
 constexpr uint8 AllFlags = RainFlag | NoiseFlag | ConstellationsFlag | BreathFlag;
+constexpr uint8 LegacyVersion = 1;
+constexpr uint8 CustomTimerVersion = 2;
 
 struct FRecord
 {
     uint8 Magic[4] = {'P', 'R', 'T', 'N'};
-    uint8 Version = 1;
+    uint8 Version;
     uint8 SceneId;
     uint8 RecordingId;
     uint8 Flags;
@@ -42,7 +44,7 @@ struct FRecord
     uint8 NoiseLevel;
     uint8 NatureLevel;
     uint8 CompanionLevel;
-    uint8 Reserved = 0;
+    uint8 FadeMinutes; // Reserved and always zero in v1.
     uint32 Checksum;
 
     uint32 ComputeChecksum() const
@@ -52,10 +54,17 @@ struct FRecord
 };
 static_assert(sizeof(FRecord) == 20 && STRUCT_OFFSET(FRecord, Checksum) == 16);
 
-static bool ValidDuration(int32 Minutes)
+static bool FitsLegacyTimer(int32 Minutes, int32 FadeMinutes)
 {
-    // The timer may be off or extended beyond the last 30-minute preset in 5-minute steps.
-    return Minutes >= 0 && Minutes <= MAX_uint16 && Minutes % 5 == 0;
+    return Minutes % 5 == 0 && FadeMinutes == 0;
+}
+
+static bool ValidTimer(uint8 Version, int32 Minutes, int32 FadeMinutes)
+{
+    if (Minutes < 0 || Minutes > MAX_uint16) { return false; }
+    if (Version == LegacyVersion) { return FitsLegacyTimer(Minutes, FadeMinutes); }
+    return Version == CustomTimerVersion && (FadeMinutes == 0
+        || (FadeMinutes >= 2 && FadeMinutes <= FPillowTimerDraft::MaxFadeMinutes && FadeMinutes < Minutes));
 }
 
 static bool EncodePercent(float Value, uint8& Out)
@@ -83,7 +92,8 @@ bool FPillowRoutine::Save(const FString& Path) const
     const int32 SceneId = static_cast<int32>(Algo::IndexOf(Scenes, Scene));
     const int32 RecordingId = static_cast<int32>(Algo::IndexOf(Recordings, Mix.Recording));
     FRecord Record;
-    if (Path.IsEmpty() || SceneId == INDEX_NONE || RecordingId == INDEX_NONE || !ValidDuration(Minutes)
+    Record.Version = FitsLegacyTimer(Minutes, FadeMinutes) ? LegacyVersion : CustomTimerVersion;
+    if (Path.IsEmpty() || SceneId == INDEX_NONE || RecordingId == INDEX_NONE || !ValidTimer(Record.Version, Minutes, FadeMinutes)
         || !EncodePercent(SkyBrightness, Record.Sky) || !EncodePercent(Mix.Levels.Rain, Record.RainLevel)
         || !EncodePercent(Mix.Levels.Noise, Record.NoiseLevel) || !EncodePercent(Mix.Levels.Nature, Record.NatureLevel)
         || !EncodePercent(Mix.Levels.Companion, Record.CompanionLevel))
@@ -95,6 +105,7 @@ bool FPillowRoutine::Save(const FString& Path) const
     Record.Flags = (Mix.bRain ? RainFlag : 0) | (Mix.bNoise ? NoiseFlag : 0)
         | (bConstellations ? ConstellationsFlag : 0) | (bBreath ? BreathFlag : 0);
     Record.Minutes = INTEL_ORDER16(static_cast<uint16>(Minutes));
+    Record.FadeMinutes = static_cast<uint8>(FadeMinutes);
     Record.Checksum = Record.ComputeChecksum();
 
     IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
@@ -117,10 +128,10 @@ TOptional<FPillowRoutine> FPillowRoutine::Load(const FString& Path)
     FRecord Record;
     if (!Reader || Reader->Size() != static_cast<int64>(sizeof(Record))
         || !Reader->Read(reinterpret_cast<uint8*>(&Record), sizeof(Record))
-        || FMemory::Memcmp(Record.Magic, "PRTN", 4) != 0 || Record.Version != 1
-        || Record.Checksum != Record.ComputeChecksum() || Record.Reserved != 0 || (Record.Flags & ~AllFlags) != 0
+        || FMemory::Memcmp(Record.Magic, "PRTN", 4) != 0 || Record.Checksum != Record.ComputeChecksum()
+        || !ValidTimer(Record.Version, INTEL_ORDER16(Record.Minutes), Record.FadeMinutes) || (Record.Flags & ~AllFlags) != 0
         || Record.SceneId >= UE_ARRAY_COUNT(Scenes) || Record.RecordingId >= UE_ARRAY_COUNT(Recordings)
-        || !ValidDuration(INTEL_ORDER16(Record.Minutes)) || Record.Sky > 100 || Record.RainLevel > 100
+        || Record.Sky > 100 || Record.RainLevel > 100
         || Record.NoiseLevel > 100 || Record.NatureLevel > 100 || Record.CompanionLevel > 100)
     {
         return {};
@@ -133,6 +144,7 @@ TOptional<FPillowRoutine> FPillowRoutine::Load(const FString& Path)
     Routine.Mix.Levels = {Record.RainLevel / 100.0f, Record.NoiseLevel / 100.0f,
         Record.NatureLevel / 100.0f, Record.CompanionLevel / 100.0f};
     Routine.Minutes = INTEL_ORDER16(Record.Minutes);
+    Routine.FadeMinutes = Record.FadeMinutes;
     Routine.SkyBrightness = Record.Sky / 100.0f;
     Routine.bConstellations = (Record.Flags & ConstellationsFlag) != 0;
     Routine.bBreath = (Record.Flags & BreathFlag) != 0;

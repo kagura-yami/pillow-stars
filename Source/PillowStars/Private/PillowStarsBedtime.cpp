@@ -105,7 +105,7 @@ void APillowStarsPawn::BeginBedtime(const FPillowNightProgram& Program, const FP
     SelectScene(Program.Scene);
     ApplyMix(Routine ? Routine->Mix : FPillowSavedMix{Levels, Program.Layer == EPillowControl::Rain,
         Program.Layer == EPillowControl::Noise, Program.Recording});
-    SetSleepTimer(Program.Minutes);
+    SetSleepTimer(Program.Minutes, Routine ? Routine->FadeMinutes : 0);
     if (Panel->IsVisible())
     {
         TogglePanel();
@@ -195,18 +195,23 @@ void APillowStarsPawn::ToggleDrowsy()
 void APillowStarsPawn::UpdateNightGains(double Now)
 {
     // The audio and visual envelopes also apply to free mixes and stand-alone timers.
-    const double Left = TimerDeadline > 0.0 ? TimerDeadline - Now : FPillowWindDown::LightStartSeconds;
-    const double Sample = FPillowWindDown::Sample(Left);
-    SetNightGain(WindDown.AudioCeiling * FPillowWindDown::GainAt(Sample));
-    SetNightLightGain(WindDown.LightCeiling * FPillowWindDown::LightAt(Sample) * Bedtime.QuietLight(Now));
+    const double Left = TimerDeadline > 0.0 ? TimerDeadline - Now : WindDown.FadeSeconds;
+    SetNightGain(WindDown.AudioGain(Left));
+    SetNightLightGain(WindDown.LightGain(Left) * Bedtime.QuietLight(Now));
 }
 
 void APillowStarsPawn::AdvanceBedtime(double Now, bool bViewValid)
 {
     if (bEnding) { return; }
-    if (TimerDeadline > 0.0 || Bedtime.LightTransitionStart > 0.0)
+    // No envelopes change during the long steady portion of a timer.
+    if ((TimerDeadline > 0.0 && Now >= TimerDeadline - WindDown.FadeSeconds) || Bedtime.LightTransitionStart > 0.0)
     {
         UpdateNightGains(Now);
+        if (Bedtime.LightTransitionStart > 0.0 && Now - Bedtime.LightTransitionStart >= Bedtime.QuietDuration())
+        {
+            Bedtime.LightFrom = Bedtime.QuietTarget();
+            Bedtime.LightTransitionStart = 0.0;
+        }
     }
     if (!Bedtime.Program) { return; }
     const double Elapsed = Now - Bedtime.Start;
@@ -244,7 +249,7 @@ FText APillowStarsPawn::GetNightStage() const
     {
         return LOCTEXT("Guiding", "跟随光圈呼吸");
     }
-    if (TimerMinutes > 0 && GetTimerSeconds(FPlatformTime::Seconds()) <= FPillowWindDown::WindDownSeconds)
+    if (TimerMinutes > 0 && GetTimerSeconds(FPlatformTime::Seconds()) <= WindDown.AudioStartSeconds())
     {
         return LOCTEXT("Quiet", "即将结束，准备晚安");
     }

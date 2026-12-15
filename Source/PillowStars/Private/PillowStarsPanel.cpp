@@ -195,6 +195,8 @@ EMenuGlyph GetGlyph(EPillowControl Control)
     case EPillowControl::PageTonight: return EMenuGlyph::Moon;
     case EPillowControl::PageScene: return EMenuGlyph::Landscape;
     case EPillowControl::Stars: return EMenuGlyph::Star;
+    case EPillowControl::TimerApply: return EMenuGlyph::Check;
+    case EPillowControl::TimerCustom:
     case EPillowControl::OpenMixer: return EMenuGlyph::Equalizer;
     case EPillowControl::PickSounds:
     case EPillowControl::PageAudio: return EMenuGlyph::Wave;
@@ -662,7 +664,7 @@ bool UsesPrimaryStyle(const APillowStarsPawn& Pawn, EPillowControl Control)
 {
     if (Pawn.IsMiniPanel()) { return false; }
     return Control == EPillowControl::ResumeBedtime || Control == EPillowControl::SaveMix || Control == EPillowControl::ExtendTimer
-        || Control == EPillowControl::OpenRelease
+        || Control == EPillowControl::OpenRelease || Control == EPillowControl::TimerApply
         || (Control == EPillowControl::GuestPicker && !Pawn.IsChoosingGuest() && !Pawn.HasGuest())
         || (Control == EPillowControl::Companion && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
 }
@@ -795,6 +797,13 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::SceneScan: return Session.IsValid() ? Session->GetSceneScanLabel() : FText::GetEmpty();
     case EPillowControl::UndoCorner: return LOCTEXT("UndoCorner", "撤回上一点");
     case EPillowControl::Timer5: return LOCTEXT("FiveMinutes", "5 分钟");
+    case EPillowControl::TimerCustom:
+        return Session.IsValid() ? Session->GetTimerSetting(Control) : FText::GetEmpty();
+    case EPillowControl::MinuteLess: return LOCTEXT("MinuteLess", "− 1 分钟");
+    case EPillowControl::MinuteMore: return LOCTEXT("MinuteMore", "+ 1 分钟");
+    case EPillowControl::TimerApply:
+        return Session.IsValid() && Session->IsControlSelected(EPillowControl::TimerOff)
+            ? LOCTEXT("StartTimer", "开始计时") : LOCTEXT("RestartTimer", "重新计时");
     case EPillowControl::ExtendTimer:
         return Session.IsValid() && Session->IsControlSelected(EPillowControl::TimerOff)
             ? LOCTEXT("ListenFive", "听 5 分钟") : LOCTEXT("ExtendTimer", "再听 5 分钟");
@@ -809,6 +818,10 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::ForestWind: return LOCTEXT("ForestWind", "林风");
     case EPillowControl::Campfire: return LOCTEXT("Campfire", "篝火");
     case EPillowControl::Timer:
+        if (Session.IsValid() && Session->GetPanelPage() == EPillowPanelPage::CustomTimer)
+        {
+            return LOCTEXT("CancelEdit", "取消");
+        }
         if (Session.IsValid() && Session->GetPanelPage() == EPillowPanelPage::Timer)
         {
             return LOCTEXT("Back", "返回");
@@ -910,12 +923,12 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool 
     const bool bPace = Control == EPillowControl::PaceNatural || Control == EPillowControl::PaceGradual
         || Control == EPillowControl::PaceQuiet;
     const bool bEmphasize = bTab || bPace || Control == EPillowControl::Companion || Control == EPillowControl::GuestPicker
-        || Control == EPillowControl::ExtendTimer
+        || Control == EPillowControl::ExtendTimer || Control == EPillowControl::TimerApply
         || (Control >= EPillowControl::PlayRoutine1 && Control <= EPillowControl::PlayRoutine3)
         || Control == EPillowControl::SaveMix || Control == EPillowControl::ResumeBedtime || Control == EPillowControl::OpenRelease;
     const bool bCompactLabel = bAvatar || bTab || bUtility || bPace || Control == EPillowControl::RememberAvatar || Control == EPillowControl::Timer
         || Control == EPillowControl::RoutineBreath || PillowPanelLayout::RoutineIndex(Control) != INDEX_NONE
-        || Control == EPillowControl::Drowsy || Control == EPillowControl::ExtendTimer;
+        || Control == EPillowControl::Drowsy || Control == EPillowControl::ExtendTimer || Control == EPillowControl::TimerCustom;
     // The headset can show five actions across, including a four-character label beside the heart.
     const int32 TextSize = bCompactLabel || Control == EPillowControl::Companion ? 22 : 25;
     const bool bSkyEvent = Control == EPillowControl::Constellations || Control == EPillowControl::Meteors;
@@ -1458,11 +1471,24 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Audio); })
         .Text_Lambda([WeakSession = Session] { return WeakSession.IsValid() ? WeakSession->GetAudioStatus() : FText::GetEmpty(); })
     ];
-    Canvas->AddSlot().Position(FVector2D(46, 305)).Size(FVector2D(406, 42))
+    const auto TimerEditor = LayerFor(EPillowPanelPage::CustomTimer);
+    TimerEditor->AddSlot().Position(FVector2D(46, 105)).Size(FVector2D(988, 45))
     [
-        SNew(STextBlock).Font(Font(21)).ColorAndOpacity(SecondaryInk)
-        .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::Timer); })
-        .Text(LOCTEXT("TimerEffect", "先收暗光效，再淡出声音"))
+        SNew(SHorizontalBox)
+        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+        [ SNew(STextBlock).Text(LOCTEXT("CustomTimerTitle", "自定义定时")).Font(Font(24, true)).ColorAndOpacity(Ink) ]
+        + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).HAlign(HAlign_Right)
+        [ SNew(STextBlock).Text(LOCTEXT("TimerEffect", "先调暗光效，再减弱声音")).Font(Font(21)).ColorAndOpacity(SecondaryInk) ]
+    ];
+    TimerEditor->AddSlot().Position(FVector2D(FadeSlider.X + TrackInset, FadeSlider.Y + 41)).Size(FVector2D(440, 40))
+    [
+        SNew(STextBlock).Font(Font(19)).ColorAndOpacity(SecondaryInk)
+        .Visibility_Lambda([WeakSession = Session]
+        {
+            return WeakSession.IsValid() && !WeakSession->IsControlVisible(EPillowControl::TimerFade)
+                ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+        })
+        .Text(LOCTEXT("ShortTimerHint", "定时 3 分钟起可调整渐暗时长"))
     ];
 
     const auto AddSectionLine = [&](double X, EPillowPanelPage Page)
@@ -1493,6 +1519,7 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
     {
         const EPillowControl Control = Bounds.Control;
         const bool bMixer = IsMixerSlider(Control);
+        const bool bTimer = Control == EPillowControl::TimerDuration || Control == EPillowControl::TimerFade;
         TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
         if (Control == EPillowControl::SkyLevel)
         {
@@ -1509,7 +1536,7 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         }
         Row->AddSlot().FillWidth(1).VAlign(VAlign_Center)
         [
-            SNew(STextBlock).Font(Font(21, bMixer)).ColorAndOpacity(bMixer ? Ink : SecondaryInk)
+            SNew(STextBlock).Font(Font(21, bMixer || bTimer)).ColorAndOpacity(bMixer || bTimer ? Ink : SecondaryInk)
             .Text_Lambda([this, Control, Label]
             {
                 if (Control == EPillowControl::NatureLevel && Session.IsValid())
@@ -1525,14 +1552,15 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         ];
         Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
         [
-            SNew(STextBlock).Font(Font(22, true)).ColorAndOpacity(Ink)
-                .Text_Lambda([WeakSession = Session, Control]
+            SNew(STextBlock).Font(Font(22, true)).ColorAndOpacity(bTimer ? Accent : Ink)
+                .Text_Lambda([WeakSession = Session, Control, bTimer]
                 {
                     const APillowStarsPawn* Pawn = WeakSession.Get();
                     if (!Pawn)
                     {
                         return FText::GetEmpty();
                     }
+                    if (bTimer) { return Pawn->GetTimerSetting(Control); }
                     const float Value = Pawn->GetSliderValue(Control);
                     if (Value == 0.0f && PillowPanelLayout::IsMixerSlider(Control))
                     {
@@ -1543,9 +1571,11 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
                     return FText::AsPercent(Value, &WholePercent);
                 })
         ];
-        Canvas->AddSlot().Position(FVector2D(Bounds.X + TrackInset, Bounds.Y + 1))
+        (bTimer ? TimerEditor : Canvas)->AddSlot().Position(FVector2D(Bounds.X + TrackInset, Bounds.Y + 1))
             .Size(FVector2D(Bounds.Width - 2 * TrackInset, 36))[ Row ];
     };
+    AddSliderLabel(DurationSlider, LOCTEXT("TimerDuration", "定时时长"));
+    AddSliderLabel(FadeSlider, LOCTEXT("TimerFade", "开始渐暗"));
     AddSliderLabel(SkySlider, LOCTEXT("SkyLevel", "光效亮度"));
     AddSliderLabel(BrightnessSlider, LOCTEXT("RoomTransparency", "房间透视"));
     AddSliderLabel(VolumeSlider, LOCTEXT("VolumeControl", "总音量"));
@@ -1562,12 +1592,22 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
         if (Control == EPillowControl::ExpandPanel) { continue; }
         const auto Page = GetControlPage(Control);
         const auto Parent = Page ? LayerFor(*Page) : Canvas;
-        const auto Button = SNew(SBox).Visibility_Lambda([WeakSession = Session, Control]
+        const bool bMinuteStep = Control == EPillowControl::MinuteLess || Control == EPillowControl::MinuteMore;
+        const auto Button = SNew(SBox).Visibility_Lambda([WeakSession = Session, Control, bMinuteStep]
         {
             const APillowStarsPawn* Pawn = WeakSession.Get();
+            if (bMinuteStep) { return EVisibility::HitTestInvisible; }
             return Pawn && Pawn->IsControlVisible(Control) ? EVisibility::Visible : EVisibility::Collapsed;
         })
         [ PillowPanelLayout::IsSlider(Control) ? MakeSlider(Bounds) : MakeControl(Control) ];
+        if (bMinuteStep)
+        {
+            // Keep the pair aligned at the endpoints. The panel ray skips the disabled step.
+            Button->SetEnabled(TAttribute<bool>::CreateLambda([WeakSession = Session, Control]
+            {
+                return WeakSession.IsValid() && WeakSession->IsControlVisible(Control);
+            }));
+        }
         if (HasVariableBounds(Control))
         {
             const auto Resolve = [WeakSession = Session, Bounds]

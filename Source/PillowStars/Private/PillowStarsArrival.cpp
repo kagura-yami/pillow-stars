@@ -616,7 +616,7 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     const EPillowCompanionRoutine Routine = IsDrowsy() ? EPillowCompanionRoutine::Drowsy
         : (bQuiet ? EPillowCompanionRoutine::Quiet : EPillowCompanionRoutine::Normal);
     const bool bAllowSleepTurn = !bEnding && !Bedtime.bGuiding && (TimerDeadline <= 0.0
-        || TimerDeadline - FPlatformTime::Seconds() > FPillowWindDown::LightStartSeconds);
+        || TimerDeadline - FPlatformTime::Seconds() > WindDown.FadeSeconds);
     Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing,
         HeadForward.IsNearlyZero() ? View->GetForwardVector() : HeadForward, Routine, bAllowSleepTurn);
     const auto Busy = [](const FHandInput& Hand) { return Hand.Trigger.bDown || Hand.Grip.bDown || Hand.bPinchDown; };

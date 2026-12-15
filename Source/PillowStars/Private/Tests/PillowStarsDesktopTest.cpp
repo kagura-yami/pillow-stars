@@ -385,6 +385,10 @@ struct FPillowStarsPanelTestAccess
                 ClickVisible(EPillowControl::PageCompanion);
                 ClickVisible(EPillowControl::OpenCompanionPreferences);
                 break;
+            case EPillowPanelPage::CustomTimer:
+                if (Pawn.GetPanelPage() != EPillowPanelPage::Timer) { ClickVisible(EPillowControl::Timer); }
+                ClickVisible(EPillowControl::TimerCustom);
+                break;
             case EPillowPanelPage::Timer: ClickVisible(EPillowControl::Timer); break;
             case EPillowPanelPage::Settings: ClickVisible(EPillowControl::Settings); break;
             case EPillowPanelPage::Count: checkNoEntry(); break;
@@ -1383,6 +1387,76 @@ struct FPillowStarsPanelTestAccess
         ExpandPlaybackPanel(Test, Pawn);
     }
 
+    static void CheckCustomTimer(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void(const TCHAR*)> Capture)
+    {
+        using Button = EPillowControl;
+        using namespace PillowPanelLayout;
+        const FVector Eye = Pawn.View->GetComponentLocation();
+        const auto Press = [&](Button Control) { PressVisible(Test, Pawn, Control); };
+        const auto Slide = [&](const FPillowControlBounds& Slider, double Fraction)
+        {
+            const FVector Target = OnPanel(Pawn, FVector2D(Slider.X + TrackInset + Fraction * (Slider.Width - 2 * TrackInset),
+                Slider.Y + SliderTrackY));
+            Point(Pawn, Eye, Center(Pawn, Slider.Control), true);
+            Point(Pawn, Eye, Target);
+            Point(Pawn, Eye, Target, false, true);
+        };
+        const double Deadline = Pawn.TimerDeadline;
+        const float Room = Pawn.Brightness;
+        const float Volume = Pawn.Volume;
+        Press(Button::Timer);
+        Press(Button::TimerCustom);
+        Slide(DurationSlider, 0.0);
+        Test.TestTrue(TEXT("A one-minute timer has only a fitted fade"),
+            !Pawn.IsControlVisible(Button::MinuteLess) && !Pawn.IsControlVisible(Button::TimerFade)
+            && Pawn.TimerDraft && Pawn.TimerDraft->Minutes == 1);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TimerShort.png"));
+        Slide(DurationSlider, 1.0);
+        Slide(FadeSlider, 1.0);
+        Test.TestTrue(TEXT("Both maxima are reachable without touching the running timer"),
+            Pawn.TimerDraft && Pawn.TimerDraft->Minutes == 120 && Pawn.TimerDraft->FadeMinutes == 10
+            && !Pawn.IsControlVisible(Button::MinuteMore) && Pawn.TimerDeadline == Deadline);
+        Press(Button::Settings);
+        Press(Button::Settings);
+        Test.TestTrue(TEXT("Returning from settings preserves an uncommitted draft"),
+            Pawn.TimerDraft && Pawn.TimerDraft->Minutes == 120 && Pawn.GetPanelPage() == EPillowPanelPage::CustomTimer);
+        Press(Button::Timer);
+        Test.TestTrue(TEXT("Cancel returns to presets without committing"),
+            !Pawn.TimerDraft && Pawn.GetPanelPage() == EPillowPanelPage::Timer && Pawn.TimerDeadline == Deadline);
+        Press(Button::TimerCustom);
+        Test.TestTrue(TEXT("Reopening starts from the live timer"),
+            Pawn.TimerDraft && Pawn.TimerDraft->Minutes == 15 && !Pawn.TimerDraft->FadeMinutes);
+        Slide(DurationSlider, 47.0 / 119.0);
+        Press(Button::MinuteLess);
+        Press(Button::MinuteMore);
+        Slide(FadeSlider, 4.0 / 9.0);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TimerCustom.png"));
+        const double Now = FPlatformTime::Seconds();
+        Press(Button::TimerApply);
+        Test.TestTrue(TEXT("Confirm starts the chosen interval with the correct fade and original tab"),
+            !Pawn.TimerDraft && Pawn.TimerMinutes == 48 && Pawn.WindDown.FadeSeconds == 300.0
+            && Pawn.TimerDeadline >= Now + 48 * 60 && Pawn.GetPanelPage() == EPillowPanelPage::Scene
+            && Pawn.IsControlSelected(Button::TimerCustom) && Pawn.Brightness == Room && Pawn.Volume == Volume);
+        Pawn.AdvanceBedtime(Pawn.TimerDeadline - 211.0, true);
+        Test.TestTrue(TEXT("Custom light fade begins before audio"), Pawn.NightLightGain < 1.0f && Pawn.NightGain == 1.0f);
+        Press(Button::Timer);
+        Press(Button::TimerCustom);
+        Slide(DurationSlider, 1.0);
+        Slide(FadeSlider, 1.0);
+        Press(Button::TimerApply);
+        Pawn.CancelPanelPointer();
+        Capture(TEXT("TimerLong.png"));
+        Test.TestTrue(TEXT("A two-hour timer on the scene page keeps the longest custom fade"),
+            Pawn.TimerMinutes == 120 && Pawn.WindDown.FadeMinutes == 10 && Pawn.GetPanelPage() == EPillowPanelPage::Scene);
+        Press(Button::Timer);
+        Press(Button::TimerCustom);
+        Press(Button::PageScene);
+        Test.TestTrue(TEXT("Tab switch discards editor and preserves the custom timer"),
+            !Pawn.TimerDraft && Pawn.TimerMinutes == 120 && Pawn.WindDown.FadeMinutes == 10);
+    }
+
     static void CheckWindDown(FAutomationTestBase& Test, APillowStarsPawn& Pawn, TFunctionRef<void()> Capture)
     {
         const FVector Eye = Pawn.View->GetComponentLocation();
@@ -1567,6 +1641,10 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("The picker still offers durations without showing a countdown or end time"),
             !HasVisibleClock(*Pawn.Panel->GetSlateWidget()) && Pawn.IsControlVisible(EPillowControl::Timer10)
             && Pawn.IsControlVisible(EPillowControl::ExtendTimer) && Pawn.IsControlSelected(EPillowControl::Timer5));
+        PressVisible(Test, Pawn, EPillowControl::TimerCustom);
+        Test.TestTrue(TEXT("Editing a duration exposes neither a wall clock nor countdown in hidden mode"),
+            !HasVisibleClock(*Pawn.Panel->GetSlateWidget()) && Pawn.IsControlVisible(EPillowControl::TimerDuration));
+        PressVisible(Test, Pawn, EPillowControl::Timer);
         PressVisible(Test, Pawn, EPillowControl::Timer);
         PressVisible(Test, Pawn, EPillowControl::Settings);
         PressVisible(Test, Pawn, EPillowControl::HideTime);
@@ -1677,7 +1755,7 @@ struct FPillowStarsPanelTestAccess
             && Pawn.TimerDeadline == DeadlineAtSave && Pawn.SelectedRecording == Button::ForestWind);
 
         Pawn.ApplyMix({OriginalLevels, false, true, Button::None});
-        Pawn.SetSleepTimer(10);
+        Pawn.SetSleepTimer(47, 6);
         Pawn.SetSliderValue(Button::SkyLevel, 0.62f);
         Press(Button::PageScene);
         Press(Button::Constellations);
@@ -1720,7 +1798,7 @@ struct FPillowStarsPanelTestAccess
         Pawn.SetSliderValue(Button::SkyLevel, 0.79f);
         Pawn.SetSliderValue(Button::BrightnessSlider, 0.81f);
         Pawn.SetVolume(0.0f);
-        Pawn.SetSleepTimer(15);
+        Pawn.SetSleepTimer(15, 3);
         const double ManualDeadline = Pawn.TimerDeadline;
         const double BeforePlay = FPlatformTime::Seconds();
         Press(Button::PlayRoutine1);
@@ -1745,7 +1823,8 @@ struct FPillowStarsPanelTestAccess
         Test.TestTrue(TEXT("Switching to the star routine replaces the guide, timer and audio"),
             Pawn.GetNightProgram() && Pawn.AreConstellationsVisible() && FMath::IsNearlyEqual(Pawn.SkyBrightness, 0.62f, 1.e-6f)
             && !Pawn.IsBreathing()
-            && Pawn.TimerMinutes == 10 && Pawn.bNoise && !Pawn.bRain && Pawn.SelectedRecording == Button::None
+            && Pawn.TimerMinutes == 47 && Pawn.WindDown.FadeMinutes == 6 && Pawn.WindDown.FadeSeconds == 360.0
+            && Pawn.bNoise && !Pawn.bRain && Pawn.SelectedRecording == Button::None
             && !Pawn.PendingRecordingLoad);
         Reopen();
         Press(Button::OpenRoutines);
@@ -1770,7 +1849,8 @@ struct FPillowStarsPanelTestAccess
             && !Pawn.bNoise && !Pawn.bRain && !HasVisibleClock(*Pawn.Panel->GetSlateWidget()));
         Press(Button::ExitBedtime);
         Test.TestTrue(TEXT("A single exit restores the original scene and wall-clock deadline"),
-            !Pawn.GetNightProgram() && Pawn.Scene == EPillowScene::Embers && Pawn.TimerDeadline == ManualDeadline && Pawn.TimerMinutes == 15);
+            !Pawn.GetNightProgram() && Pawn.Scene == EPillowScene::Embers && Pawn.TimerDeadline == ManualDeadline
+            && Pawn.TimerMinutes == 15 && Pawn.WindDown.FadeMinutes == 3 && Pawn.WindDown.FadeSeconds == 180.0);
         Test.TestTrue(TEXT("Exit restores the original mix without unmuting the user"),
             !Pawn.bRain && !Pawn.bNoise && Pawn.Levels.Companion == OriginalLevels.Companion && Pawn.Volume == 0.0f);
         Test.TestEqual(TEXT("Exit restores manual sky brightness"), Pawn.SkyBrightness, 0.79f, 1.e-6f);
@@ -3056,6 +3136,10 @@ bool FCheckDesktopSession::Update()
         PanelTest::Click(*Pawn, Origin, EPillowControl::Timer15);
         Check->TestTrue(TEXT("Selecting 15 minutes restores the original tab"),
             Pawn->GetPanelPage() == EPillowPanelPage::Scene && Pawn->IsControlSelected(EPillowControl::Timer15));
+        PanelTest::CheckCustomTimer(*Check, *Pawn, [&](const TCHAR* Name)
+        {
+            Check->TestTrue(TEXT("Timer settings render"), CapturePanelPreview(*Player, *Pawn, Name));
+        });
         PanelTest::Click(*Pawn, Origin, EPillowControl::TimerOff);
         Check->TestTrue(TEXT("Timer can be disabled without cycling other values"),
             Pawn->GetPanelPage() == EPillowPanelPage::Scene && !Pawn->IsControlSelected(EPillowControl::Timer));

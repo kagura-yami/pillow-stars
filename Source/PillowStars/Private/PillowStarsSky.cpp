@@ -201,7 +201,8 @@ void UPillowStarsSky::SetSkyVisibility(bool bSkyVisible, bool bShowConstellation
         MeteorsQueued = 0;
         NextMeteor = SkyTime + 18.0f;
     }
-    if (IsVisible() != bSkyVisible)
+    // The user's scene selection is independent of a timer blackout.
+    if (GetVisibleFlag() != bSkyVisible)
     {
         SetVisibility(bSkyVisible, true);
         if (bSkyVisible)
@@ -219,6 +220,7 @@ void UPillowStarsSky::SetSkyVisibility(bool bSkyVisible, bool bShowConstellation
 
 void UPillowStarsSky::StartShower()
 {
+    if (!IsVisible()) { return; }
     MeteorsQueued = 5;
     NextMeteor = SkyTime + 0.12f;
 }
@@ -226,17 +228,29 @@ void UPillowStarsSky::StartShower()
 void UPillowStarsSky::SetSessionFade(float Fade, bool bAllowManualShower)
 {
     SessionFade = Fade;
-    if (Fade < 1.0f && !bAllowManualShower)
+    const bool bDark = Fade <= 0.0f;
+    if (bDark || (Fade < 1.0f && !bAllowManualShower))
     {
         MeteorsQueued = 0;
         NextMeteor = SkyTime + 18.0f;
+    }
+    // An extended timer can hold zero for minutes. Remove the translucent batches
+    // from the scene only at zero, preserving even very faint intentional light.
+    if (bHiddenInGame != bDark)
+    {
+        if (bDark)
+        {
+            MeteorDuration = 0.0f;
+            HideMeteor();
+        }
+        SetHiddenInGame(bDark, true);
     }
     ApplyVisibleLight();
 }
 
 void UPillowStarsSky::ApplyVisibleLight()
 {
-    if (!GetVisibleFlag())
+    if (!GetVisibleFlag() || bHiddenInGame)
     {
         return;
     }
@@ -269,11 +283,11 @@ void UPillowStarsSky::ApplyVisibleLight()
 
 void UPillowStarsSky::Advance(float DeltaSeconds, const FVector& ViewForward)
 {
-    SkyTime += DeltaSeconds;
     if (!IsVisible() || !MeteorHead || !MeteorTail)
     {
         return;
     }
+    SkyTime += DeltaSeconds;
     if (MeteorDuration > 0.0f)
     {
         MeteorAge += DeltaSeconds;

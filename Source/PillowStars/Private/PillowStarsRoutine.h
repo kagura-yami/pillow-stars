@@ -13,6 +13,7 @@ struct FPillowRoutine
     int32 Minutes = 0;
     bool bConstellations = false;
     bool bBreath = false;
+    int32 FadeMinutes = 0; // Zero keeps the original 75-second fade.
 
     bool Save(const FString& Path) const;
     static TOptional<FPillowRoutine> Load(const FString& Path);

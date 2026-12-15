@@ -6,6 +6,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsSkyTest, "PillowStars.Desktop.SkyStability",
@@ -119,6 +120,48 @@ bool FPillowStarsSkyTest::RunTest(const FString& Parameters)
     FTransform GuideAfter;
     TestTrue(TEXT("Changing the view direction keeps guide lines fixed"), bGuideVisible
         && Guides->GetInstanceTransform(0, GuideAfter, true) && GuideBefore.Equals(GuideAfter));
+
+    Sky->SetSessionFade(0.0f, true);
+    bool bHiddenStars = true;
+    for (UInstancedStaticMeshComponent* Batch : StarBatches)
+    {
+        bHiddenStars &= Batch->GetVisibleFlag() && !Batch->IsVisible();
+    }
+    TestTrue(TEXT("Blackout hides all selected star and guide batches and stops the active trail"),
+        bHiddenStars && Guides && Guides->GetVisibleFlag() && !Guides->IsVisible() && Tail && !Tail->GetVisibleFlag());
+    Sky->Advance(1800.0f, FVector::ForwardVector);
+    Sky->StartShower();
+    Sky->SetExposureScale(0.5f);
+    Sky->SetSessionFade(0.01f, true);
+    bool bFaintStars = true;
+    for (UInstancedStaticMeshComponent* Batch : StarBatches)
+    {
+        auto* Material = Cast<UMaterialInstanceDynamic>(Batch->GetMaterial(0));
+        bFaintStars &= Batch->IsVisible() && Material && Material->K2_GetScalarParameterValue(TEXT("StarFade")) == 0.01f;
+    }
+    auto* GuideMaterial = Guides ? Cast<UMaterialInstanceDynamic>(Guides->GetMaterial(0)) : nullptr;
+    TestTrue(TEXT("First faint frame restores all batches with the exposure selected during blackout"),
+        bFaintStars && GuideMaterial && Guides->IsVisible()
+        && FMath::IsNearlyEqual(GuideMaterial->K2_GetScalarParameterValue(TEXT("Starlight")), 0.105f * 0.915f * 0.5f * 0.01f));
+    Sky->SetSessionFade(1.0f);
+    bool bSawMeteor = false;
+    for (int32 Step = 0; Step < 40; ++Step)
+    {
+        Sky->Advance(0.1f, FVector::ForwardVector);
+        bSawMeteor |= Tail && Tail->IsVisible();
+    }
+    TestFalse(TEXT("An extended blackout neither accumulates meteors nor replays a requested shower"), bSawMeteor);
+
+    Sky->SetSessionFade(0.0f);
+    Sky->SetSkyVisibility(false, false);
+    Sky->SetSessionFade(1.0f);
+    TestFalse(TEXT("Leaving the sky while dark keeps it off as the fade clears"), Sky->IsVisible());
+    Sky->SetSkyVisibility(true, false);
+    Sky->StartShower();
+    Sky->Advance(0.15f, FVector::ForwardVector);
+    Sky->Advance(0.23f, FVector::ForwardVector);
+    TestTrue(TEXT("A new shower works after relighting without enabling guides"), Tail && Tail->IsVisible()
+        && Guides && !Guides->IsVisible());
     Sky->SetSkyVisibility(false, false);
     Sky->SetSkyVisibility(true, false);
     TestTrue(TEXT("Switching scenes clears the previous meteor trail"), Tail && !Tail->IsVisible());

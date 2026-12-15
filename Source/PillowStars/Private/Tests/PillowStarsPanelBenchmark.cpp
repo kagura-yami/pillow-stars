@@ -38,7 +38,7 @@ bool FPillowStarsPanelBenchmark::RunTest(const FString& Parameters)
     const FCase Pages[] = {
         {TEXT("Tonight"), Page::Tonight}, {TEXT("Scene"), Page::Scene}, {TEXT("Audio"), Page::Audio},
         {TEXT("Mixer"), Page::Mixer}, {TEXT("Companion"), Page::Companion}, {TEXT("Timer"), Page::Timer},
-        {TEXT("Settings"), Page::Settings}, {TEXT("Routines"), Page::Routines},
+        {TEXT("CustomTimer"), Page::CustomTimer}, {TEXT("Settings"), Page::Settings}, {TEXT("Routines"), Page::Routines},
         {TEXT("Preferences"), Page::CompanionPreferences}, {TEXT("Mini"), Page::Tonight, true}
     };
     // Trace through the actual panel transform. Offset the grid away from integer pixel boundaries.
@@ -57,7 +57,13 @@ bool FPillowStarsPanelBenchmark::RunTest(const FString& Parameters)
     FString Csv = TEXT("page,draw_median_us,draw_p95_us,trace_ns,rays,hits,hit_crc,pixel_crc,idle_tick\n");
     for (const FCase& Item : Pages)
     {
-        Pawn->SetPanelPage(Item.Value);
+        if (Item.Value == Page::CustomTimer)
+        {
+            Pawn->SetPanelPage(Page::Tonight);
+            Pawn->ActivateControl(Control::Timer);
+            Pawn->ActivateControl(Control::TimerCustom);
+        }
+        else { Pawn->SetPanelPage(Item.Value); }
         if (Item.Value == Page::Settings) { Pawn->SettingsSection = Control::SettingsGeneral; }
         Pawn->bMiniPanel = Item.bMini;
         Pawn->HoveredControl = Control::None;
