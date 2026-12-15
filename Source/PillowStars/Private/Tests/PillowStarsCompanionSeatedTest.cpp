@@ -97,6 +97,8 @@ bool FPillowStarsCompanionSeatedTest::RunTest(const FString& Parameters)
         Previous = Rig->GetBoneLocation(Elbow[Side]);
         LargestStep = 0.0;
         double Height[3]{};
+        double PeakBend = 0.0, RearClearance = 100.0;
+        const FName Middle(Side == 0 ? TEXT("J_Bip_L_Middle1") : TEXT("J_Bip_R_Middle1"));
         for (int32 Frame = 0; Frame <= 222; ++Frame)
         {
             Pose.CueTime = Frame / 60.0;
@@ -106,7 +108,15 @@ bool FPillowStarsCompanionSeatedTest::RunTest(const FString& Parameters)
             LargestStep = FMath::Max(LargestStep, FVector::Distance(Previous, Current));
             Previous = Current;
             bPlanted &= Planted();
-            const double Z = Rig->GetBoneLocation(Hand[Side]).Z - Seat.Z;
+            const FVector Wrist = Rig->GetBoneLocation(Hand[Side]);
+            const double Z = Wrist.Z - Seat.Z;
+            if (Frame >= 54 && Frame <= 120)
+            {
+                const FVector Fingers = Rig->GetBoneLocation(Middle) - Wrist;
+                PeakBend = FMath::Max(PeakBend, FMath::RadiansToDegrees(
+                    FMath::Acos((Wrist - Current).GetSafeNormal() | Fingers.GetSafeNormal())));
+                RearClearance = FMath::Min(RearClearance, Wrist.X - Current.X);
+            }
             if (Frame == 54) { Height[0] = Z; }
             if (Frame == 73) { Height[1] = Z; }
             if (Frame == 93) { Height[2] = Z; }
@@ -115,6 +125,8 @@ bool FPillowStarsCompanionSeatedTest::RunTest(const FString& Parameters)
             Height[0], Height[1], Height[2], LargestStep), LargestStep < 3.0
             && FMath::Min(Height[0], Height[2]) >= 0.0 && FMath::Max(Height[0], Height[2]) < 6.0
             && Height[1] > FMath::Max(Height[0], Height[2]) + 2.0);
+        TestTrue(FString::Printf(TEXT("Elbow stays behind the wrist (%.2f cm), bend %.2f degrees"), RearClearance, PeakBend),
+            RearClearance > 0.0 && PeakBend > 0.0 && PeakBend < 68.0);
     }
 
     Pose.Dangle = 0.68;

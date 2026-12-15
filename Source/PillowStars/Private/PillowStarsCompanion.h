@@ -9,6 +9,7 @@
 #include "PillowStarsDrapeRibbon.h"
 #include "PillowStarsCompanionPose.h"
 #include "PillowStarsCompanionPreferences.h"
+#include "PillowStarsSocialSignals.h"
 #include "PillowStarsCompanion.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -140,6 +141,7 @@ public:
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
     bool GetActivityHead(FVector& Head) const;
     bool GetActivityAnchors(FVector& Head, FVector& LeftHand, FVector& RightHand) const;
+    bool HasInvitationClearance(const FVector& WorldPoint) const;
     void SetBodyCollisionFrame(float DeltaSeconds, const FVector& Viewer, TConstArrayView<FPillowBodyProbe> Hands,
         bool bTransitioning, bool bLying, bool bAllowReply, const FVector& ViewerUp);
     double GetLapSupport() const { return FMath::SmoothStep(0.0, 1.0, LapTime); }
@@ -237,6 +239,7 @@ private:
     int32 ChestIndex = INDEX_NONE;
     int32 SpineIndex = INDEX_NONE;
     TArray<int32> HeadChildren;
+    TArray<int32> TailSegments;
     TArray<int32> UpperBodyBones;
     TArray<int32> HeadAndNeckBones;
     TArray<FTransform> ReferencePose;
@@ -314,6 +317,8 @@ public:
     void SetAutonomous(bool bEnabled);
     void SetPace(EPillowCompanionPace InPace);
     void SetDialogueExpression(const UPillowStarsCompanionDialogue* Dialogue);
+    void AdvanceSocialExchange(float Step, const FVector& Viewer, const TOptional<FVector>& LeftPalm,
+        const TOptional<FVector>& RightPalm, UPillowStarsCompanionDialogue& Dialogue, bool bAllowed);
 #if WITH_DEV_AUTOMATION_TESTS
     void PreviewComicFace(int32 Index, float Strength);
 #endif
@@ -380,6 +385,7 @@ private:
     float AdvanceBlink(float Step);
     void ResetActivity();
     TOptional<FVector> FindInvitationPoint(const FVector& Viewer) const;
+    void OfferSeat(const FVector& Spot);
     void SettleWalkFeet();
     void ResetEntrance();
     float AdvanceHandReaction(float DeltaSeconds);
@@ -536,6 +542,18 @@ private:
     EPillowCompanionBedAction BedAction = EPillowCompanionBedAction::None;
     FPillowStarsBedOccluder ActivityMattress;
     FVector InvitationPoint = FVector::ZeroVector;
+    struct FSocialExchange
+    {
+        FPillowSocialSignals Signals;
+        EPillowSocialSignal Pending = EPillowSocialSignal::None;
+        float ReplyDelay = 0.0f;
+        float Attention = 0.0f;
+        float Question = 0.0f;
+        float Invitation = 0.0f;
+        float NearSeat = 0.0f;
+        EPillowCompanionLine Spoken{};
+    };
+    FSocialExchange Social;
     bool bUserInteracting = false;
     EPillowCompanionRoutine Routine = EPillowCompanionRoutine::Normal;
     EPillowCompanionPace Pace = EPillowCompanionPace::Natural;

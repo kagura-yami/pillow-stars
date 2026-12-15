@@ -288,6 +288,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     const double Now = FPlatformTime::Seconds();
     bool bViewValid = true;
     FVector ViewerPosition = View->GetComponentLocation();
+    FVector HeadForward = View->GetForwardVector();
 
 #if PLATFORM_ANDROID
     IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr;
@@ -305,6 +306,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         if (bViewValid)
         {
             TrackingOrientation = TrackingToWorld.TransformRotation(TrackingOrientation);
+            HeadForward = TrackingOrientation.GetForwardVector();
         }
     }
     const bool bWasBedsideViewValid = bBedsideViewValid;
@@ -412,7 +414,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         Sky->Advance(DeltaSeconds, View->GetForwardVector());
     }
     Atmosphere->Advance(DeltaSeconds);
-    AdvanceCompanionInteraction(DeltaSeconds, ViewerPosition, bBedsideViewValid);
+    AdvanceCompanionInteraction(DeltaSeconds, ViewerPosition, bBedsideViewValid, HeadForward);
 }
 
 bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, double Now)
@@ -571,6 +573,27 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         const bool bUsingHand = CapturedHand == Index ? CapturedPress == EPanelPress::Pinch
             : bHandTracked && !HandInput.Trigger.bDown && !HandInput.Grip.bDown;
         const bool bFreeHand = bHandTracked && bUsingHand && !HandInput.bPinchDown && CapturedHand != Index;
+        // Read unfiltered world positions from the current input pass, even if the hand mesh is hidden.
+        using ESource = FHandInput::ESource;
+        ESource Source = ESource::None;
+        HandInput.SocialPalm.Reset();
+        if (bFreeHand)
+        {
+            Source = ESource::Palm;
+            HandInput.SocialPalm = Tracking.HandKeyLocations[static_cast<int32>(EHandKeypoint::Palm)];
+        }
+        else if (!bUsingHand && !bHandTracked && bControllerTracked)
+        {
+            const auto* ControllerPose = Grip->IsTracked() && Grip->CurrentTrackingStatus == ETrackingStatus::Tracked ? Grip : Aim;
+            if (ControllerPose->IsTracked() && ControllerPose->CurrentTrackingStatus == ETrackingStatus::Tracked)
+            {
+                Source = ControllerPose == Grip ? ESource::Grip : ESource::Aim;
+                HandInput.SocialPalm = ControllerPose->GetComponentLocation();
+            }
+        }
+        // A discontinuity between an aim pose, grip pose and a real palm is never part of a wave.
+        if (Source != HandInput.SocialSource) { HandInput.SocialPalm.Reset(); }
+        HandInput.SocialSource = Source;
         if (UPillowStarsTrackedHand* Hand = Index == 0 ? LeftTrackedHand.Get() : RightTrackedHand.Get())
         {
             bool bWithinCompanionReach = false;
@@ -633,10 +656,11 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
             {
                 Contact = HandContact;
             }
-            if (bPanelVisible && FPillowHandContact::IsNearCompanion(Sample, ContactTargets, UnitsPerCentimeter))
+            if (FPillowHandContact::IsNearCompanion(Sample, ContactTargets, UnitsPerCentimeter))
             {
                 // An open hand next to the companion does not draw a panel ray across the face.
-                Ray.bTracked = false;
+                HandInput.SocialPalm.Reset();
+                if (bPanelVisible) { Ray.bTracked = false; }
             }
         }
         else

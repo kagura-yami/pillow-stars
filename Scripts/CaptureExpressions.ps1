@@ -6,6 +6,8 @@ param(
     [string]$Avatar = 'Victoria',
     [switch]$Reading,
     [switch]$Dialogue,
+    [switch]$Social,
+    [switch]$QuarterView,
     [switch]$Idle,
     [switch]$Life,
     [ValidateRange(1,2147483647)][int]$LifeSeed = 9307,
@@ -14,9 +16,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($QuarterView -and !$Social) { throw 'QuarterView requires Social.' }
 if ($Reading -and $Avatar -ne 'Victoria') { throw 'The reading capture uses Victoria only.' }
-if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Idle.IsPresent + [int]$Life.IsPresent + [int]$Faces.IsPresent -gt 1) {
-    throw 'Choose only one of reading, dialogue, idle, life or faces.'
+if ([int]$Reading.IsPresent + [int]$Dialogue.IsPresent + [int]$Social.IsPresent + [int]$Idle.IsPresent + [int]$Life.IsPresent + [int]$Faces.IsPresent -gt 1) {
+    throw 'Choose only one of reading, dialogue, social, idle, life or faces.'
 }
 $root = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath
 $project = Join-Path $root 'PillowStars.uproject'
@@ -30,7 +33,8 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = if ($Faces) { "Faces-$Avatar" } elseif ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } elseif ($Life) { "Life-$Avatar" } else { "Expressions-$Avatar" }
+$name = if ($Social) { "Social-$Avatar" } elseif ($Faces) { "Faces-$Avatar" } elseif ($Reading) { "Reading-$Avatar" } elseif ($Dialogue) { "Dialogue-$Avatar" } elseif ($Idle) { "Idle-$Avatar" } elseif ($Life) { "Life-$Avatar" } else { "Expressions-$Avatar" }
+if ($QuarterView) { $name = "Quarter-$Avatar" }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -42,6 +46,8 @@ $arguments = @(
 )
 if ($Reading) { $arguments += '-PillowReading' }
 if ($Dialogue) { $arguments += '-PillowDialogue' }
+if ($Social) { $arguments += '-PillowSocial' }
+if ($QuarterView) { $arguments += '-PillowQuarterView' }
 if ($Idle) { $arguments += '-PillowIdle' }
 if ($Life) { $arguments += @('-PillowLife', "-PillowLifeSeed=$LifeSeed") }
 if ($Faces) { $arguments += '-PillowFaces' }
@@ -54,7 +60,7 @@ $checks = Join-Path $root 'Saved\DesktopChecks'
 $raw = Join-Path $checks "$name.bgra"
 $trace = Join-Path $checks "$name.csv"
 $stream = Get-Item -LiteralPath $raw -ErrorAction SilentlyContinue
-$expectedFrames = if ($Life) { 720 } else { 280 }
+$expectedFrames = if ($Life) { 720 } elseif ($Social) { 360 } else { 280 }
 $samples = Get-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 if (!$stream -or !$samples -or $stream.LastWriteTime -lt $start -or $samples.LastWriteTime -lt $start -or
     $stream.Length -ne ($expectedFrames * 960L * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne $expectedFrames) {

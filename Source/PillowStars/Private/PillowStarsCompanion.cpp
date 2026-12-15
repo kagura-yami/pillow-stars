@@ -240,6 +240,7 @@ void UPillowStarsCompanionRig::FindContactBones()
     Subtrees.Reset();
     Subtrees.SetNum(Skeleton.GetNum());
     HeadChildren.Reset();
+    TailSegments.Reset();
     UpperBodyBones.Reset();
     HeadAndNeckBones.Reset();
     const auto BuildLimb = [&](const TCHAR* Side, const TCHAR* Upper, const TCHAR* Lower, const TCHAR* End,
@@ -262,6 +263,11 @@ void UPillowStarsCompanionRig::FindContactBones()
     {
         const int32 Parent = Skeleton.GetParentIndex(Index);
         const FString Name = Skeleton.GetBoneName(Index).ToString();
+        if (Parent != INDEX_NONE && Name.StartsWith(TEXT("Tail"))
+            && Skeleton.GetBoneName(Parent).ToString().StartsWith(TEXT("Tail")))
+        {
+            TailSegments.Add(Index);
+        }
         const bool bLeft = Name.Contains(TEXT("_L_"), ESearchCase::CaseSensitive);
         const FString Twin = bLeft ? Name.Replace(TEXT("_L_"), TEXT("_R_"), ESearchCase::CaseSensitive)
             : Name.Replace(TEXT("_R_"), TEXT("_L_"), ESearchCase::CaseSensitive);
@@ -1731,6 +1737,7 @@ void UPillowStarsCompanion::RebaseWorldAnchors(const FTransform& Delta)
     }
 
     SetWorldTransform(GetComponentTransform() * Delta);
+    Social.Signals.Reset();
     SeatedPlacement *= Delta;
     RestPlacement *= Delta;
     SegmentStart *= Delta;

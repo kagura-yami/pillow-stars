@@ -59,6 +59,17 @@ FReplyPose ReplyAt(EPillowCompanionLine Line, double Time, double Side)
         Pose.Head = FRotator(-5.7, 0.0, 5.0 * Side) * Beat(0.21, 0.91, 1.38, 2.77);
         Pose.LookDown = Beat(0.0, 0.30, 0.76, 1.16);
         break;
+    case ELine::Nod:
+        // A single answer after meeting the visitor's eyes. The chest follows the chin.
+        Pose.Head.Pitch = -7.8 * Beat(0.12, 0.38, 0.46, 0.89);
+        Pose.Ribs.Pitch = -2.1 * Beat(0.19, 0.53, 0.62, 1.18);
+        Pose.Head.Roll = 1.9 * Side * Beat(0.55, 0.91, 1.07, 1.52);
+        break;
+    case ELine::Welcome:
+        Pose.Ribs = FRotator(-1.8, 0.0, 1.3 * Side) * Beat(0.12, 0.69, 1.08, 1.94);
+        Pose.Head.Roll = 5.4 * Side * Beat(0.24, 0.86, 1.33, 2.10);
+        Pose.Head.Pitch = -2.4 * Beat(0.89, 1.28, 1.43, 1.94);
+        break;
     case ELine::LieDown:
     case ELine::ChangePose:
         // Only while still waiting for a bed. On contact the bed clip owns the torso.

@@ -531,7 +531,8 @@ void APillowStarsPawn::DeferCompanionRest()
     Companion->DeferAutonomousRest();
 }
 
-void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid)
+void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid,
+    const FVector& HeadForward)
 {
     const bool bPlacing = IsPlacingCompanion();
     const bool bConversing = bViewValid && !bEnding && !bPlacing && CompanionDialogue->IsConversing();
@@ -552,7 +553,12 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     const bool bAllowSleepTurn = !bEnding && !Bedtime.bGuiding && (TimerDeadline <= 0.0
         || TimerDeadline - FPlatformTime::Seconds() > FPillowWindDown::LightStartSeconds);
     Companion->SetActivityContext(CurrentMattress, bUserInteracting, CompanionVolume(), bConversing,
-        View->GetForwardVector(), Routine, bAllowSleepTurn);
+        HeadForward.IsNearlyZero() ? View->GetForwardVector() : HeadForward, Routine, bAllowSleepTurn);
+    const auto Busy = [](const FHandInput& Hand) { return Hand.Trigger.bDown || Hand.Grip.bDown || Hand.bPinchDown; };
+    const bool bFreeToReply = bViewValid && bCompanion && !bUserInteracting && !Panel->IsVisible()
+        && CapturedHand == INDEX_NONE && !Busy(HandInputs[0]) && !Busy(HandInputs[1]) && !IsWaitingForRoom();
+    Companion->AdvanceSocialExchange(DeltaSeconds, Viewer, HandInputs[0].SocialPalm, HandInputs[1].SocialPalm,
+        *CompanionDialogue, bFreeToReply);
     Companion->SetDialogueExpression(bViewValid && !bEnding && !bPlacing ? CompanionDialogue.Get() : nullptr);
     Companion->Advance(DeltaSeconds, Viewer, bViewValid, View->GetUpVector());
     FVector Head;

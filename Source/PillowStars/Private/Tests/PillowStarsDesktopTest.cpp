@@ -235,6 +235,85 @@ struct FPillowStarsPanelTestAccess
         Pawn.ClearCompanion();
     }
 
+    static void CheckSocialBoundaries(FAutomationTestBase& Test, APillowStarsPawn& Pawn)
+    {
+        using ELine = EPillowCompanionLine;
+        const FTransform Camera = Pawn.View->GetComponentTransform();
+        const FVector Eye = Camera.GetLocation();
+        const FVector Seat = Eye + FVector(145, 0, -68);
+        const bool bOpen = Pawn.Panel->IsVisible();
+        auto* Actor = Pawn.Companion.Get();
+        auto* Rig = Pawn.FindComponentByClass<UPillowStarsCompanionRig>();
+        if (!Test.TestNotNull(TEXT("Social interaction uses an animated body"), Rig)) { return; }
+        const auto Tick = [&](int32 Frame, bool bValid = true)
+        {
+            Pawn.HandInputs[0].SocialPalm.Reset();
+            if (Frame >= 0) { Pawn.HandInputs[0].SocialPalm = Eye + FVector(37, -21 + 12 * FMath::Cos(Frame * UE_DOUBLE_PI / 15.0), -8); }
+            Pawn.AdvanceCompanionInteraction(1.0f / 60, Eye, bValid, FVector::ForwardVector);
+            Rig->RefreshBoneTransforms();
+        };
+        const auto Begin = [&]
+        {
+            Pawn.CompanionDialogue->Dismiss();
+            Pawn.bCompanion = true;
+            Pawn.CurrentMattress = {};
+            Actor->Place(Seat, -FVector::ForwardVector);
+            Actor->SetAutonomous(true);
+            Actor->SetPace(EPillowCompanionPace::Natural);
+            for (int32 I = 0; I < 15; ++I) { Tick(-1); }
+        };
+        const auto Wave = [&]
+        {
+            for (int32 I = 0; I < 88; ++I) { Tick(I); }
+            return Pawn.CompanionDialogue->GetLine();
+        };
+        Begin();
+        Pawn.Panel->SetVisibility(true);
+        Test.TestTrue(TEXT("Movement over the menu is not a wave"), Wave() == ELine::None);
+        Pawn.Panel->SetVisibility(false);
+        Pawn.HandInputs[1].Trigger.bDown = true;
+        Test.TestTrue(TEXT("A held trigger on either hand prevents replies"), Wave() == ELine::None);
+        Pawn.HandInputs[1].Trigger.bDown = false;
+        Pawn.Bedtime.bGuiding = true;
+        Test.TestTrue(TEXT("A wave cannot interrupt a breathing guide"), Wave() == ELine::None);
+        Pawn.Bedtime.bGuiding = false;
+        Pawn.Bedtime.bDrowsy = true;
+        Test.TestTrue(TEXT("A wave cannot interrupt the user's wind-down"), Wave() == ELine::None);
+        Pawn.Bedtime.bDrowsy = false;
+        Begin();
+        Pawn.CompanionDialogue->Open(false, EPillowCompanionPose::Seated);
+        Test.TestTrue(TEXT("A hand motion never replaces explicit choices"), Wave() == ELine::Listening);
+        Begin();
+        for (int32 I = 0; I < 45; ++I) { Tick(I, I != 22); }
+        for (int32 I = 0; I < 25; ++I) { Tick(-1); }
+        Test.TestTrue(TEXT("No deferred reply after interrupted tracking"), Pawn.CompanionDialogue->GetLine() == ELine::None);
+        Begin();
+        for (int32 I = 0; I < 65; ++I)
+        {
+            if (I == 19)
+            {
+                FVector Head, Chest;
+                if (Actor->GetHandContactTargets(Head, Chest)) { Actor->ReactToHandContact(true, Head); }
+            }
+            Tick(I);
+        }
+        Test.TestTrue(TEXT("A stroke takes priority over the hand passing by the head"),
+            Pawn.CompanionDialogue->GetLine() == ELine::None && Rig->GestureWave < 0.01);
+        Begin();
+        Test.TestTrue(TEXT("A free wave works without a known mattress and cannot promise a seat"),
+            Wave() == ELine::Greet && Actor->Social.Question == 0.0f && Rig->GestureWave > 0.3);
+        Begin();
+        Actor->SetPace(EPillowCompanionPace::Quiet);
+        Test.TestTrue(TEXT("Quiet companions answer deliberate waves without an invitation"),
+            Wave() == ELine::Greet && Actor->Social.Question == 0.0f);
+        Test.TestTrue(TEXT("Social replies move neither the viewer nor the seat"),
+            Pawn.View->GetComponentTransform().Equals(Camera, 0.001) && Actor->GetComponentLocation().Equals(Seat, 0.01));
+        Pawn.HandInputs[0].SocialPalm.Reset();
+        Actor->SetPace(Pawn.CompanionPreferences.Pace);
+        Pawn.ClearCompanion();
+        Pawn.Panel->SetVisibility(bOpen);
+    }
+
     static UWidgetComponent* GetPanel(const APillowStarsPawn& Pawn)
     {
         return Pawn.Panel;
@@ -2043,12 +2122,14 @@ struct FPillowStarsPanelTestAccess
         FParse::Value(FCommandLine::Get(), TEXT("PillowExpressionAvatar="), Avatar);
         const bool bReading = FParse::Param(FCommandLine::Get(), TEXT("PillowReading"));
         const bool bDialogue = FParse::Param(FCommandLine::Get(), TEXT("PillowDialogue"));
+        const bool bSocial = FParse::Param(FCommandLine::Get(), TEXT("PillowSocial"));
+        const bool bQuarter = bSocial && FParse::Param(FCommandLine::Get(), TEXT("PillowQuarterView"));
         const bool bIdle = FParse::Param(FCommandLine::Get(), TEXT("PillowIdle"));
         const bool bFaces = FParse::Param(FCommandLine::Get(), TEXT("PillowFaces"));
         const bool bLife = FParse::Param(FCommandLine::Get(), TEXT("PillowLife"));
         if (bLife && !Test.TestTrue(TEXT("Record the life sequence separately from the short portraits"),
             !bReading && !bDialogue && !bIdle && !bFaces)) { return; }
-        const bool bTouch = !bReading && !bDialogue && !bIdle && !bLife && !bFaces;
+        const bool bTouch = !bReading && !bDialogue && !bIdle && !bLife && !bFaces && !bSocial;
         if (bReading && !Test.TestTrue(TEXT("The reading fixture uses Victoria"), Avatar == TEXT("Victoria"))) { return; }
         static const TMap<FString, EPillowControl> Choices{
             {TEXT("Victoria"), EPillowControl::AvatarVictoria}, {TEXT("Eku"), EPillowControl::AvatarEku},
@@ -2076,10 +2157,10 @@ struct FPillowStarsPanelTestAccess
             && Rig && Rig->GetSkeletalMeshAsset() && Pawn.Companion->IsPlaced())) { return; }
 
         constexpr int32 Width = 960, Height = 640, Rate = 20, PortraitSeconds = 14;
-        const int32 FrameCount = (bLife ? 36 : PortraitSeconds) * Rate;
+        const int32 FrameCount = (bLife ? 36 : bSocial ? 18 : PortraitSeconds) * Rate;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
-        const FString Path = Directory / (FString(bFaces ? TEXT("Faces-") : bReading ? TEXT("Reading-") :
+        const FString Path = Directory / (FString(bQuarter ? TEXT("Quarter-") : bSocial ? TEXT("Social-") : bFaces ? TEXT("Faces-") : bReading ? TEXT("Reading-") :
             (bDialogue ? TEXT("Dialogue-") : bLife ? TEXT("Life-") : bIdle ? TEXT("Idle-") : TEXT("Expressions-"))) + Avatar);
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!Test.TestTrue(TEXT("Open portrait stream"), Frames.IsValid())) { return; }
@@ -2119,6 +2200,19 @@ struct FPillowStarsPanelTestAccess
         }
         UStaticMeshComponent* Book = nullptr;
         UStaticMeshComponent* Mattress = nullptr;
+        if (bSocial)
+        {
+            Pawn.CompanionDialogue->Dismiss();
+            Actor->SetPace(EPillowCompanionPace::Natural);
+            Pawn.CurrentMattress = {Seat + FVector(66, 0, -10), Facing, FVector(80, 98, 10)};
+            UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+            if (Cube)
+            {
+                Mattress = Pawn.AddPart(Pawn.GetRootComponent(), Cube, Pawn.CurrentMattress.Center - Pawn.GetActorLocation(),
+                    Pawn.CurrentMattress.HalfExtents * 2.0, FRotator::ZeroRotator, Pawn.MakeTint(FLinearColor(0.06f, 0.08f, 0.12f)));
+            }
+            Focus = Seat + FVector(0, 0, 42);
+        }
         if (bReading)
         {
             // Run the normal roll and opening off camera. Start after the hands have settled.
@@ -2166,7 +2260,12 @@ struct FPillowStarsPanelTestAccess
         Capture->TextureTarget->UpdateResourceImmediate(true);
         Capture->SetWorldLocationAndRotation(Eye, (Focus - Eye).Rotation());
         Capture->FOVAngle = bReading ? 35.0f : (bDialogue ? 36.0f : bLife ? 53.0f : bIdle ? 51.0f : 56.0f);
-        if (bDialogue) { Capture->HiddenComponents.Add(Pawn.CompanionDialogue.Get()); }
+        if (bDialogue || bSocial) { Capture->HiddenComponents.Add(Pawn.CompanionDialogue.Get()); }
+        if (bQuarter)
+        {
+            const FVector Camera = Seat + FVector(-98, Avatar == TEXT("Victoria") ? -152 : 152, 62);
+            Capture->SetWorldLocationAndRotation(Camera, (Focus - FVector(0, 0, 6) - Camera).Rotation());
+        }
         if (bFaces)
         {
             Capture->FOVAngle = 24.0f;
@@ -2193,6 +2292,8 @@ struct FPillowStarsPanelTestAccess
         if (bReading) { Trace += TEXT(",ActivityPose.PageTurn,BookVisible"); }
         Trace += TEXT(",head_x,head_y,head_z,left_x,left_y,left_z,right_x,right_y,right_z");
         Trace += TEXT(",rib_pitch,rib_yaw,rib_roll,eye_pitch,eye_yaw,glance_yaw");
+        if (bSocial) { Trace += TEXT(",line,wave,pat,nod,tilt,smile"); }
+        if (bSocial) { Trace += TEXT(",arm,sx,sy,sz,ex,ey,ez,wx,wy,wz,fx,fy,fz,bend"); }
         const FName Shoulders[] = {TEXT("J_Bip_L_UpperArm"), TEXT("J_Bip_R_UpperArm")};
         const FName Hands[] = {TEXT("J_Bip_L_Hand"), TEXT("J_Bip_R_Hand")};
         const FName Fingers[] = {TEXT("J_Bip_L_Index3"), TEXT("J_Bip_R_Index3")};
@@ -2221,6 +2322,11 @@ struct FPillowStarsPanelTestAccess
         bool bSecondPage = false;
         bool bReplied = false;
         bool bSettled = false;
+        double Pat = 0.0, Nod = 0.0, Tilt = 0.0;
+        int32 WelcomeCount = 0;
+        FVector OfferedSeat = Seat;
+        double PeakBend = 0.0;
+        EPillowCompanionLine LastLine = EPillowCompanionLine::None;
         for (int32 Frame = 0; Frame < FrameCount; ++Frame)
         {
             const int32 FaceIndex = Frame / Rate;
@@ -2252,6 +2358,25 @@ struct FPillowStarsPanelTestAccess
             }
             for (int32 Substep = 0; Substep < 3; ++Substep)
             {
+                if (bSocial)
+                {
+                    // Only input samples are scripted. No direct animation or speech requests.
+                    const double T = (Frame + Substep / 3.0) / Rate;
+                    const double Approach = FMath::SmoothStep(7.8, 9.5, T) * (1.0 - FMath::SmoothStep(12.1, 13.6, T));
+                    if (Actor->Social.Invitation > 0.0f) { OfferedSeat = Actor->InvitationPoint; }
+                    const FVector Guest = FMath::Lerp(Eye, OfferedSeat + FVector(0, 0, 68), Approach);
+                    FRotator Look = (Seat + FVector(0, 0, 66) - Guest).Rotation();
+                    const double Dip = T < 10.0 ? T - 2.45 : T - 14.3;
+                    if (Dip >= 0.0 && Dip <= 1.2) { Look.Pitch -= 6.0 * (1.0 - FMath::Cos(4.0 * UE_DOUBLE_PI * Dip / 1.2)); }
+                    Pawn.HandInputs[1].SocialPalm.Reset();
+                    if (T > 0.35 && T < 1.65)
+                    {
+                        Pawn.HandInputs[1].SocialPalm = Eye + FVector(35, 20 + 12 * FMath::Cos(3.5 * UE_DOUBLE_PI * (T - 0.35)), -8);
+                    }
+                    Pawn.AdvanceCompanionInteraction(1.0f / (3 * Rate), Guest, true, Look.Vector());
+                    Rig->RefreshBoneTransforms();
+                    continue;
+                }
                 if (bDialogue) { Actor->SetDialogueExpression(Pawn.CompanionDialogue.Get()); }
                 Actor->Advance(1.0f / (3 * Rate), Eye, true);
                 if (bFaces) { Actor->PreviewComicFace(FaceIndex, Strength); }
@@ -2328,6 +2453,31 @@ struct FPillowStarsPanelTestAccess
             if (bIdle && Frame < 5 * Rate) { IdleHead += Head; }
             Trace += FString::Printf(TEXT(",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f"), Pose.Ribcage.Pitch,
                 Pose.Ribcage.Yaw, Pose.Ribcage.Roll, Pose.EyeAim.Pitch, Pose.EyeAim.Yaw, Pose.Glance.Yaw);
+            if (bSocial)
+            {
+                const auto Line = Pawn.CompanionDialogue->GetLine();
+                if (Line == EPillowCompanionLine::Welcome)
+                {
+                    if (LastLine != Line) { ++WelcomeCount; }
+                    Tilt = FMath::Max(Tilt, FMath::Abs(Pose.HeadAccent.Roll));
+                }
+                if (Line == EPillowCompanionLine::Nod) { Nod = FMath::Min(Nod, Pose.HeadAccent.Pitch); }
+                if (Line == EPillowCompanionLine::Invitation) { Pat = FMath::Max(Pat, Pose.Invite); }
+                Trace += FString::Printf(TEXT(",%d,%.4f,%.4f,%.4f,%.4f,%.4f"), static_cast<int32>(Line),
+                    Rig->GestureWave, Pose.Invite, Pose.HeadAccent.Pitch, Pose.HeadAccent.Roll, Actor->DialogueFace.Smile);
+                LastLine = Line;
+                const int32 Side = Seated.InverseTransformPosition(Pose.InvitePoint).Y < 0.0 ? 0 : 1;
+                const FVector S = Seated.InverseTransformPosition(Rig->GetBoneLocation(Shoulders[Side]));
+                const FVector E = Seated.InverseTransformPosition(Rig->GetBoneLocation(
+                    Side ? TEXT("J_Bip_R_LowerArm") : TEXT("J_Bip_L_LowerArm")));
+                const FVector W = Seated.InverseTransformPosition(Rig->GetBoneLocation(Hands[Side]));
+                const FVector F = Seated.InverseTransformPosition(Rig->GetBoneLocation(
+                    Side ? TEXT("J_Bip_R_Middle1") : TEXT("J_Bip_L_Middle1")));
+                const double Bend = FMath::RadiansToDegrees(FMath::Acos((W - E).GetSafeNormal() | (F - W).GetSafeNormal()));
+                if (Pose.Invite > 0.9) { PeakBend = FMath::Max(PeakBend, Bend); }
+                Trace += FString::Printf(TEXT(",%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f"),
+                    Side, S.X, S.Y, S.Z, E.X, E.Y, E.Z, W.X, W.Y, W.Z, F.X, F.Y, F.Z, Bend);
+            }
             if (bLife)
             {
                 BreathLow = FMath::Min(BreathLow, static_cast<double>(Rig->ChestBreath));
@@ -2365,7 +2515,18 @@ struct FPillowStarsPanelTestAccess
         const bool bComplete = Frames->Tell() == static_cast<int64>(FrameCount) * Width * Height * sizeof(FColor);
         Test.TestTrue(TEXT("Every portrait frame and expression sample was recorded"), Frames->Close() && bComplete
             && FFileHelper::SaveStringToFile(Trace, *(Path + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
-        if (bReading)
+        if (bSocial)
+        {
+            Test.TestTrue(TEXT("Tracked wave and double nod elicit a return wave and seat pat"), Wave > 0.88 && Pat > 0.88);
+            Test.TestTrue(FString::Printf(TEXT("Hand follows the forearm through both pats (%.2f degrees)"), PeakBend),
+                PeakBend > 0.0 && PeakBend < 68.0);
+            Test.TestTrue(TEXT("A trailing tail excludes its side of this mattress"),
+                (OfferedSeat.Y > Seat.Y) == (Avatar != TEXT("Victoria")));
+            Test.TestTrue(TEXT("Settling at the offered place gets exactly one welcome"), WelcomeCount == 1 && Tilt > 3.5);
+            Test.TestTrue(TEXT("A separate pair of nods gets one soft nod without sliding the seat"),
+                Nod < -5.0 && Actor->GetComponentLocation().Equals(Seat, 0.01));
+        }
+        else if (bReading)
         {
             Test.TestTrue(TEXT("The book stays open through both page turns"), bBookVisible && bFirstPage && bSecondPage);
         }
@@ -3055,6 +3216,8 @@ bool FCheckDesktopSession::Update()
         });
         Pawn->ToggleCompanion();
         Check->TestTrue(TEXT("The seated preview is available for placement and occlusion checks"), PanelTest::HasPlacedCompanion(*Pawn));
+        Check->TestTrue(TEXT("The interaction hint is visible after summoning"),
+            CapturePanelPreview(*Player, *Pawn, TEXT("SocialHint.png")));
         Pawn->TogglePanel();
         return true;
     }));
@@ -3223,6 +3386,7 @@ bool FCheckDesktopSession::Update()
         Pawn->ToggleStars();
         Check->TestTrue(TEXT("Selecting a scene starts a new session"), Pawn->IsStarMode() && !Pawn->IsEnding());
         Check->TestFalse(TEXT("A new session hides the headset removal hint"), PanelTest::IsGoodnightHintVisible(*Pawn));
+        PanelTest::CheckSocialBoundaries(*Check, *Pawn);
         PanelTest::ExpireTimer(*Pawn);
         Check->TestTrue(TEXT("The timer starts the same goodnight flow"), Pawn->IsEnding());
         PanelTest::CompleteGoodnightFade(*Pawn);

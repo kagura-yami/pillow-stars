@@ -26,6 +26,8 @@ enum class EPillowCompanionLine : uint8
     Unavailable,
     Invitation,
     WindDown,
+    Nod,
+    Welcome,
 };
 
 UCLASS()

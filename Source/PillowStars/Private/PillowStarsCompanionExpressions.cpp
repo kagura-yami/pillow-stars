@@ -153,6 +153,26 @@ void UPillowStarsCompanion::AdvanceDialogueFace(float Step, bool bSleepFace)
         Goal.Smile = 0.25f * Pulse(0.26f, 0.95f, 2.33f, 3.08f);
         Goal.Relax = 0.31f * Pulse(0.46f, 1.34f, 1.69f, 2.81f);
         break;
+    case EPillowCompanionLine::Nod:
+        // Keep the lips together on the first beat until the chin starts to lift.
+        Goal.Brow = 0.17f * Pulse(0.0f, 0.16f, 0.23f, 0.45f);
+        Goal.Relax = 0.19f * Pulse(0.13f, 0.37f, 0.46f, 0.71f);
+        Goal.MouthO = 0.14f * Pulse(0.54f, 0.65f, 0.71f, 0.82f);
+        Goal.MouthA = 0.16f * Pulse(0.76f, 0.86f, 0.92f, 1.04f)
+            + 0.09f * Pulse(1.00f, 1.10f, 1.14f, 1.27f);
+        Goal.Smile = 0.35f * Pulse(0.16f, 0.56f, 1.21f, 1.62f);
+        break;
+    case EPillowCompanionLine::Welcome:
+        // A brief breath separates the two halves of the welcome.
+        Goal.MouthO = 0.14f * Pulse(0.08f, 0.21f, 0.26f, 0.38f)
+            + 0.13f * Pulse(1.39f, 1.53f, 1.60f, 1.73f);
+        Goal.MouthA = 0.08f * Pulse(0.33f, 0.42f, 0.46f, 0.55f)
+            + 0.17f * Pulse(0.50f, 0.62f, 0.69f, 0.84f)
+            + 0.11f * Pulse(1.05f, 1.15f, 1.20f, 1.31f)
+            + 0.17f * Pulse(1.25f, 1.36f, 1.40f, 1.53f);
+        Goal.Smile = 0.40f * Pulse(0.12f, 0.74f, 1.77f, 2.23f);
+        Goal.Relax = 0.23f * Pulse(0.49f, 1.07f, 1.44f, 2.06f);
+        break;
     default: break;
     }
 
@@ -182,7 +202,7 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Wave = static_cast<float>(MotionRig->GestureWave);
     const float Sustained = FMath::SmoothStep(0.0f, 1.0f, ClosedEyes);
     const float Awake = bSleepFace ? 0.0f : 1.0f - Sustained;
-    const float Social = Routine == EPillowCompanionRoutine::Normal ? Awake : 0.0f;
+    const float ExpressionWeight = Routine == EPillowCompanionRoutine::Normal ? Awake : 0.0f;
     const float Poke = bPettingReaction ? 0.0f : FacePulse(HandReactionAge, 0.06f, 0.14f, 0.18f, 0.34f);
     const float ComicWeight = AdvanceComicFace(Step, bSleepFace);
     AdvanceDialogueFace(Step, bSleepFace);
@@ -198,8 +218,8 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Stroke = static_cast<float>(MotionRig->GetCaressWeight());
     const float Contentment = FMath::Max(0.66f * Cheek, Nuzzle);
     const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, FMath::Max(Close, Contentment)));
-    const float MouthA = Social * FMath::Max(0.58f * Inhale, DialogueFace.MouthA);
-    const float MouthO = Social * FMath::Max(0.22f * Exhale + 0.13f * Poke, DialogueFace.MouthO);
+    const float MouthA = ExpressionWeight * FMath::Max(0.58f * Inhale, DialogueFace.MouthA);
+    const float MouthO = ExpressionWeight * FMath::Max(0.22f * Exhale + 0.13f * Poke, DialogueFace.MouthO);
     const float ContactSmile = 0.20f * Cheek + 0.16f * Nuzzle + 0.13f * Lap + 0.14f * Stroke;
     const float Smile = FMath::Max3(SmileWeight, DialogueFace.Smile, ContactSmile)
         * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
@@ -208,7 +228,7 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     // eyelid displacement even for similarly named smile and sleepy expressions.
     const float Appreciation = Blend * FacePulse(Thanks, 0.18f, 0.38f, 0.53f, 0.79f);
     const float PoseJoy = FMath::Max3(0.90f * Appreciation, 0.12f * Wave, static_cast<float>(Pose.Invite) * 0.16f);
-    const float Joy = Social * (1.0f - Lids) * FMath::Max(PoseJoy, DialogueFace.Joy);
+    const float Joy = ExpressionWeight * (1.0f - Lids) * FMath::Max(PoseJoy, DialogueFace.Joy);
     const float SoftLook = FMath::Max3(static_cast<float>(Pose.Reading) * 0.16f,
         static_cast<float>(Pose.Daydream) * 0.19f, static_cast<float>(MotionRig->GestureStretch) * 0.34f);
     const float Drowsy = Routine == EPillowCompanionRoutine::Drowsy ? 0.32f : 0.0f;
@@ -216,7 +236,7 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Relax = Awake * FMath::Max(0.0f, 1.0f - Lids - Joy) * FMath::Max(RelaxWeight, DialogueFace.Relax);
     const float Curious = GlanceRemaining > 0.0f && !bLookingAtRoom ? 0.19f : 0.0f;
     BrowWeight = FMath::FInterpTo(BrowWeight, FMath::Max3(Curious, 0.27f * Wave, 0.52f * Poke), Step, 9.0f);
-    const float Brow = Social * FMath::Max(BrowWeight, DialogueFace.Brow) * (1.0f - Joy);
+    const float Brow = ExpressionWeight * FMath::Max(BrowWeight, DialogueFace.Brow) * (1.0f - Joy);
 
     const float Values[] = {Lids, Smile, MouthA, MouthO, Joy, Relax, Brow};
     ApplyFaceWeights(Values, Comic.Face, ComicWeight);

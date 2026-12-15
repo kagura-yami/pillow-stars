@@ -50,6 +50,7 @@ void UPillowStarsCompanion::SetPace(EPillowCompanionPace InPace)
 {
     if (Pace == InPace) { return; }
     Pace = InPace;
+    Social = {};
     bAnnounceSeatInvitation = false;
     DeferAutonomousRest();
     // Keep the current support and any running roll. An explicit sleep request takes priority.
@@ -128,6 +129,7 @@ bool UPillowStarsCompanion::ConsumeSeatInvitation()
 
 void UPillowStarsCompanion::ResetActivity()
 {
+    Social = {};
     if (IdleRandom.GetInitialSeed() == 0)
     {
         IdleRandom.GenerateNewSeed();
@@ -233,9 +235,11 @@ TOptional<FVector> UPillowStarsCompanion::FindInvitationPoint(const FVector& Vie
         Point.Z = ActivityMattress.Center.Z + ActivityMattress.HalfExtents.Z;
         const FVector Delta = Point - ActivityMattress.Center;
         const double EdgeMargin = 5.0 * Unit;
-        if (FMath::Abs(Delta | Outward) <= ActivityMattress.HalfExtents.X - EdgeMargin
-            && FMath::Abs(Delta | Across) <= ActivityMattress.HalfExtents.Y - EdgeMargin
-            && FVector::DistSquared2D(Viewer, Point) > FMath::Square(31.0 * Unit))
+        const FVector HandEnd = Delta + (GetForwardVector() * 14.0 + Right * (Side * 6.0)) * Unit;
+        if (FMath::Max(FMath::Abs(Delta | Outward), FMath::Abs(HandEnd | Outward)) <= ActivityMattress.HalfExtents.X - EdgeMargin
+            && FMath::Max(FMath::Abs(Delta | Across), FMath::Abs(HandEnd | Across)) <= ActivityMattress.HalfExtents.Y - EdgeMargin
+            && FVector::DistSquared2D(Viewer, Point) > FMath::Square(31.0 * Unit)
+            && MotionRig && MotionRig->HasInvitationClearance(Point))
         {
             return Point;
         }
@@ -406,6 +410,17 @@ double UPillowStarsCompanion::AdvanceLegMotion(float Step, bool bCanDangle)
         * FMath::SmoothStep(0.0f, 1.35f, LegMotionLength - LegMotionTime);
 }
 
+void UPillowStarsCompanion::OfferSeat(const FVector& Spot)
+{
+    InvitationPoint = Spot;
+    RequestGesture(EPillowCompanionGesture::Invite);
+    InvitationCooldown = IdleRandom.FRandRange(62.0f, 91.0f);
+    LastIdleAction = EIdleAction::Invite;
+    Social.Question = 0.0f;
+    Social.Invitation = 14.0f;
+    Social.NearSeat = 0.0f;
+}
+
 void UPillowStarsCompanion::ChooseIdleAction(const FVector& Viewer, const FVector& ToViewer, double ViewerDistance, double Facing)
 {
     const float Choice = IdleRandom.GetFraction();
@@ -421,11 +436,8 @@ void UPillowStarsCompanion::ChooseIdleAction(const FVector& Viewer, const FVecto
     {
         if (const TOptional<FVector> Spot = FindInvitationPoint(Viewer))
         {
-            InvitationPoint = *Spot;
-            RequestGesture(EPillowCompanionGesture::Invite);
-            InvitationCooldown = IdleRandom.FRandRange(62.0f, 91.0f);
+            OfferSeat(*Spot);
             bAnnounceSeatInvitation = true;
-            LastIdleAction = EIdleAction::Invite;
             return;
         }
     }
@@ -468,7 +480,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     const bool bDrowsy = Routine == EPillowCompanionRoutine::Drowsy;
     const bool bGradual = Pace == EPillowCompanionPace::Gradual && Routine == EPillowCompanionRoutine::Normal;
     const bool bQuiet = Routine != EPillowCompanionRoutine::Normal || Pace == EPillowCompanionPace::Quiet;
-    AdvanceQuietTime(QuietStep, Viewer, (!bDrowsy && bUserInteracting) || bConversing || bContact
+    const bool bReplying = Social.Attention > 0.0f || Social.Pending != EPillowSocialSignal::None;
+    AdvanceQuietTime(QuietStep, Viewer, (!bDrowsy && bUserInteracting) || bConversing || bContact || bReplying
         || ActiveGesture == EPillowCompanionGesture::Greet);
     AdvanceBedActivity(QuietStep);
     if (bAutonomous && BedAction != PreviousAction && BedAction != EPillowCompanionBedAction::None)
@@ -506,7 +519,7 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
         (IsTransitioningPose() ? SettlingCalm : (bSeated ? SeatedCalm : LyingCalm));
     SettlingCalm = FMath::FInterpConstantTo(SettlingCalm, CalmTarget, Step, 0.28f);
     const double WindDown = bGradual ? SeatedCalm : (RoomBrightness <= DimBedtime ? FMath::SmoothStep(4.0f, 12.0f, QuietTime) : 0.0);
-    const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuiet && !bContact;
+    const bool bIdle = bAvailable && bAutonomous && !bUserInteracting && !bConversing && !bQuiet && !bContact && !bReplying;
     // Settle before the transfer cue. A missing bed must not freeze her indefinitely.
     const float TransferAt = bGradual ? GradualReclineAt : ReclineAt;
     const bool bPreparingForBed = bSeated && (bReclineRequested
@@ -514,7 +527,8 @@ void UPillowStarsCompanion::AdvanceGestures(float DeltaSeconds, const FVector& V
     YawnCooldown = FMath::Max(0.0f, YawnCooldown - QuietStep);
     ThanksCooldown = FMath::Max(0.0f, ThanksCooldown - QuietStep);
     const bool bPettingNow = bPettingReaction && HandReactionAge < 0.9f;
-    const bool bCanAttend = bAvailable && bAutonomous && !bClose && !bPettingNow && ((!bQuiet && !bUserInteracting) || bConversing);
+    const bool bCanAttend = bAvailable && bAutonomous && !bClose && !bPettingNow
+        && ((!bQuiet && !bUserInteracting) || bConversing || bReplying);
     const double Unit = GetWorld()->GetWorldSettings()->WorldToMeters * 0.01;
     FVector Head;
     // Track actual proximity during interaction too. Putting down the panel

@@ -155,7 +155,8 @@ private:
 
     FPanelHit TracePanel(const FVector& Origin, const FVector& Direction, bool bTestControls = true) const;
     FCompanionHit TraceCompanion(const FVector& Origin, const FVector& Direction, double MaxDistance) const;
-    void AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid);
+    void AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid,
+        const FVector& HeadForward = FVector::ZeroVector);
     void DeferCompanionRest();
     void ReceiveCompanionDirective(EPillowCompanionDirective Directive);
     bool TryStartDoorArrival();
@@ -338,6 +339,9 @@ private:
         FAnalogPanelButton Trigger;
         FAnalogPanelButton Grip;
         FPillowHandContact CompanionContact;
+        TOptional<FVector> SocialPalm;
+        enum class ESource : uint8 { None, Palm, Grip, Aim };
+        ESource SocialSource = ESource::None;
         bool bPinchArmed = false;
         bool bPinchDown = false;
         bool bLoggedTrackedJoints = false;

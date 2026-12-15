@@ -327,6 +327,27 @@ void UPillowStarsCompanionRig::ApplyGesture(TArray<FTransform>& Pose) const
         FVector(0.25, 1.0, 0.0), Lift - 0.32 * Arc);
 }
 
+bool UPillowStarsCompanionRig::HasInvitationClearance(const FVector& WorldPoint) const
+{
+    if (TailSegments.IsEmpty()) { return true; }
+    const auto& Pose = GetComponentSpaceTransforms();
+    const FVector Target = GetComponentTransform().InverseTransformPosition(WorldPoint);
+    const double Side = Target.Y < 0.0 ? -1.0 : 1.0;
+    // Check the whole sweep of a sleeved forearm. A clear palm alone can still
+    // leave the tail between wrist and elbow. Try the other seat before moving.
+    const FVector Base = Target + FVector(4.0, -3.0 * Side, 2.5);
+    const FVector Top = Target + FVector(-10.0, -10.0 * Side, 26.0);
+    for (int32 Bone : TailSegments)
+    {
+        const int32 Parent = Parents[Bone];
+        if (!Pose.IsValidIndex(Bone) || !Pose.IsValidIndex(Parent)) { return false; }
+        FVector A, B;
+        FMath::SegmentDistToSegmentSafe(Base, Top, Pose[Bone].GetLocation(), Pose[Parent].GetLocation(), A, B);
+        if (FVector::DistSquared(A, B) < FMath::Square(16.0 + CuffClearance * 0.45)) { return false; }
+    }
+    return true;
+}
+
 void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
 {
     const FPillowCompanionActivityPose& Activity = ActivityPose;
@@ -402,39 +423,47 @@ void UPillowStarsCompanionRig::ApplyActivityPose(TArray<FTransform>& Pose) const
     const FTransform Lap = bRest ? Pose[RestArm.End] : FTransform::Identity;
     const FVector TowardSeat = Contact.GetSafeNormal2D(UE_SMALL_NUMBER, FVector(0.0, Sign, 0.0));
     const FVector TipAxis = FVector::CrossProduct(FVector::UpVector, TowardSeat);
-    RotateJoint(Pose, SpineIndex, FQuat(TipAxis, FMath::DegreesToRadians(24.0 * Lean)));
-    RotateJoint(Pose, ChestIndex, FQuat(TipAxis, FMath::DegreesToRadians(12.0 * Lean)));
-    RotateJoint(Pose, HeadIndex, FQuat(TipAxis, FMath::DegreesToRadians(-22.0 * Lean)));
+    RotateJoint(Pose, SpineIndex, FQuat(TipAxis, FMath::DegreesToRadians(16.0 * Lean)));
+    RotateJoint(Pose, ChestIndex, FQuat(TipAxis, FMath::DegreesToRadians(8.0 * Lean)));
+    RotateJoint(Pose, HeadIndex, FQuat(TipAxis, FMath::DegreesToRadians(-15.0 * Lean)));
     if (bRest && Lean > UE_KINDA_SMALL_NUMBER)
     {
-        // Let the palm slide a little along the thigh as the far shoulder rises.
-        // A rigidly pinned wrist would overextend the elbow during the deep lean.
-        const FVector Support = Lap.GetLocation() + FVector(-5.5, Sign * 6.5, 0.0) * Lean;
+        // Unload the far hand before leaning. The thigh stays under the skirt,
+        // so sliding straight across to the middle would bury the entire cuff.
+        const double Unload = FMath::SmoothStep(0.0, 0.82, Lean);
+        const double LiftToKnee = FMath::Max(2.5, 20.0 + CuffClearance * 0.77 - Lap.GetLocation().Z);
+        const FVector Support = Lap.GetLocation() + FVector(3.7, Sign * 2.8, 0.0) * Lean
+            + FVector::UpVector * (LiftToKnee * Unload + 2.2 * FMath::Sin(UE_DOUBLE_PI * Unload));
         const FVector Pole = ReachPole(Pose[RestArm.Upper].GetLocation(), Pose[RestArm.Lower].GetLocation(),
             Pose[RestArm.End].GetLocation(), Support, FVector(-0.3, -Sign, -0.4), Lean);
         SolveLimb(Pose, RestArm, Support, Pole);
         RotateJoint(Pose, RestArm.End, Lap.GetRotation() * Pose[RestArm.End].GetRotation().Inverse());
+        AimActivityHand(Pose, 1 - Side, FVector(0.86, Sign * 0.46, -0.32), FVector::UpVector, Unload);
     }
     if (Reach <= UE_KINDA_SMALL_NUMBER) { return; }
 
-    const FVector Direction(0.72, Sign * 0.69, 0.0);
-    const double PalmReach = Pose.IsValidIndex(Arm.Extension)
-        ? FMath::Clamp(FVector::Distance(Pose[Arm.End].GetLocation(), Pose[Arm.Extension].GetLocation()) * 0.68, 3.5, 5.5)
-        : 4.0;
+    // A relaxed pat leads with the finger pads, not a right-angle weight-bearing wrist.
+    const double WristHeight = 3.25 + 0.29 * CuffClearance;
     // The approach lands the first pat. Lift once for the second, then leave
     // the palm on the seat briefly before bringing the arm back over the skirt.
     const double Lift = FMath::SmoothStep(0.96, 1.21, Time) * (1.0 - FMath::SmoothStep(1.21, 1.43, Time));
     const double Drift = FMath::SmoothStep(1.04, 1.44, Time);
-    const FVector PalmGoal = Contact + FVector(0.85 * Drift, -Sign * 0.75 * Drift, 1.5 + 5.6 * Lift);
+    const FVector PalmGoal = Contact + FVector(3.4 + 0.70 * Drift, -Sign * (3.2 + 0.6 * Drift), WristHeight + 4.8 * Lift);
     const FVector Wrist = Pose[Arm.End].GetLocation();
-    const FVector Goal = FMath::Lerp(Wrist, PalmGoal - Direction * PalmReach, Reach)
-        + FVector(0.0, Sign * 3.0, 8.0) * (4.0 * Reach * (1.0 - Reach));
+    const FVector Goal = FMath::Lerp(Wrist, PalmGoal, Reach)
+        + FVector(3.0, Sign * 4.0, 6.2) * (4.0 * Reach * (1.0 - Reach));
+    // The elbow folds back, keeping the forearm diagonally above the palm.
+    // A lateral pole puts the elbow outside the hand and reverses the wrist.
     const FVector Pole = ReachPole(Pose[Arm.Upper].GetLocation(), Pose[Arm.Lower].GetLocation(), Wrist, Goal,
-        FVector(-0.17, Sign, -0.47), Reach);
+        FVector(-1.0, -0.10 * Sign, -0.30), Reach);
     SolveLimb(Pose, Arm, Goal, Pole);
     // A loose wrist lets the fingertips leave the cushion after the palm.
     const double Lag = FMath::SmoothStep(1.04, 1.19, Time) * (1.0 - FMath::SmoothStep(1.19, 1.37, Time));
-    AimActivityHand(Pose, Side, Direction - FVector::UpVector * (0.18 * Lag), FVector::UpVector, Reach);
+    const FVector Forearm = Pose[Arm.End].GetLocation() - Pose[Arm.Lower].GetLocation();
+    const FVector Along = Forearm.GetSafeNormal2D(UE_SMALL_NUMBER, FVector(0.75, 0.66 * Sign, 0.0));
+    const FVector Direction = FMath::Lerp(Along, FVector(0.76, 0.65 * Sign, 0.0), 0.34).GetSafeNormal();
+    const double Slope = (WristHeight - 0.8) / 13.5 + 0.14 * Lag + 0.34 * (1.0 - Reach);
+    AimActivityHand(Pose, Side, Direction - FVector::UpVector * Slope, FVector::UpVector, Reach);
 }
 
 void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) const

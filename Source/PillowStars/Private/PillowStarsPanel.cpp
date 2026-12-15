@@ -1563,7 +1563,9 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
                 }
                 if (Pawn->IsCompanionOn())
                 {
-                    return LOCTEXT("Talk", "点击角色，选择互动动作");
+                    return Pawn->IsCompanionLying() || Pawn->IsDrowsy()
+                        ? LOCTEXT("Talk", "点击角色，选择互动动作")
+                        : LOCTEXT("Respond", "收起面板后，面向她挥挥手，或轻轻点两下头。点击她也能互动");
                 }
                 return Pawn->HasAvatarChoices() ? LOCTEXT("PickCompanion", "选择角色后点击召唤，也可以先选床沿")
                     : LOCTEXT("SummonHint", "点击召唤，或选择床沿指定她坐的位置");
