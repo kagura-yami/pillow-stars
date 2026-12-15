@@ -19,6 +19,7 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Tests/AutomationCommon.h"
+#include "PillowStarsCaptureLighting.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsApproachCapture, "PillowCapture.Approach",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
@@ -66,15 +67,19 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
         }
 
         const bool bProfile = FParse::Param(FCommandLine::Get(), TEXT("PillowApproachProfile"));
-        constexpr int32 Width = 1024, Height = 640, Rate = 30, FrameCount = 9 * Rate;
+        const bool bBend = FParse::Param(FCommandLine::Get(), TEXT("PillowApproachBend"));
+        constexpr int32 Width = 1024, Height = 640, Rate = 30;
+        const int32 FrameCount = (bBend ? 11 : 9) * Rate;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
-        const FString Path = Directory / (FString(bProfile ? TEXT("ApproachProfile-") : TEXT("Approach-")) + Avatar);
+        const FString Prefix = bBend ? TEXT("ApproachBend") : TEXT("Approach");
+        const FString Path = Directory / (Prefix + (bProfile ? TEXT("Profile-") : TEXT("-")) + Avatar);
         FString Trace = TEXT("seconds,phase,travel_cm,yaw_deg,sit,floor_z,left_ankle_x,left_ankle_y,left_ankle_z,")
             TEXT("right_ankle_x,right_ankle_y,right_ankle_z,hips_x,hips_y,hips_z,chest_x,chest_y,chest_z,head_x,head_y,head_z,")
             TEXT("left_wrist_x,left_wrist_y,left_wrist_z,right_wrist_x,right_wrist_y,right_wrist_z,")
             TEXT("left_knee_x,left_knee_y,left_knee_z,right_knee_x,right_knee_y,right_knee_z,")
             TEXT("left_support,left_slip_cm,right_support,right_slip_cm,bed_z");
+        if (bBend) { Trace += TEXT(",route_x,route_y,speed_cm_s"); }
         FPillowStarsClothTrace Cloth(*Rig);
         if (!TestTrue(TEXT("Recorded approach bind transforms"), Cloth.Begin(Trace, Path, FrameCount))) { return true; }
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
@@ -89,27 +94,49 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
         const FPillowStarsBedOccluder Bed{Ground + FVector(0, 0, 26.5), FVector::ForwardVector, FVector(100, 68.5, 26.5)};
         FVector Stand = FPillowStarsEntrancePath::BedsideStand(Seat, Facing, {}, 1.0);
         Stand.Z = Ground.Z;
-        const FVector Start = Stand - FVector(218, 0, 0);
+        const FVector Start = bBend ? Ground + FVector(-147, 7, 0) : Stand - FVector(218, 0, 0);
         Pawn->ClearCompanion();
         Pawn->SetCompanionPlacement(Seat, Facing, &Bed, &Mattress, nullptr);
         auto& Arrival = Pawn->DoorArrival;
         using EPhase = APillowStarsPawn::FDoorArrival::EPhase;
-        Arrival.Path.Points = {Start, Stand};
-        Arrival.Path.Length = FVector::Distance(Start, Stand);
+        if (bBend)
+        {
+            // Resume from the latch stance. The calibrated hall runs down
+            // one side of the bed and the seat is past its near corner.
+            FPillowStarsDoorway Door{FVector::ZeroVector, -FVector::RightVector, 92.0, 210.0, false,
+                Ground + FVector(-147, -105, 0)};
+            Door.Threshold = Start - PillowStarsDoorway::ClosingStand(Door, 1.0);
+            if (!TestTrue(TEXT("Build the approach around the mattress from the doorway"),
+                Arrival.Path.Build(Door, Stand, MakeArrayView(&Bed, 1), 1.0))) { return true; }
+            Arrival.Travel = Arrival.WalkStartTravel = Arrival.Path.ThresholdDistance;
+            Arrival.FloorPose = FTransform(Door.Inward.Rotation(), Start);
+        }
+        else
+        {
+            Arrival.Path.Points = {Start, Stand};
+            Arrival.Path.Length = FVector::Distance(Start, Stand);
+            Arrival.FloorPose = FTransform(Start);
+        }
         Arrival.Seat = Pawn->CurrentSeatedPose;
-        Arrival.FloorPose = FTransform(Start);
         Arrival.Phase = EPhase::Walk;
         if (!TestTrue(TEXT("Begin a walk from room level"), Pawn->Companion->BeginDoorEntrance(Arrival.FloorPose, Bed))) { return true; }
         Pawn->bCompanion = true;
-        const FVector Focus = Stand + (bProfile ? FVector(-26, 10, 80) : FVector(-107, 0, 80));
-        const FVector Eye = Focus + (bProfile ? FVector(310, -123, 45) : FVector(65, -320, 42));
+        const FVector Focus = bBend ? Ground + FVector(-70, -60, 80)
+            : Stand + (bProfile ? FVector(-26, 10, 80) : FVector(-107, 0, 80));
+        const FVector Eye = bBend ? Ground + (bProfile ? FVector(308, -164, 136) : FVector(80, -390, 199))
+            : Focus + (bProfile ? FVector(310, -123, 45) : FVector(65, -320, 42));
         auto* Capture = NewObject<USceneCaptureComponent2D>(Pawn);
         Capture->bCaptureEveryFrame = false;
         Capture->bCaptureOnMovement = false;
         Capture->CaptureSource = SCS_FinalColorLDR;
         Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
         Capture->ShowOnlyComponent(Rig);
-        Capture->ShowFlags.SetSeparateTranslucency(false);
+        for (USceneComponent* Child : Rig->GetAttachChildren())
+        {
+            if (auto* Shadow = Cast<UStaticMeshComponent>(Child)) { Capture->ShowOnlyComponent(Shadow); }
+        }
+        if (!TestTrue(TEXT("Approach materials ready"), PreparePillowCaptureLighting(Rig))) { return true; }
+        Capture->ShowFlags.SetSeparateTranslucency(true);
         Capture->ShowFlags.SetMotionBlur(false);
         Capture->TextureTarget = NewObject<UTextureRenderTarget2D>(Capture);
         Capture->TextureTarget->InitCustomFormat(Width, Height, PF_B8G8R8A8, false);
@@ -139,6 +166,7 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
         Flags.SetLinearToGamma(false);
         TArray<FColor> Pixels;
         bool bSawTurn = false, bSawSit = false, bInFrame = true;
+        bool bSlowedInBend = false, bResumed = false, bClearOfBed = true;
         int32 StableFrames = 0;
         int32 Contacts[2]{};
         double StandingHip = 0, FinalHip = 0, WorstPlant = 0;
@@ -193,6 +221,19 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
                 Trace += FString::Printf(TEXT(",%.4f,%.3f"), Weight, Slip);
             }
             Trace += FString::Printf(TEXT(",%.3f"), Seat.Z);
+            if (bBend)
+            {
+                const FVector Root = Arrival.FloorPose.GetLocation() - Ground;
+                Trace += FString::Printf(TEXT(",%.3f,%.3f,%.3f"), Root.X, Root.Y, Arrival.Speed);
+                if (bWalk)
+                {
+                    const double Yaw = Arrival.FloorPose.Rotator().Yaw;
+                    bSlowedInBend |= Yaw > -65.0 && Yaw < -25.0 && Arrival.Speed < 78.0;
+                    bResumed |= bSlowedInBend && Yaw > -10.0 && Arrival.Speed > 80.0;
+                    bClearOfBed &= FMath::Abs(Root.X) >= Bed.HalfExtents.X + 18.0
+                        || FMath::Abs(Root.Y) >= Bed.HalfExtents.Y + 18.0;
+                }
+            }
             Cloth.AppendFrame(Trace);
             Capture->CaptureScene();
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
@@ -209,6 +250,11 @@ bool FPillowStarsApproachCapture::RunTest(const FString& Parameters)
         TestTrue(TEXT("Every approach frame and bone sample was recorded"), Frames->Close() && bComplete
             && FFileHelper::SaveStringToFile(Trace, *(Path + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
         TestTrue(TEXT("The tracked joints stay inside the fixed camera frustum"), bInFrame);
+        if (bBend)
+        {
+            TestTrue(TEXT("Slow down around the bed and regain speed on the straight"), bSlowedInBend && bResumed);
+            TestTrue(TEXT("Keep the planned body clearance throughout the turn"), bClearOfBed);
+        }
         TestTrue(FString::Printf(TEXT("Both feet take support during the approach (maximum anchor error %.2f cm)"), WorstPlant),
             Contacts[0] > 2 && Contacts[1] > 2 && WorstPlant < 3.0);
         TestTrue(TEXT("Walk, turn, sit and hold on the original mattress anchor"), bSawTurn && bSawSit && StableFrames >= Rate

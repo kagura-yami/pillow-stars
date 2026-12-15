@@ -122,6 +122,7 @@ protected:
 private:
     friend struct FPillowStarsPanelTestAccess;
     friend class FPillowStarsApproachCapture;
+    friend class FPillowStarsCompositionCapture;
 
     enum class ESummonRequest : uint8 { None, Bedside, Doorway };
 
@@ -344,6 +345,7 @@ private:
     double GrabDistance = 0.0;
     double GrabDepthOffset = 0.0;
     FTransform PanelViewFrame = FTransform::Identity;
+    bool bPanelFollowing = false;
     bool bPanelMoved = false;
     bool bMouseDown = false;
     bool bDeviceXR = false;

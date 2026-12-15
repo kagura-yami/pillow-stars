@@ -86,7 +86,9 @@
 | 与陪伴互动 | 在头显里开启手部追踪。用手掌或指尖轻抚头顶、脸颊，或用食指轻戳头部、胸前 |  |
 | 结束 | 面板「晚安」，或按住 B／Y 约一秒 | Esc |
 
-面板默认随视角平滑转向，保留拖动后的相对位置和大小。按住按钮、滑块或拖动面板时，面板暂停跟随。下方可切换「今晚」「场景」「声音」「陪伴」。点「定时」可选择 5、10、15、20、30 分钟或「不定时」。选择时长会从当前时刻重新计时，点「返回」保留原设置。Windows 的 6 键仍在 15 分钟、30 分钟和不定时之间循环。
+面板默认出现在视线稍下方，距离约 1.45 米。按默认位置呼出或回中时，面板会优先避开角色的脸和胸口，空间够时也会让开放在膝上的手。角色走动时面板不会追着换边。开启跟随时，轻微晃头不会拖走按钮，明显转头后才平滑跟上，侧躺时会调整文字朝向。手动拖动后会保留相对位置和大小。按住按钮、滑块或拖动面板时暂停跟随。
+
+面板下方可切换「今晚」「场景」「声音」「陪伴」。点「定时」可选择 5、10、15、20、30 分钟或「不定时」。选择时长会从当前时刻重新计时，点「返回」保留原设置。Windows 的 6 键仍在 15 分钟、30 分钟和不定时之间循环。
 
 只有一个角色时，陪伴页显示角色名称。安装多个模型后可直接切换。点「召唤」后，如果正在读取房间，可以点「取消召唤」或切到其他页。手动选位也会取消等待中的召唤。没有可用床位时，从床外指向床沿，调好高度，看到「点击确认位置」后再短按扳机或捏合。离开陪伴页会放弃未完成的选位和测量，保留已确认的床位。
 
@@ -205,6 +207,10 @@ gh release view "v$Version" --json url,isDraft,assets
 更新录制音效时，运行 `python Scripts/PrepareSoundPack.py "音效.zip 的完整路径"`，然后用同样的编辑器参数执行 `Scripts/ImportSoundPack.py`。原始录音由本地 ZIP 提供，工程使用裁剪、混音和淡入淡出处理后的音效。
 
 编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙坐姿和躺姿的睁眼、合眼版本。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
+
+角色共用[受光材质](Scripts/ImportCompanion.py)，月夜和雨夜偏冷，萤火和余烬偏暖。移动端用世界空间法线计算明暗，在脚底、坐骨和躺下时的上身下方投射[局部软影](Source/PillowStars/Private/PillowStarsCompanionLighting.cpp)。阴影根据鞋跟和前掌的离地高度、躯干姿态、床面边界与遮挡收放。没有可靠的接触面时不画对应阴影。这里没有采集真实房间的光源。用上述 UE 命令行参数调用 `RefreshCompanionLighting.py` 可以只更新这两个材质。
+
+转角处优先沿相切圆弧行走，遇到障碍物会缩小半径再检查。弯前根据半径减速，走完弧线再恢复步速。玩家挡在前方时角色先放慢，距离够了再走。用 `Scripts/CaptureApproach.ps1 -Bend` 录制绕过床角、转身和落座的 11 秒回放，CSV 中的 `route_x`、`route_y` 记录地面轨迹，`speed_cm_s` 记录步速。用 `Scripts/CaptureComposition.ps1` 检查菜单布局、角色明暗和床面阴影。两个脚本都在桌面离屏运行，结果存入 `Saved/DesktopReports`。
 
 更新骨骼动画时，用 `blender -b --python Scripts/BakeCompanionMotion.py -- <VRM路径> Saved/VRMCompanion/Motion` 导出共享骨架和三段动画，然后用相同的 UE 命令行参数执行 `ImportCompanionMotion.py`。导入脚本检查材质、单位、朝向和片段接点。
 

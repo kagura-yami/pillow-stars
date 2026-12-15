@@ -171,16 +171,63 @@ def create_material(default_texture):
     pixel = node(material, unreal.MaterialExpressionScreenPosition, -620, 520)
     normal = node(material, unreal.MaterialExpressionPixelNormalWS, -620, 640)
 
-    emissive = shader(material, """float light = 0.32 + 0.16 * saturate(dot(Normal, normalize(float3(0.55,-0.24,0.80))));
+    warmth = node(material, unreal.MaterialExpressionScalarParameter, -620, -340,
+                  parameter_name="CompanionWarmth", default_value=0.0)
+    camera = node(material, unreal.MaterialExpressionCameraVectorWS, -620, -490)
+    # A broad, room-fixed key with sky fill and a small amount of reflected light.
+    # Keep the silhouette tint proportional to the albedo: no glowing black hair or lashes.
+    emissive = shader(material, """
+float up = saturate(0.5 + 0.5 * Normal.z);
+float key = saturate(0.30 + 0.70 * dot(Normal, float3(0.793,-0.316,0.521)));
+float edge = 1.0 - saturate(abs(dot(Normal, ToEye)));
+float3 sky = lerp(float3(0.181,0.157,0.161), float3(0.27,0.307,0.362), up);
+float3 keyColor = float3(1.02,0.986,0.948) + Warmth * float3(0.21,-0.037,-0.27);
+float3 bounce = float3(0.042,0.031,0.025) * saturate(-Normal.z);
+float3 light = sky + bounce + keyColor * (0.222 * key + 0.078 * edge * edge * up);
 return Base * Tint.rgb * light * lerp(0.68,1.0,Fade);""",
                       unreal.CustomMaterialOutputType.CMOT_FLOAT3,
-                      ((base, "RGB", "Base"), (tint, "", "Tint"), (fade, "", "Fade"), (normal, "", "Normal")), 0)
+                      ((base, "RGB", "Base"), (tint, "", "Tint"), (fade, "", "Fade"), (normal, "", "Normal"),
+                       (camera, "", "ToEye"), (warmth, "", "Warmth")), 0)
     mask = shader(material, OCCLUSION_HLSL + """float threshold = frac(dot(floor(Pixel.xy), float2(0.754877666,0.569840296)));
 return (Opacity >= Cutoff && Fade > threshold) ? 1.0 : 0.0;""",
                   unreal.CustomMaterialOutputType.CMOT_FLOAT1,
                   ((base, "A", "Opacity"), (fade, "", "Fade"), (cutoff, "", "Cutoff"),
                    (pixel, "PixelPosition", "Pixel")) + room_occlusion(material), 260)
     return save_surfaces(material, emissive, mask)
+
+
+def create_contact_material():
+    material = get_asset("M_CompanionContact", unreal.Material, unreal.MaterialFactoryNew())
+    material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    material.set_editor_property("two_sided", False)
+    material.set_editor_property("float_precision_mode",
+                                 unreal.MaterialFloatPrecisionMode.MFPM_FULL_MATERIAL_EXPRESSION_ONLY)
+    GRAPH.delete_all_material_expressions(material)
+    uv = node(material, unreal.MaterialExpressionTextureCoordinate, -620, 0)
+    density = node(material, unreal.MaterialExpressionScalarParameter, -620, 190,
+                   parameter_name="ContactDensity", default_value=0.0, use_custom_primitive_data=True,
+                   primitive_data_index=0)
+    # The opaque bed is a real-world proxy, not in the depth buffer. Keep
+    # the projected footprints behind it and feather the mattress edges.
+    opacity = shader(material, OCCLUSION_HLSL + """
+float2 delta = UV * 2.0 - 1.0;
+float r2 = dot(delta, delta);
+float weight = saturate(1.0 - r2);
+float3 p = BedEyeOffset + EyeToFragment;
+if (BedEnabled > 0.5 && p.z >= BedHalfExtents.z)
+{
+    float2 local = float2(dot(p.xy, BedOutward.xy), dot(p.xy, float2(-BedOutward.y, BedOutward.x)));
+    float2 margin = BedHalfExtents.xy - abs(local);
+    weight *= saturate(min(margin.x, margin.y) * 0.6);
+}
+return Density * weight * weight * (0.52 + 0.48 * saturate(1.0 - 3.0 * r2));
+""", unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                     ((uv, "", "UV"), (density, "", "Density")) + room_occlusion(material), 0)
+    if not GRAPH.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY):
+        raise RuntimeError("Could not connect contact opacity")
+    GRAPH.recompile_material(material)
+    save(material)
 
 
 def create_book_material():
@@ -236,6 +283,7 @@ def import_mesh(name, surfaces):
 def main():
     manifest = json.loads((MEDIA / "materials.json").read_text(encoding="utf-8"))
     surfaces = assign_surfaces(manifest)
+    create_contact_material()
     create_book_material()
     for name in ("SeatedOpen", "SeatedClosed", "LyingOpen", "LyingClosed"):
         import_mesh(name, surfaces)

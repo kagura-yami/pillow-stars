@@ -1021,6 +1021,7 @@ void UPillowStarsCompanionRig::FinalizeBoneTransform()
         ApplyBodyCollision(Pose);
         ApplyPillowSupport(Pose);
         ApplyGarment(Pose, bAdvanceGarment);
+        ProjectContacts(Pose);
     }
     Super::FinalizeBoneTransform();
 }
@@ -1181,6 +1182,12 @@ void UPillowStarsCompanion::BuildMotionRig()
     MotionRig->SetVisibility(false);
     MotionRig->RegisterComponent();
     MotionRig->SetComponentTickEnabled(false);
+    if (auto* Shadow = LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/PillowStars/Companion/M_CompanionContact.M_CompanionContact")))
+    {
+        ContactMaterial = UMaterialInstanceDynamic::Create(Shadow, this);
+        MotionRig->BuildContactShadows(ContactMaterial);
+    }
     ActivityProps = NewObject<UPillowStarsCompanionProps>(GetOwner());
     ActivityProps->SetupAttachment(AuthoredPivot);
     ActivityProps->RegisterComponent();
@@ -1778,7 +1785,7 @@ void UPillowStarsCompanion::UpdateBedOcclusion(bool bGeometryChanged)
     }
     bAppliedBedOcclusion = bMaskBed;
     bAppliedPillowOcclusion = bMaskPillow;
-    for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+    const auto UpdateMask = [&](UMaterialInstanceDynamic* Material)
     {
         Material->SetScalarParameterValue(BedEnabled, bMaskBed ? 1.0f : 0.0f);
         Material->SetScalarParameterValue(PillowEnabled, bMaskPillow ? 1.0f : 0.0f);
@@ -1795,7 +1802,9 @@ void UPillowStarsCompanion::UpdateBedOcclusion(bool bGeometryChanged)
             Material->SetVectorParameterValue(PillowHalfExtents, FLinearColor(PillowOccluder.HalfExtents));
             Material->SetVectorParameterValue(PillowUp, FLinearColor(PillowOccluder.Up));
         }
-    }
+    };
+    for (UMaterialInstanceDynamic* Material : AuthoredMaterials) { UpdateMask(Material); }
+    if (ContactMaterial) { UpdateMask(ContactMaterial); }
     if (ActivityProps)
     {
         ActivityProps->SetBedOccluders(BedOccluder, PillowOccluder, bEnabled);
@@ -2011,13 +2020,14 @@ void UPillowStarsCompanion::SetRoomBrightness(float Brightness)
 
 void UPillowStarsCompanion::ApplyRoomLighting()
 {
-    // The model is unlit. Attenuate its linear surface color with the room control.
+    // Exposure belongs to room transmission. A scene change only tints the key.
     const float Gain = FMath::Lerp(0.075f, 0.90f, FMath::Pow(RoomBrightness, 1.75f));
     if (UsesAuthoredModel())
     {
         const FHashedMaterialParameterInfo TintParameter(CompanionTint);
         for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
         {
+            Material->SetScalarParameterValue(TEXT("CompanionWarmth"), LightWarmth);
             FLinearColor BaseTint;
             if (Material->Parent && Material->Parent->GetVectorParameterValue(TintParameter, BaseTint))
             {
@@ -2084,6 +2094,17 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         return;
     }
 
+    if (LightWarmth != TargetWarmth)
+    {
+        // Limit traffic to the active material instances during a short scene change.
+        LightWarmth = bViewRenderable ? FMath::FInterpConstantTo(LightWarmth, TargetWarmth,
+            FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), 2.0f) : TargetWarmth;
+        static const FName Warmth(TEXT("CompanionWarmth"));
+        for (UMaterialInstanceDynamic* Material : AuthoredMaterials)
+        {
+            Material->SetScalarParameterValue(Warmth, LightWarmth);
+        }
+    }
     const bool bWasTracked = bViewerTracked;
     bViewerTracked = bViewValid && !ViewOrigin.ContainsNaN();
 #if !UE_BUILD_SHIPPING
@@ -2245,6 +2266,7 @@ void UPillowStarsCompanion::UpdateVisibility()
         if (MotionRig)
         {
             MotionRig->SetVisibility(bShowFigure);
+            MotionRig->SetContactVisibility(Opacity * FMath::Lerp(0.24f, 1.0f, RoomBrightness));
             const bool bAnimate = bShowFigure && bViewerTracked;
             if (MotionRig->IsComponentTickEnabled() != bAnimate)
             {

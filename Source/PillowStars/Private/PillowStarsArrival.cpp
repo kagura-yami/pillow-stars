@@ -182,7 +182,9 @@ bool APillowStarsPawn::TryStartDoorArrival()
     }
 
     TArray<FPillowStarsBedOccluder> Obstacles = SceneScan->GetObstacles();
-    if (bSimulatorSeat && Bed.IsValid())
+    // A manually confirmed mattress may not be in the latest room scan.
+    if (Bed.IsValid() && !Obstacles.ContainsByPredicate([&Bed](const FPillowStarsBedOccluder& Box)
+        { return Box.Center.Equals(Bed.Center) && Box.HalfExtents.Equals(Bed.HalfExtents) && Box.Outward.Equals(Bed.Outward); }))
     {
         Obstacles.Add(Bed);
     }
@@ -204,7 +206,7 @@ bool APillowStarsPawn::TryStartDoorArrival()
     if (bHasSeat)
     {
         // Try every door to the bed before accepting an entrance that ends just inside the room.
-        bHasSeat = FindRoute(FPillowStarsEntrancePath::BedsideStand(Seat, Facing, Platform, Unit));
+        bHasSeat = FindRoute(FPillowStarsEntrancePath::BedsideStand(Seat, Facing, Platform.IsValid() ? Platform : Bed, Unit));
     }
     if (!bHasSeat && !FindRoute({}))
     {
@@ -403,10 +405,16 @@ void APillowStarsPawn::AdvanceDoorArrival(float DeltaSeconds, const FVector& Vie
         FVector Facing = Arrival.FloorPose.GetUnitAxis(EAxis::X);
         const FVector LookAhead = Arrival.Path.Sample(FMath::Min(Arrival.Travel + 34.0 * Unit, StopAt), Facing);
         const FVector Look = (LookAhead - Arrival.FloorPose.GetLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, Facing);
-        const double BendAngle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Look | Facing, -1.0, 1.0)));
-        const double CornerSpeed = FMath::Lerp(WalkSpeed, 22.0, FMath::SmoothStep(12.0, 50.0, BendAngle));
+        const double CornerSpeed = Arrival.Path.CornerSpeed(Arrival.Travel, Unit, WalkSpeed, WalkAcceleration * 0.8);
         const double BrakingSpeed = PillowMotion::BrakingSpeed(Remaining / Unit, WalkSpeed);
-        const double WishSpeed = FMath::Min(CornerSpeed, BrakingSpeed);
+        // Slow down ahead of a stationary viewer. Retain the final step sweep
+        // below for a person moving suddenly into the route.
+        const double Horizon = FMath::Min(Remaining, 40.0 * Unit);
+        const double Gap = Arrival.Path.ViewerDistance(Arrival.Travel, Horizon, Viewer,
+            PillowStarsDoorway::ArrivalViewerClearanceCm * Unit);
+        const double YieldSpeed = Gap < Horizon
+            ? FMath::Sqrt(2.0 * WalkAcceleration * 0.72 * FMath::Max(0.0, Gap / Unit - 1.0)) : WalkSpeed;
+        const double WishSpeed = FMath::Min3(CornerSpeed, BrakingSpeed, YieldSpeed);
         Arrival.Speed = FMath::FInterpConstantTo(Arrival.Speed, WishSpeed, Step, WalkAcceleration);
 
         const double NextTravel = FMath::Min(Arrival.Travel + Arrival.Speed * Unit * Step, StopAt);

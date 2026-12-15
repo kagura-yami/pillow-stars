@@ -10,6 +10,7 @@
 #include "PillowStarsBreathGuide.h"
 #include "PillowStarsOS6Reality.h"
 #include "PillowStarsPanel.h"
+#include "PillowStarsPanelPlacement.h"
 #include "PillowStarsPassthrough.h"
 #include "PillowStarsScannedBedPlacement.h"
 #include "PillowStarsSceneScan.h"
@@ -54,8 +55,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogPillowPanel, Log, All);
 
 namespace
 {
-constexpr float ControlDistance = 145.0f;
-constexpr float PanelFollowSpeed = 18.0f;
 constexpr double GoodnightFadeSeconds = 5.0;
 constexpr double PanelShortcutHoldSeconds = 0.85;
 constexpr double MiniPanelTimeout = 8.0;
@@ -70,12 +69,6 @@ const FName TintParameter(TEXT("Tint"));
 const FLinearColor PointerTargetTint(FColor::FromHex(TEXT("F0D5B5")));
 const FLinearColor PointerIdleTint(FColor::FromHex(TEXT("C7C8CA")));
 constexpr double ControllerReleaseGrace = 0.045;
-
-FTransform UprightPanelView(const FVector& Location, const FQuat& Orientation)
-{
-    const FRotator ViewRotation = Orientation.Rotator();
-    return FTransform(FRotator(FMath::ClampAngle(ViewRotation.Pitch, -80.0f, 80.0f), ViewRotation.Yaw, 0.0f), Location);
-}
 
 struct FLocalAvatar
 {
@@ -1033,7 +1026,8 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
                 MinimumPanelScale, MaximumPanelScale);
             Panel->SetRelativeScale3D(FVector(Scale));
         }
-        const FQuat DesiredRotation = (DesiredLocation - ViewLocation).Rotation().Quaternion();
+        const FQuat DesiredRotation = PillowPanelPlacement::FaceEye(
+            PillowPanelPlacement::ViewFrame(ViewLocation, View->GetComponentQuat()).GetRotation(), DesiredLocation - ViewLocation);
         const float Blend = 1.0f - FMath::Exp(-25.0f * DeltaSeconds);
         const FQuat Rotation = FQuat::Slerp(CurrentRotation, DesiredRotation, Blend);
         const FVector Position = FMath::Lerp(Controls->GetComponentLocation(), DesiredLocation, Blend);
@@ -1097,7 +1091,7 @@ void APillowStarsPawn::DrawPointer(const FVector& Origin, const FVector& Directi
     const FVector Eye = View->GetComponentLocation();
     const FVector TowardView = (Eye - End).GetSafeNormal();
     const double Distance = FVector::Distance(Eye, End);
-    DotScale *= FMath::Min(1.0, Distance / ControlDistance);
+    DotScale *= FMath::Min(1.0, Distance / PillowPanelPlacement::Distance);
     PointerDot->SetWorldTransform(FTransform(FQuat::Identity, End + TowardView * FMath::Min(0.9, Distance * 0.02), FVector(DotScale)));
     if (bPointerHighlighted != bTargeted)
     {
@@ -1329,9 +1323,22 @@ void APillowStarsPawn::BuildSky()
 
 void APillowStarsPawn::PositionControls()
 {
-    PanelViewFrame = UprightPanelView(View->GetComponentLocation(), View->GetComponentQuat());
-    Controls->SetWorldLocationAndRotation(
-        PanelViewFrame.TransformPosition(FVector(ControlDistance, 0, -16)), PanelViewFrame.GetRotation());
+    PanelViewFrame = PillowPanelPlacement::ViewFrame(View->GetComponentLocation(), View->GetComponentQuat());
+    bPanelFollowing = false;
+    FVector Head = PanelViewFrame.GetLocation();
+    FVector Chest = Head;
+    TOptional<FVector> Lap;
+    if (bCompanion && !Companion->GetHandContactTargets(Head, Chest))
+    {
+        Companion->GetActionAnchor(Head);
+    }
+    else if (bCompanion && !Companion->IsStanding() && !Companion->IsLyingDown())
+    {
+        Lap = Companion->GetComponentTransform().TransformPosition(FVector(25.0, 0.0, 10.0));
+    }
+    const FTransform Placement = PillowPanelPlacement::Open(PanelViewFrame, Panel->GetRelativeScale3D().X,
+        Head, Chest, bDeviceXR || View->FieldOfView >= 90.0f, Lap);
+    Controls->SetWorldLocationAndRotation(Placement.GetLocation(), Placement.GetRotation());
 }
 
 void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orientation, float DeltaSeconds)
@@ -1340,24 +1347,23 @@ void APillowStarsPawn::FollowPanelView(const FVector& Viewer, const FQuat& Orien
     {
         return;
     }
-    const FTransform Target = UprightPanelView(Viewer, Orientation);
+    if (!Panel->IsVisible() && !bPanelMoved) { return; }
+    const FTransform Target = PillowPanelPlacement::ViewFrame(Viewer, Orientation);
     if (bDragging)
     {
         // The grab owns the world pose. Use the latest view as the reference when the hand lets go.
         PanelViewFrame = Target;
+        bPanelFollowing = false;
         return;
     }
-    if (bPanelPressActive || (!Panel->IsVisible() && !bPanelMoved) || PanelViewFrame.Equals(Target, 1.0e-5))
+    if (bPanelPressActive || bCompanionPressActive)
     {
         return;
     }
 
-    const float Blend = 1.0f - FMath::Exp(-PanelFollowSpeed * FMath::Min(DeltaSeconds, 0.1f));
-    const FRotator From = PanelViewFrame.Rotator();
-    const FRotator To = Target.Rotator();
-    const double Yaw = From.Yaw + FMath::FindDeltaAngleDegrees(From.Yaw, To.Yaw) * Blend;
-    const FRotator Rotation(FMath::Lerp(From.Pitch, To.Pitch, Blend), Yaw, 0.0);
-    const FTransform Followed(Rotation, FMath::Lerp(PanelViewFrame.GetLocation(), Viewer, Blend));
+    const FTransform Followed = PillowPanelPlacement::Follow(PanelViewFrame, Target, DeltaSeconds, bPanelFollowing,
+        HoveredControl != EPillowControl::None);
+    if (Followed.Equals(PanelViewFrame, 1.0e-7)) { return; }
     const FTransform Offset = Controls->GetComponentTransform().GetRelativeTransform(PanelViewFrame);
     const FTransform Placement = Offset * Followed;
     Controls->SetWorldLocationAndRotation(Placement.GetLocation(), Placement.GetRotation());
@@ -1386,6 +1392,9 @@ void APillowStarsPawn::SynchronizeMode()
 
 void APillowStarsPawn::SyncSkyVisibility()
 {
+    // Keep the room exposure and the sky intensity slider independent.
+    Companion->SetLightWarmth(Scene == EPillowScene::Embers ? 1.0f : Scene == EPillowScene::Fireflies ? 0.46f :
+        Scene == EPillowScene::Moon ? -0.88f : Scene == EPillowScene::Rain ? -0.42f : 0.0f);
     const bool bLit = SkyBrightness > 0.0f;
     Sky->SetSkyVisibility(bLit && IsStarMode(), bConstellations);
     Atmosphere->Show(bLit && Scene == EPillowScene::Rain, bLit && Scene == EPillowScene::Moon,

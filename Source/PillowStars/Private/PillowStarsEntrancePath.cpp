@@ -87,65 +87,93 @@ bool FPillowStarsEntrancePath::Build(const FPillowStarsDoorway& Door, const TOpt
         }
         return true;
     };
-    const auto Finish = [this, &Door, &ClosingPosition, &ClearSegment, &OnRoomSide, UnitsPerCentimeter]()
+    const auto Finish = [this, &Door, &ClosingPosition, &ClearSegment, &OnRoomSide, &OnFloor, UnitsPerCentimeter]()
     {
+        // The stock bedroom's wall is part of passthrough, not a scanned
+        // obstacle. Keep shoulder room at its mouth. Adjust the control point
+        // before fitting either adjacent arc, leaving the surveyed point intact.
+        TArray<FVector, TInlineAllocator<8>> Controls(Points);
+        constexpr int32 Hall = 3; // Start, inside threshold, closing stance, hall mouth.
+        const bool bHasHallTurn = Door.RoomApproach && Controls.IsValidIndex(Hall + 1)
+            && Controls[Hall].Equals(OnFloor(*Door.RoomApproach));
+        if (Door.bArched && bHasHallTurn)
+        {
+            const FVector Forward = (Controls[Hall] - Controls[Hall - 1]).GetSafeNormal();
+            const double Lead = 12.0 * UnitsPerCentimeter;
+            const FVector Exit = Controls[Hall] + Forward * Lead;
+            const FVector Out = Controls[Hall + 1] - Controls[Hall];
+            // Never overshoot the next turn or send a straight walk on a detour.
+            if ((Out | Forward) >= Lead && FMath::Abs(Out | Door.Right()) > Door.Width * 0.5
+                && ClearSegment(Controls[Hall], Exit) && ClearSegment(Exit, Controls[Hall + 1]))
+            {
+                Controls[Hall] = Exit;
+            }
+        }
         WalkingPoints = {Points[0]};
+        const auto Append = [this](const FVector& Point)
+        {
+            Length += FVector::Distance(WalkingPoints.Last(), Point);
+            WalkingPoints.Add(Point);
+        };
         for (int32 Index = 1; Index + 1 < Points.Num(); ++Index)
         {
-            FVector Corner = Points[Index];
+            const FVector Corner = Controls[Index];
             if (Corner.Equals(ClosingPosition))
             {
-                WalkingPoints.Add(Corner);
+                Append(Corner);
+                ThresholdDistance = Length;
                 continue;
             }
-            const bool bHallwayEnd = Door.RoomApproach.IsSet() && FVector::DistSquared2D(Corner, *Door.RoomApproach) < 1.0;
-            if (bHallwayEnd)
+
+            // A circular fillet keeps the turn rate constant through the bend.
+            // Keep each tangent inside its own half of the adjoining segment.
+            const FVector Incoming = Corner - Controls[Index - 1];
+            const FVector Outgoing = Controls[Index + 1] - Corner;
+            const FVector In = Incoming.GetSafeNormal();
+            const FVector Out = Outgoing.GetSafeNormal();
+            const double Cos = FMath::Clamp(In | Out, -1.0, 1.0);
+            const double Turn = FMath::Acos(Cos);
+            const FVector Side = (Out - In * Cos).GetSafeNormal();
+            const bool bHallwayEnd = bHasHallTurn && Index == Hall;
+            // Even with no wall mesh, don't start cutting across the hall until
+            // the character can pass through its mouth with shoulder clearance.
+            const double MaxTrim = bHallwayEnd ? FMath::Min(Door.Width * 0.50, 52.0 * UnitsPerCentimeter)
+                                               : 68.0 * UnitsPerCentimeter;
+            double Trim = FMath::Min3(MaxTrim, Incoming.Size() * 0.45, Outgoing.Size() * 0.45);
+            bool bRounded = false;
+            const int32 Chords = FMath::Max(4, FMath::CeilToInt32(FMath::RadiansToDegrees(Turn) / 5.0));
+            // Try a smaller radius before falling back to the safe visibility vertex.
+            for (; Trim > 2.0 * UnitsPerCentimeter && Cos < 0.9999 && !Side.IsNearlyZero(); Trim *= 0.65)
             {
-                // Enter the room a little farther before easing around the doorway's inside wall.
-                const FVector LaterCorner = Corner + (Corner - Points[Index - 1]).GetSafeNormal() * (12.0 * UnitsPerCentimeter);
-                if (ClearSegment(Corner, LaterCorner) && ClearSegment(LaterCorner, Points[Index + 1]))
+                const double Radius = Trim / FMath::Tan(Turn * 0.5);
+                const FVector ArcStart = Corner - In * Trim;
+                const FVector ArcEnd = Corner + Out * Trim;
+                TArray<FVector, TInlineAllocator<37>> Arc{ArcStart};
+                bool bClear = OnRoomSide(ArcStart) && ClearSegment(WalkingPoints.Last(), ArcStart);
+                for (int32 Chord = 1; bClear && Chord <= Chords; ++Chord)
                 {
-                    Corner = LaterCorner;
+                    const double Theta = Turn * Chord / Chords;
+                    const FVector Point = Chord == Chords ? ArcEnd : ArcStart
+                        + (In * FMath::Sin(Theta) + Side * (1.0 - FMath::Cos(Theta))) * Radius;
+                    bClear = OnRoomSide(Point) && ClearSegment(Arc.Last(), Point);
+                    Arc.Add(Point);
                 }
+                if (!bClear || !ClearSegment(ArcEnd, Controls[Index + 1])) { continue; }
+                Append(ArcStart);
+                const double Begin = Length;
+                for (int32 Chord = 1; Chord <= Chords; ++Chord) { Append(Arc[Chord]); }
+                Bends.Add(FBend{Begin, Length, Radius / UnitsPerCentimeter});
+                bRounded = true;
+                break;
             }
-            const FVector Incoming = Corner - Points[Index - 1];
-            const FVector Outgoing = Points[Index + 1] - Corner;
-            const double Radius = FMath::Min3((bHallwayEnd ? 28.0 : 42.0) * UnitsPerCentimeter,
-                Incoming.Size() * 0.32, Outgoing.Size() * 0.32);
-            const FVector Start = Corner - Incoming.GetSafeNormal() * Radius;
-            const FVector End = Corner + Outgoing.GetSafeNormal() * Radius;
-            TArray<FVector, TInlineAllocator<9>> Arc{Start};
-            bool bClear = Radius > 3.0 * UnitsPerCentimeter && ClearSegment(WalkingPoints.Last(), Start);
-            for (int32 SampleIndex = 1; bClear && SampleIndex <= 8; ++SampleIndex)
+            if (!bRounded)
             {
-                const double T = static_cast<double>(SampleIndex) / 8.0;
-                const FVector Point = FMath::Lerp(FMath::Lerp(Start, Corner, T), FMath::Lerp(Corner, End, T), T);
-                bClear = OnRoomSide(Point) && ClearSegment(Arc.Last(), Point);
-                Arc.Add(Point);
-            }
-            bClear = bClear && ClearSegment(End, Points[Index + 1]);
-            if (bClear)
-            {
-                WalkingPoints.Append(Arc);
-            }
-            else
-            {
-                WalkingPoints.Add(Points[Index]);
+                Append(Corner);
+                if (Cos < 0.98) { Bends.Add(FBend{Length, Length, 0.0}); }
             }
         }
-        if (Points.Num() > 2)
-        {
-            WalkingPoints.Add(Points.Last());
-        }
-        Length = 0.0;
-        for (int32 Index = 1; Index < WalkingPoints.Num(); ++Index)
-        {
-            Length += FVector::Distance(WalkingPoints[Index - 1], WalkingPoints[Index]);
-            if (WalkingPoints[Index].Equals(ClosingPosition))
-            {
-                ThresholdDistance = Length;
-            }
-        }
+        Append(Points.Last());
+        if (Points.Last().Equals(ClosingPosition)) { ThresholdDistance = Length; }
         const double Angle = FMath::DegreesToRadians(PillowStarsDoorway::EntrySwingDegrees);
         const FVector Hinge = Door.Threshold + Door.Inward * (PillowStarsDoorway::HingeDepthCm * UnitsPerCentimeter)
             + Door.Right() * (-Door.Width * 0.5 + PillowStarsDoorway::HingeInsetCm * UnitsPerCentimeter);
@@ -295,4 +323,47 @@ FVector FPillowStarsEntrancePath::Sample(double Distance, FVector& Direction) co
         Distance -= Segment;
     }
     return Route.IsEmpty() ? FVector::ZeroVector : Route.Last();
+}
+
+double FPillowStarsEntrancePath::CornerSpeed(double Travel, double Unit, double Cruise, double Acceleration) const
+{
+    // Budget 94 degrees/s for the body (the rig can turn at 115). Apply the
+    // braking envelope before entry and accelerate only after clearing the arc.
+    double SpeedSquared = FMath::Square(Cruise);
+    for (const FBend& Bend : Bends)
+    {
+        if ((Travel < ThresholdDistance) != (Bend.Start < ThresholdDistance)) { continue; }
+        const double GapCm = FMath::Max3(Bend.Start - Travel, Travel - Bend.End, 0.0) / Unit;
+        const double Limit = FMath::Max(20.0, FMath::DegreesToRadians(94.0) * Bend.RadiusCm);
+        SpeedSquared = FMath::Min(SpeedSquared, FMath::Square(Limit) + 2.0 * Acceleration * GapCm);
+    }
+    return FMath::Sqrt(SpeedSquared);
+}
+
+double FPillowStarsEntrancePath::ViewerDistance(double Travel, double Horizon, const FVector& Viewer, double Clearance) const
+{
+    // Intersect the upcoming part of the actual route with the player's
+    // clearance circle. A close player behind us must not block a step away.
+    const TArray<FVector>& Route = WalkingPoints.IsEmpty() ? Points : WalkingPoints;
+    double Along = 0.0;
+    for (int32 Index = 1; Index < Route.Num() && Along < Travel + Horizon; ++Index)
+    {
+        const FVector Delta = Route[Index] - Route[Index - 1];
+        const double Segment = Delta.Size();
+        const double Begin = FMath::Max(0.0, Travel - Along);
+        Along += Segment;
+        if (Segment <= Begin || Segment <= UE_SMALL_NUMBER) { continue; }
+        const FVector Direction = Delta / Segment;
+        const FVector Offset = Viewer - Route[Index - 1] - Direction * Begin;
+        const double Toward = Offset | Direction;
+        if (Toward <= 0.0) { continue; }
+        const double Discriminant = FMath::Square(Clearance) - (Offset.SizeSquared2D() - FMath::Square(Toward));
+        if (Discriminant <= 0.0) { continue; }
+        const double Hit = Begin + FMath::Max(0.0, Toward - FMath::Sqrt(Discriminant));
+        if (Hit <= Segment)
+        {
+            return FMath::Clamp(Along - Segment + Hit - Travel, 0.0, Horizon);
+        }
+    }
+    return Horizon;
 }

@@ -4,7 +4,8 @@ param(
     [string]$EngineRoot = 'C:\Apps\UE\UE_5.6',
     [ValidateSet('Victoria','Eku','Chiffon','Lime','Chocolat')][string]$Avatar = 'Victoria',
     [switch]$SkipBuild,
-    [switch]$ProfileView
+    [switch]$ProfileView,
+    [switch]$Bend
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,9 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = if ($ProfileView) { "ApproachProfile-$Avatar" } else { "Approach-$Avatar" }
+$prefix = if ($Bend) { 'ApproachBend' } else { 'Approach' }
+$name = if ($ProfileView) { "${prefix}Profile-$Avatar" } else { "$prefix-$Avatar" }
+$frameCount = if ($Bend) { 330 } else { 270 }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -31,6 +34,7 @@ $arguments = @(
     ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
 )
 if ($ProfileView) { $arguments += '-PillowApproachProfile' }
+if ($Bend) { $arguments += '-PillowApproachBend' }
 $start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
 $index = Join-Path $report 'index.json'
@@ -45,7 +49,7 @@ $samples = Get-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 $reference = Get-Item -LiteralPath $bind -ErrorAction SilentlyContinue
 if (!$stream -or !$samples -or $stream.LastWriteTime -lt $start -or $samples.LastWriteTime -lt $start -or
     !$reference -or $reference.LastWriteTime -lt $start -or @(Import-Csv -LiteralPath $bind).Count -ne 1 -or
-    $stream.Length -ne (270L * 1024 * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne 270) {
+    $stream.Length -ne ($frameCount * 1024L * 640 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne $frameCount) {
     throw "Incomplete approach capture. See $index."
 }
 
@@ -55,7 +59,7 @@ Copy-Item -LiteralPath $trace,$bind -Destination $report
 & ffmpeg -nostdin -v error -f rawvideo -pixel_format bgra -video_size 1024x640 -framerate 30 -i $raw -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart $video
 if ($LASTEXITCODE -ne 0) { throw "Encoding failed. Raw frames retained at $raw." }
 $frames = & ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 $video
-if ($LASTEXITCODE -ne 0 -or $frames -ne '270') { throw "Incomplete video. Raw frames retained at $raw." }
+if ($LASTEXITCODE -ne 0 -or $frames -ne [string]$frameCount) { throw "Incomplete video. Raw frames retained at $raw." }
 Remove-Item -LiteralPath $raw
 Write-Output $video
 if ($process.ExitCode -ne 0 -or $result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains 'PillowCapture.Approach') {

@@ -71,6 +71,7 @@ def verify_staging(target, checksum):
     required = {"pillowstars/content/fonts/pillowsans.otf",
                 "pillowstars/content/fonts/pillowsans-medium.ttf",
                 "pillowstars/content/pillowstars/room/m_firelight.uasset",
+                "pillowstars/content/pillowstars/companion/m_companioncontact.uasset",
                 "pillowstars/content/pillowstars/companion/motion/companionrig.uasset"}
     if any("/localavatars/" in path for path in assets) or not required.issubset(assets):
         raise ValueError(f"Private assets or missing public assets in {manifest}")

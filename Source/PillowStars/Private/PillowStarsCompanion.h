@@ -132,6 +132,8 @@ public:
     void SetAuthoredMotionBounds(const FBox& LocalMotionBounds);
     virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
     void FindContactBones();
+    void BuildContactShadows(UMaterialInstanceDynamic* Material);
+    void SetContactVisibility(float Opacity);
     void ResetGarmentMotion() { Drape.Reset(); Ribbon.Reset(); }
     FPillowStarsBedOccluder GarmentBed;
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
@@ -174,6 +176,9 @@ public:
 
 private:
     FBox AuthoredMotionBounds = FBox(ForceInit);
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ContactShadows;
+    float ShadowOpacity = 0.0f;
+    void ProjectContacts(const TArray<FTransform>& Pose);
 
     struct FLimb
     {
@@ -343,6 +348,7 @@ public:
     void SetHandCollisionProbe(int32 Hand, const FVector& Finger, const FVector& Palm, bool bValid);
     void ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition);
     void SetRoomBrightness(float Brightness);
+    void SetLightWarmth(float Warmth) { TargetWarmth = FMath::Clamp(Warmth, -1.0f, 1.0f); }
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true,
         const FVector& ViewUp = FVector::UpVector);
@@ -392,6 +398,9 @@ private:
     UPROPERTY() TObjectPtr<UAnimSequence> NaturalWalk;
     UPROPERTY() TObjectPtr<UAnimSequence> ActiveClip;
     UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> AuthoredMaterials;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> ContactMaterial;
+    float TargetWarmth = 0.0f;
+    float LightWarmth = 0.0f;
     UPROPERTY() TObjectPtr<USceneComponent> HeadPivot;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Body;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> LeftEye;
