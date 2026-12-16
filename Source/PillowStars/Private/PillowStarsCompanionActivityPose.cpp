@@ -622,6 +622,65 @@ void UPillowStarsCompanionRig::ApplyPillowSupport(TArray<FTransform>& Pose) cons
     }
 }
 
+void UPillowStarsCompanionRig::ApplyComfort(TArray<FTransform>& Pose) const
+{
+    const double Weight = Reply.Weight();
+    if (Weight <= 0.0 || bBodyLying || Entrance || bProtectSupport) { return; }
+    const bool bHug = Reply.Kind == EReply::Hug;
+    const double Sign = Reply.Side == 0 ? -1.0 : 1.0;
+    const double T = Reply.Age;
+    const double Settle = FMath::SmoothStep(1.20, 1.70, T) - FMath::SmoothStep(1.70, 2.45, T);
+    // Acknowledge a lower visitor with a nod, or rest the chin to the side of the hug.
+    // The pelvis and the collision solver's correction stay untouched.
+    const double Look = Weight * (bHug ? 10.5 : 16.0 + 4.5 * Settle);
+    RotateJoint(Pose, NeckIndex, FRotator(-0.44 * Look, 0.0, 0.0).Quaternion());
+    RotateJoint(Pose, HeadIndex, FRotator(-0.56 * Look, 4.0 * Weight * Sign,
+        Weight * Sign * (bHug ? -6.0 : 2.5)).Quaternion());
+
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        const FLimb& Arm = Arms[Side];
+        if (!Arm.IsValid() || !Pose.IsValidIndex(Arm.Extension)) { continue; }
+        const bool bNear = Side == Reply.Side;
+        const FVector Out(0.0, Side == 0 ? -1.0 : 1.0, 0.0);
+        const FTransform Rest = Pose[Arm.End];
+        const FVector Wrist = Rest.GetLocation();
+        const FVector Shoulder = Pose[Arm.Upper].GetLocation();
+        const FVector Elbow = Pose[Arm.Lower].GetLocation();
+        const double Palm = 0.65 * FVector::Dist(Wrist, Pose[Arm.Extension].GetLocation());
+        const double Reach = bNear ? Weight : FMath::SmoothStep(0.15, 1.0, Reply.Blend);
+        const double Arc = 4.0 * Reach * (1.0 - Reach);
+        FVector Fingers, Dorsal, Target;
+        if (bHug)
+        {
+            // Reach around the outside in two staggered arcs. Keep the wrists below
+            // eye level, with room for the headset and a loose sleeve on both sides.
+            Fingers = (FVector(1.0, 0.0, bNear ? 0.42 : 0.16) - 0.23 * Out).GetSafeNormal();
+            Dorsal = Out + FVector::UpVector * 0.20;
+            const double Back = bNear ? 7.5 : 4.0;
+            const double Height = bNear ? -3.8 + 1.2 * Settle : -10.0;
+            Target = Reply.Eye + FVector(Back, 0.0, Height) + Out * (17.5 - 1.2 * Settle);
+        }
+        else
+        {
+            // Leave the middle clear. The nearer palm rises a little, then comes
+            // to rest beside the visitor on the outer thigh as the nod settles.
+            const double Lift = bNear ? 3.6 * (FMath::SmoothStep(0.98, 1.50, T)
+                - FMath::SmoothStep(1.50, 1.98, T)) : 0.0;
+            Fingers = (FVector(1.0, 0.0, -0.44) + 0.28 * Out).GetSafeNormal();
+            Dorsal = FVector::UpVector + Out * 0.45;
+            const double Width = FMath::Max(21.0, (Reply.Eye | Out) + 16.0);
+            Target = FVector(Wrist.X + Palm - 3.5, 0.0, Wrist.Z + Lift) + Out * Width;
+        }
+        const FVector Goal = FMath::Lerp(Wrist, Target - Palm * Fingers, Reach)
+            + Arc * (Out * (bHug ? 9.5 : 2.4) + FVector::UpVector * (bHug ? 3.0 : 2.5));
+        const FVector Pole = Out * 0.70 + FVector(-0.54, 0.0, -1.0);
+        SolveLimb(Pose, Arm, Goal, ReachPole(Shoulder, Elbow, Wrist, Goal, Pole, Reach));
+        RotateJoint(Pose, Arm.End, Rest.GetRotation() * Pose[Arm.End].GetRotation().Inverse());
+        AimActivityHand(Pose, Side, Fingers, Dorsal, Reach);
+    }
+}
+
 void UPillowStarsCompanionRig::ApplyCaress(TArray<FTransform>& Pose) const
 {
     const double Reach = GetCaressWeight();

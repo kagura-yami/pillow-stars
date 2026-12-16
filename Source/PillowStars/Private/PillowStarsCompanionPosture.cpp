@@ -219,6 +219,10 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
         Ribs.Roll += 1.9 * Lean;
         Ribs.Yaw += 2.6 * Lean;
         Shoulder[Lean > 0.0 ? 1 : 0] -= 0.46 * FMath::Abs(Lean);
+        const double Hug = MotionRig->GetHugWeight();
+        Shoulder[0] -= 0.40 * Hug;
+        Shoulder[1] -= 0.40 * Hug;
+        Ribs.Pitch -= 1.3 * MotionRig->GetBellyWeight();
     }
     // Eyes acquire the bearing first, then give up the excess angle as the head
     // arrives. Preserve independent blink, reading and pillow controls.
@@ -226,7 +230,7 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
     const FRotator Eyes = bEyes ? FRotator(
         FMath::Clamp(Aim.Pitch - 0.78 * Pose.Glance.Pitch - 2.5 * Reply.LookDown + RestEyes.Pitch, -2.6, 2.6),
         FMath::Clamp(Aim.Yaw - 0.78 * Pose.Glance.Yaw + RestEyes.Yaw, -5.0, 5.0), 0.0) : FRotator::ZeroRotator;
-    const FRotator WatchHand(-2.6 * Stroke, 3.1 * Bearing, 0.0);
+    const FRotator WatchHand(-2.6 * Stroke - 2.5 * MotionRig->GetBellyWeight(), 3.1 * Bearing, 0.0);
     Pose.EyeAim = FMath::Lerp(Pose.EyeAim, Eyes + WatchHand, Follow(32.0));
     Pose.HeadAccent = FMath::Lerp(Pose.HeadAccent, Accent, Follow(13.0));
     Pose.Ribcage = FMath::Lerp(Pose.Ribcage, Ribs, Follow(bUpright ? 6.8 : 15.0));

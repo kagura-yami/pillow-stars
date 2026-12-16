@@ -112,8 +112,13 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
         const FVector RestChest = Joint(2);
         const FVector Far = Skull + FVector(75, -4, 0);
         constexpr int32 Width = 768, Height = 704, Rate = 30;
-        const int32 FrameCount = (bASMR ? 26 : 14) * Rate;
+        constexpr int32 ChestStart = 26, BellyStart = 32, ASMRDuration = 38;
+        const int32 FrameCount = (bASMR ? ASMRDuration : 14) * Rate;
         const FVector Shoulder = Rig->GetBoneLocation(TEXT("J_Bip_L_UpperArm"));
+        // Freeze both targets before the torso can lean or the shoulders can turn.
+        const FVector InFront = Actor->GetForwardVector() * 23.0 - Actor->GetRightVector() * 3.0;
+        const FVector ChestRest = FMath::Lerp(Hip, Joint(1), 0.70) + InFront;
+        const FVector BellyRest = FMath::Lerp(Hip, Joint(1), 0.34) + InFront;
         FPillowASMRTrack Sound;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
@@ -151,16 +156,25 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
                 TEXT("right_wrist_x,right_wrist_y,right_wrist_z,right_middle_x,right_middle_y,right_middle_z,")
                 TEXT("head_forward_x,head_forward_y,head_forward_z,nuzzle,caress");
         }
-        if (bASMR) { Trace += TEXT(",shoulder,forehead,pan,hair,cloth,breath"); }
+        if (bASMR) { Trace += TEXT(",shoulder,forehead,pan,hair,cloth,breath,hug,belly,heart"); }
         Trace += TEXT("\n");
         const FQuat RestHeadRotation = Rig->GetBoneQuaternion(Bones[0]);
         const FQuat RestChestRotation = Rig->GetBoneQuaternion(Bones[2]);
         const double Focal = 0.5 * Width / FMath::Tan(FMath::DegreesToRadians(Capture->FOVAngle * 0.5));
         bool bStable = true;
         double Peaks[4]{};
+        double HugPeak = 0.0, BellyPeak = 0.0;
+        float HugHeart = 0.0f, BellySound = 0.0f, OtherHeart = 0.0f;
         for (int32 Frame = 0; Frame < FrameCount; ++Frame)
         {
             if (bASMR && Frame == 5 * Rate) { TestTrue(TEXT("Offer before the head arrives"), Actor->OfferLap()); }
+            if (bASMR && Frame == ChestStart * Rate)
+            {
+                // Keep the seated body and both arms in view, with enough parallax to see the head marker.
+                const FVector SideFocus = Seat + FVector(11, -3, 20);
+                const FVector SideEye = SideFocus + FVector(198, -303, 61);
+                Capture->SetWorldLocationAndRotation(SideEye, (SideFocus - SideEye).Rotation());
+            }
             FVector Viewer = Far, Palm = FVector::ZeroVector;
             bool bHand = false;
             const TCHAR* Phase = TEXT("cheek");
@@ -194,10 +208,18 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
                         Phase = TEXT("forehead");
                         Viewer = FMath::Lerp(Away, Skull + FVector(18, 0, 12), Pulse(14.0, 14.85, 17.55, 18.5));
                     }
-                    else
+                    else if (T <= ChestStart)
                     {
                         Phase = TEXT("shoulder");
                         Viewer = FMath::Lerp(Away, Shoulder + FVector(9, -8, 13), Pulse(18.5, 19.6, 24.75, 25.7));
+                    }
+                    else
+                    {
+                        const bool bChest = T <= BellyStart;
+                        const double Start = bChest ? ChestStart : BellyStart;
+                        Phase = bChest ? TEXT("chest") : TEXT("belly");
+                        Viewer = FMath::Lerp(Away, bChest ? ChestRest : BellyRest,
+                            Pulse(Start + 0.05, Start + 1.15, Start + 4.70, Start + 5.50));
                     }
                 }
                 else if (T <= 4.25)
@@ -258,13 +280,26 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
             if (bASMR)
             {
                 const FPillowCareSound Cue = Actor->SampleCareSound(Viewer, -FVector::RightVector);
-                Sound.AppendFrame(0.85f, Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath);
-                Trace += FString::Printf(TEXT(",%.4f,%.4f,%.4f,%.4f,%.4f,%.4f"),
-                    Rig->GetShoulderWeight(), Rig->GetForeheadWeight(), Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath);
+                const double Hug = Rig->GetHugWeight(), Belly = Rig->GetBellyWeight();
+                Sound.AppendFrame(0.85f, Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath, Cue.Heart);
+                Trace += FString::Printf(TEXT(",%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f"),
+                    Rig->GetShoulderWeight(), Rig->GetForeheadWeight(), Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath,
+                    Hug, Belly, Cue.Heart);
                 Peaks[0] = FMath::Max(Peaks[0], Rig->GetNuzzleWeight());
                 Peaks[1] = FMath::Max(Peaks[1], static_cast<double>(Cue.Hair));
                 Peaks[2] = FMath::Max(Peaks[2], Rig->GetForeheadWeight());
                 Peaks[3] = FMath::Max(Peaks[3], Rig->GetShoulderWeight());
+                if (Frame >= ChestStart * Rate && Frame < BellyStart * Rate)
+                {
+                    HugPeak = FMath::Max(HugPeak, Hug);
+                    if (Hug > 0.25) { HugHeart = FMath::Max(HugHeart, Cue.Heart); }
+                }
+                else { OtherHeart = FMath::Max(OtherHeart, FMath::Abs(Cue.Heart)); }
+                if (Frame >= BellyStart * Rate)
+                {
+                    BellyPeak = FMath::Max(BellyPeak, Belly);
+                    if (Belly > 0.25) { BellySound = FMath::Max3(BellySound, Cue.Cloth, Cue.Breath); }
+                }
             }
             Trace += TEXT("\n");
             Capture->CaptureScene();
@@ -317,6 +352,11 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
             {
                 TestTrue(FString::Printf(TEXT("Contact phase %d reaches the expected response (%.2f)"), I, Peaks[I]), Peaks[I] > 0.55);
             }
+            TestTrue(FString::Printf(TEXT("Chest rest produces a hug (%.2f) with heartbeat (%.2f)"), HugPeak, HugHeart),
+                HugPeak > 0.55 && HugHeart > 0.02f);
+            TestTrue(TEXT("The heartbeat is silent outside chest rest"), OtherHeart < UE_KINDA_SMALL_NUMBER);
+            TestTrue(FString::Printf(TEXT("Belly rest responds (%.2f) with cloth or breath (%.2f)"), BellyPeak, BellySound),
+                BellyPeak > 0.55 && BellySound > 0.02f);
         }
         Capture->DestroyComponent();
         Owner->Destroy();

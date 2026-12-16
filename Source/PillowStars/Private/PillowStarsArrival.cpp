@@ -673,7 +673,7 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
     {
         const FVector Right = HeadForward.IsNearlyZero() ? View->GetRightVector() : (Up ^ HeadForward).GetSafeNormal();
         const FPillowCareSound Cue = Companion->SampleCareSound(Viewer, Right);
-        CareAudio->Update(CareVolume, Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath);
+        CareAudio->Update(CareVolume, Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath, Cue.Heart);
     }
     else { CareAudio->Clear(); }
     FVector Head;

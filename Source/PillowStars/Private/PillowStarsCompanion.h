@@ -135,6 +135,7 @@ struct FPillowCareSound
     float Hair = 0.0f;
     float Cloth = 0.0f;
     float Breath = 0.0f;
+    float Heart = 0.0f;
 };
 
 UCLASS()
@@ -163,9 +164,11 @@ public:
     double GetNuzzleWeight() const { return Reply.Kind == EReply::Nuzzle ? Reply.Weight() : 0.0; }
     double GetShoulderWeight() const { return Reply.Kind == EReply::Shoulder ? Reply.Weight() : 0.0; }
     double GetForeheadWeight() const { return Reply.Kind == EReply::Forehead ? Reply.Weight() : 0.0; }
+    double GetHugWeight() const { return Reply.Kind == EReply::Hug ? Reply.Weight() : 0.0; }
+    double GetBellyWeight() const { return Reply.Kind == EReply::Belly ? Reply.Weight() : 0.0; }
     double ShoulderLean() const { return GetShoulderWeight() * (Reply.Side ? 1.0 : -1.0); }
     bool HasCloseContact() const { return LapTime > 0.0 || CheekTime > 0.0 || ShoulderTime > 0.0
-        || Reply.Blend > 0.0 || LapOffer > 0.0 || LapReady > 0.0; }
+        || Reply.IsTorso() || Reply.Blend > 0.0 || LapOffer > 0.0 || LapReady > 0.0; }
     void OfferLap() { LapOffer = 30.0; }
     void CancelLapOffer() { LapOffer = 0.0; }
     bool IsOfferingLap() const { return LapOffer > 0.0; }
@@ -240,9 +243,12 @@ private:
         double Weight) const;
     void UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull);
     void MakeRoomOnLap(TArray<FTransform>& Pose) const;
-    enum class EReply : uint8 { None, Caress, Nuzzle, Shoulder, Forehead };
+    enum class EReply : uint8 { None, Caress, Nuzzle, Shoulder, Forehead, Hug, Belly };
+    EReply TorsoContact(const TArray<FTransform>& Pose, const FVector& Eye, bool bOverLap,
+        double ThighGap) const;
     void AdvanceContactReply(double Step, EReply Requested, const FVector& LocalEye, const FVector& ToViewer);
     void ApplyCaress(TArray<FTransform>& Pose) const;
+    void ApplyComfort(TArray<FTransform>& Pose) const;
     void ApplyNuzzle(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
 
@@ -312,6 +318,12 @@ private:
         bool bShort = false;
         double ListeningTime = 0.0;
 
+        bool IsTorso() const { return Kind == EReply::Hug || Kind == EReply::Belly; }
+        struct FTiming
+        {
+            double Dwell, Rise, HoldUntil, Fall, Release;
+        };
+        FTiming Timing() const;
         double Weight() const { return FMath::SmoothStep(0.0, 1.0, Blend); }
     };
     FContactReply Reply;

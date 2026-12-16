@@ -16,7 +16,7 @@ public:
     UPillowStarsASMRWave(const FObjectInitializer& Init);
     using Super::CreateSoundGenerator;
     ISoundGeneratorPtr CreateSoundGenerator(const FSoundGeneratorInitParams& Params) override;
-    void SetMix(float Pan, float Hair, float Cloth, float Breath);
+    void SetMix(float Pan, float Hair, float Cloth, float Breath, float Heart = 0.0f);
 
 private:
     TSharedPtr<FPillowASMRControls, ESPMode::ThreadSafe> Controls;
@@ -30,7 +30,7 @@ class UPillowStarsCompanionASMR final : public UAudioComponent
 
 public:
     UPillowStarsCompanionASMR(const FObjectInitializer& Init);
-    void Update(float Volume, float Pan, float Hair, float Cloth, float Breath);
+    void Update(float Volume, float Pan, float Hair, float Cloth, float Breath, float Heart = 0.0f);
     void Clear();
 #if WITH_DEV_AUTOMATION_TESTS
     bool HasPlaybackRequest() const { return bRequested; }
@@ -44,7 +44,7 @@ private:
 // Drive the same filters at 30 fps when -nosound is used for offscreen motion checks.
 struct FPillowASMRTrack
 {
-    void AppendFrame(float Volume, float Pan, float Hair, float Cloth, float Breath);
+    void AppendFrame(float Volume, float Pan, float Hair, float Cloth, float Breath, float Heart = 0.0f);
     bool Save(const FString& Path) const;
 
 private:

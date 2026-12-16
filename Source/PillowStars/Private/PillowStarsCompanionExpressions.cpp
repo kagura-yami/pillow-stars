@@ -216,12 +216,14 @@ void UPillowStarsCompanion::UpdateFaceControls(float Step, bool bSleepFace, floa
     const float Lap = static_cast<float>(MotionRig->GetLapSupport());
     const float Nuzzle = static_cast<float>(MotionRig->GetNuzzleWeight());
     const float Stroke = static_cast<float>(MotionRig->GetCaressWeight());
-    const float Settle = static_cast<float>(FMath::Max(MotionRig->GetShoulderWeight(), MotionRig->GetForeheadWeight()));
+    const float Settle = static_cast<float>(FMath::Max3(MotionRig->GetShoulderWeight(),
+        MotionRig->GetForeheadWeight(), MotionRig->GetHugWeight()));
+    const float Bow = static_cast<float>(MotionRig->GetBellyWeight());
     const float Contentment = FMath::Max3(0.66f * Cheek, Nuzzle, Settle);
     const float Lids = FMath::Max(Sustained, Awake * FMath::Max3(Blink, TouchBlink, FMath::Max(Close, Contentment)));
     const float MouthA = ExpressionWeight * FMath::Max(0.58f * Inhale, DialogueFace.MouthA);
     const float MouthO = ExpressionWeight * FMath::Max(0.22f * Exhale + 0.13f * Poke, DialogueFace.MouthO);
-    const float ContactSmile = 0.20f * Cheek + 0.16f * Nuzzle + 0.13f * Lap + 0.14f * Stroke + 0.12f * Settle;
+    const float ContactSmile = 0.20f * Cheek + 0.16f * Nuzzle + 0.13f * Lap + 0.14f * Stroke + 0.12f * Settle + 0.18f * Bow;
     const float Smile = FMath::Max3(SmileWeight, DialogueFace.Smile, ContactSmile)
         * Awake * FMath::Max(0.0f, 1.0f - MouthA - MouthO);
 

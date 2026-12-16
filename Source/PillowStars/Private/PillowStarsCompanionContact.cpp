@@ -1,5 +1,19 @@
 #include "PillowStarsCompanion.h"
 
+// Motion and cloth sounds share a clock. When the viewer moves away, use a
+// shorter release from the current blend instead of completing the motion.
+UPillowStarsCompanionRig::FContactReply::FTiming UPillowStarsCompanionRig::FContactReply::Timing() const
+{
+    switch (Kind)
+    {
+    case EReply::Hug:      return {0.80, 1.45, bShort ? 3.10 : 4.80, 1.35, 0.72};
+    case EReply::Belly:    return {0.80, 1.10, bShort ? 3.10 : 4.80, 1.35, 0.72};
+    case EReply::Caress:   return {0.68, 0.90, bShort ? 2.38 : 3.56, 0.90, 0.56};
+    case EReply::Shoulder: return {0.84, 1.30, bShort ? 3.80 : 5.00, 1.35, 0.38};
+    default:               return {0.46, 0.61, bShort ? 1.18 : 1.65, 0.63, 0.38};
+    }
+}
+
 FPillowCareSound UPillowStarsCompanion::SampleCareSound(const FVector& Viewer, const FVector& Right) const
 {
     if (!MotionRig || !bPlaced || !bViewerTracked || !bViewRenderable || bEntering || bStanding || bResting
@@ -44,6 +58,23 @@ FPillowCareSound UPillowStarsCompanionRig::SampleCareSound(const FVector& Viewer
             Source = FMath::Lerp(Source, Palm, Weight);
         }
     }
+    else if (Reply.IsTorso())
+    {
+        const bool bHug = Reply.Kind == EReply::Hug;
+        const TArray<FTransform>& Pose = GetComponentSpaceTransforms();
+        if (!Pose.IsValidIndex(HipsIndex) || !Pose.IsValidIndex(NeckIndex)) { return {}; }
+        // Centre the sound at the clothes, not the face. The heart stays audible
+        // between arm movements, but a zone change or lost tracking stops it.
+        const FVector Origin = FMath::Lerp(Pose[HipsIndex].GetLocation(), Pose[NeckIndex].GetLocation(),
+            bHug ? 0.70 : 0.34);
+        Source = World.TransformPosition(Origin + FVector(7.0, bHug ? -3.0 : 0.0, 0.0));
+        const float Ease = static_cast<float>(FMath::SmoothStep(0.0, 0.88, Reply.ListeningTime));
+        const double In = Reply.Timing().Rise;
+        const double Rustle = bHug ? 0.24 * Pass(0.40, In) : 0.28 * Pass(1.50, 1.98);
+        Cue.Cloth = static_cast<float>(0.51 * Pass(0.0, In) + Rustle + 0.10 * Ease * Exhale);
+        Cue.Breath *= bHug ? 0.43f : 0.31f;
+        Cue.Heart = bHug ? Ease : 0.0f;
+    }
     else if (Reply.Kind == EReply::Shoulder)
     {
         const FLimb& Arm = Arms[Reply.Side];
@@ -52,8 +83,9 @@ FPillowCareSound UPillowStarsCompanionRig::SampleCareSound(const FVector& Viewer
             const FVector Shoulder = World.TransformPosition(GetComponentSpaceTransforms()[Arm.Upper].GetLocation());
             Source = FMath::Lerp(Source, Shoulder, 0.55);
         }
-        const double End = Reply.bShort ? 3.8 : 5.0;
-        Cue.Cloth = static_cast<float>(0.84 * Pass(0.0, 1.30) + 0.57 * Pass(End, End + 1.35) + 0.09 * Exhale * Weight);
+        const auto Timing = Reply.Timing();
+        Cue.Cloth = static_cast<float>(0.84 * Pass(0.0, Timing.Rise)
+            + 0.57 * Pass(Timing.HoldUntil, Timing.HoldUntil + Timing.Fall) + 0.09 * Exhale * Weight);
         Cue.Breath *= 0.65f;
     }
     else if (Reply.Kind == EReply::Nuzzle)
@@ -68,6 +100,35 @@ FPillowCareSound UPillowStarsCompanionRig::SampleCareSound(const FVector& Viewer
     return Cue;
 }
 
+UPillowStarsCompanionRig::EReply UPillowStarsCompanionRig::TorsoContact(const TArray<FTransform>& Pose,
+    const FVector& Eye, bool bOverLap, double ThighGap) const
+{
+    if (!Pose.IsValidIndex(HipsIndex)) { return EReply::None; }
+    const FVector Hip = Pose[HipsIndex].GetLocation();
+    const FVector Spine = Pose[NeckIndex].GetLocation() - Hip;
+    if (Spine.Z < 20.0) { return EReply::None; }
+
+    // Use the spine at eye height. Projecting the forward gap onto a leaning
+    // spine instead would move the boundary whenever she took a breath.
+    const double Height = (Eye.Z - Hip.Z) / Spine.Z;
+    const FVector Gap = Eye - (Hip + Height * Spine);
+    const bool bHeld = Reply.IsTorso() && !Reply.bReleasing;
+    const double Margin = bHeld ? 2.5 : 0.0;
+    if (Gap.X < 15.5 - Margin || Gap.X > 30.0 + Margin || FMath::Abs(Gap.Y) > 14.0 + Margin
+        || Height < (bHeld ? 0.275 : 0.30) || Height > (bHeld ? 0.93 : 0.88))
+    {
+        return EReply::None;
+    }
+    // A resting head is about 16 cm above the thigh. Keep this band even
+    // between the knees. The shortest separation in the seated rigs is ~3 cm.
+    if (bOverLap && ThighGap < (bHeld ? 17.0 : (Reply.Kind == EReply::Caress ? 18.4 : 17.8)))
+    {
+        return EReply::None;
+    }
+    const double Divide = !bHeld ? 0.52 : (Reply.Kind == EReply::Hug ? 0.46 : 0.58);
+    return Height >= Divide ? EReply::Hug : EReply::Belly;
+}
+
 void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull)
 {
     const FTransform& World = GetComponentTransform();
@@ -76,6 +137,7 @@ void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose
     const double Step = FMath::Clamp<double>(BodyStepSeconds, 0.0, 0.06);
     // Measure over the thighs, not around the component origin. Keep the boundary stable as the legs settle.
     bool bOverLap = false;
+    double ThighGap = TNumericLimits<double>::Max();
     for (const FLimb& Leg : Legs)
     {
         if (!bSeated || !Leg.IsValid()) { continue; }
@@ -86,11 +148,17 @@ void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose
         const double Along = FVector::DotProduct(Eye - Hip, FVector(Thigh.X, Thigh.Y, 0.0)) / Thigh.SizeSquared2D();
         const FVector Offset = Eye - (Hip + Thigh * Along);
         const double Margin = LapTime > 0.0 ? 3.5 : 0.0;
-        bOverLap |= Along > 0.18 - Margin * 0.02 && Along < 1.02 + Margin * 0.02
+        if (Along > 0.18 - Margin * 0.02 && Along < 1.02 + Margin * 0.02
             && Offset.SizeSquared2D() < FMath::Square(16.0 + Margin)
-            && Offset.Z > 7.0 - Margin && Offset.Z < 26.0 + Margin;
+            && Offset.Z > 7.0 - Margin && Offset.Z < 26.0 + Margin)
+        {
+            bOverLap = true;
+            ThighGap = FMath::Min(ThighGap, Offset.Z);
+        }
     }
     const FVector LocalEye = World.InverseTransformPosition(Eye);
+    const EReply Torso = bSeated ? TorsoContact(Pose, LocalEye, bOverLap, ThighGap) : EReply::None;
+    bOverLap &= Torso == EReply::None;
     // Rest farther out when the viewer is near the outside edge of one thigh. Freeze this offset
     // on departure so that lifting the head cannot drag the wrist along with it.
     if (bOverLap)
@@ -127,7 +195,7 @@ void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose
         && Offset.SquaredLength() < FMath::Square(CheekTime > 0.0 ? 27.0 : 25.0)
         && (Local | HeadUp) > -13.5 && (Local | HeadUp) < 18.0 && Local.X > -4.0;
     CheekTime = FMath::Clamp(CheekTime + Step * (bCheek ? 2.5 : -1.9), 0.0, 1.0);
-    EReply Requested = EReply::None;
+    EReply Requested = Torso;
     if (bOverLap) { Requested = EReply::Caress; }
     else if (bShoulder) { Requested = EReply::Shoulder; }
     else if (bCheek && Offset.SquaredLength() >= FMath::Square(14.5) && Local.X >= 0.0)
@@ -170,13 +238,12 @@ void UPillowStarsCompanionRig::AdvanceContactReply(double Step, EReply Requested
 {
     if (Step <= 0.0) { return; }
     const bool bStroking = Reply.Kind == EReply::Caress;
-    const bool bShoulder = Reply.Kind == EReply::Shoulder;
     const auto BeginWait = [&]()
     {
         Reply = {};
         Reply.Kind = Requested;
         Reply.Anchor = LocalEye;
-        Reply.Wait = Requested == EReply::Caress ? 0.68 : (Requested == EReply::Shoulder ? 0.84 : 0.46);
+        Reply.Wait = Reply.Timing().Dwell;
     };
 
     // During withdrawal the hand leaves the last contact point. Never follow a rising headset.
@@ -186,7 +253,7 @@ void UPillowStarsCompanionRig::AdvanceContactReply(double Step, EReply Requested
         if (Reply.Blend > 0.0)
         {
             Reply.bReleasing = true;
-            Reply.Blend = FMath::Max(0.0, Reply.Blend - Step / (bStroking ? 0.56 : 0.38));
+            Reply.Blend = FMath::Max(0.0, Reply.Blend - Step / Reply.Timing().Release);
         }
         else if (Requested != EReply::None || Reply.Kind != EReply::None)
         {
@@ -206,26 +273,25 @@ void UPillowStarsCompanionRig::AdvanceContactReply(double Step, EReply Requested
         Reply.Wait -= Step;
         if (Reply.Wait > 0.0) { return; }
         // Lock one side for the whole motion even when the player rests between the knees.
-        Reply.Side = (bStroking ? LocalEye.Y : ToViewer.Y) > 0.0 ? 1 : 0;
+        Reply.Side = (bStroking || Reply.IsTorso() ? LocalEye.Y : ToViewer.Y) > 0.0 ? 1 : 0;
+        if (Reply.IsTorso()) { LapOffer = 0.0; }
         Reply.Anchor = Reply.Eye = LocalEye;
         Reply.Crown = LocalViewerUp;
         if (Reply.ListeningTime == 0.0) { Reply.ListeningTime = Step; }
     }
 
     Reply.Age += Step;
-    const double Rise = bShoulder ? 1.30 : (bStroking ? 0.90 : 0.61);
-    const double End = bShoulder ? (Reply.bShort ? 3.8 : 5.0)
-        : bStroking ? (Reply.bShort ? 2.38 : 3.56) : (Reply.bShort ? 1.18 : 1.65);
-    const double Fall = bShoulder ? 1.35 : (bStroking ? 0.90 : 0.63);
-    Reply.Blend = FMath::Min(FMath::Clamp(Reply.Age / Rise, 0.0, 1.0),
-        FMath::Clamp((End + Fall - Reply.Age) / Fall, 0.0, 1.0));
-    if (Reply.Age < End)
+    const auto Timing = Reply.Timing();
+    const double Finish = Timing.HoldUntil + Timing.Fall;
+    Reply.Blend = FMath::Min(FMath::Clamp(Reply.Age / Timing.Rise, 0.0, 1.0),
+        FMath::Clamp((Finish - Reply.Age) / Timing.Fall, 0.0, 1.0));
+    if (Reply.Age < Timing.HoldUntil)
     {
         const double Follow = 1.0 - FMath::Exp(-Step * 9.0);
         Reply.Eye = FMath::Lerp(Reply.Eye, LocalEye, Follow);
         Reply.Crown = FMath::Lerp(Reply.Crown, LocalViewerUp, Follow).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
     }
-    if (Reply.Age >= End + Fall)
+    if (Reply.Age >= Finish)
     {
         // Let the player rest. Follow a double stroke with a shorter single stroke and a longer pause.
         Reply.Wait = bStroking ? (Reply.bShort ? 7.1 : 4.9) : (Reply.bShort ? 8.2 : 5.6);

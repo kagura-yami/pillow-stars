@@ -994,8 +994,9 @@ void UPillowStarsCompanionRig::ApplyBodyCollision(TArray<FTransform>& Pose)
     ApplyJoint(Combine(LocalNeckCorrection * HandDeflection.Neck, 8.0), Neck, HeadAndNeckBones);
     ApplyJoint(Combine(BodyRotation * HandDeflection.Spine, 6.0), Pivot, bHeadOnly ? HeadAndNeckBones : UpperBodyBones);
     MakeRoomOnLap(Pose);
-    ApplyCaress(Pose);
-    ApplyNuzzle(Pose);
+    if (Reply.IsTorso()) { ApplyComfort(Pose); }
+    else if (Reply.Kind == EReply::Caress) { ApplyCaress(Pose); }
+    else { ApplyNuzzle(Pose); }
 }
 
 void UPillowStarsCompanionRig::FinalizeBoneTransform()

@@ -12,7 +12,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPillowStarsASMRTest, "PillowStars.Desktop.Comp
 bool FPillowStarsASMRTest::RunTest(const FString& Parameters)
 {
     auto* Audio = NewObject<UPillowStarsCompanionASMR>();
-    Audio->Update(0.0f, 0.0f, 1.0f, 1.0f, 1.0f);
+    Audio->Update(0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f);
     Audio->Update(1.0f, 0.0f, 0.0f, 0.0f, 0.0f);
     TestTrue(TEXT("Muted and idle companions allocate no wave"), !Audio->GetSound() && !Audio->IsPlaying());
 
@@ -32,10 +32,11 @@ bool FPillowStarsASMRTest::RunTest(const FString& Parameters)
     {
         double Left = 0.0, Right = 0.0, Difference = 0.0;
         float Peak = 0.0f;
+        float First = 0.0f, Second = 0.0f, Gap = 0.0f;
     };
-    const auto Measure = [&](float Pan, float Hair, float Cloth, float Breath)
+    const auto Measure = [&](float Pan, float Hair, float Cloth, float Breath, float Heart = 0.0f)
     {
-        Wave->SetMix(Pan, Hair, Cloth, Breath);
+        Wave->SetMix(Pan, Hair, Cloth, Breath, Heart);
         FWindow Window;
         constexpr int32 BlockSize = 1024;
         float Buffer[BlockSize];
@@ -54,7 +55,12 @@ bool FPillowStarsASMRTest::RunTest(const FString& Parameters)
                     AddError(TEXT("Non-finite sample in ASMR output"));
                     return Window;
                 }
-                Window.Peak = FMath::Max3(Window.Peak, FMath::Abs(L), FMath::Abs(R));
+                const float Peak = FMath::Max(FMath::Abs(L), FMath::Abs(R));
+                Window.Peak = FMath::Max(Window.Peak, Peak);
+                // The first ~850 ms contain both pulses and the quiet intervals around them.
+                if (Block < 8) { Window.First = FMath::Max(Window.First, Peak); }
+                else if (Block >= 11 && Block < 20) { Window.Second = FMath::Max(Window.Second, Peak); }
+                else { Window.Gap = FMath::Max(Window.Gap, Peak); }
                 if (Block < 10) { continue; } // Exclude the smooth transition from the energy measurement.
                 Window.Left += L * L;
                 Window.Right += R * R;
@@ -74,10 +80,17 @@ bool FPillowStarsASMRTest::RunTest(const FString& Parameters)
         Air.Left > 1.0 && FMath::Abs(Air.Left - Air.Right) < 0.01 * Air.Left);
     TestTrue(TEXT("Strands have more fine detail than cloth"),
         Brush.Difference * (Fabric.Left + Fabric.Right) > 1.35 * Fabric.Difference * (Brush.Left + Brush.Right));
-    const auto Mixed = Measure(2.0f, 1.6f, 1.4f, 1.2f);
+    const auto Mixed = Measure(2.0f, 1.6f, 1.4f, 1.2f, 1.0f);
     TestTrue(TEXT("Simultaneous gestures leave headroom"), Mixed.Peak > 0.1f && Mixed.Peak < 0.90f);
     const auto Released = Measure(-1.0f, 0.0f, 0.0f, 0.0f);
     TestTrue(TEXT("The tails decay to silence"), Released.Left + Released.Right < 1.e-7);
+    const auto Pulse = Measure(0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+    TestTrue(TEXT("The isolated heartbeat has a soft onset and a quieter second beat"),
+        Pulse.First > 0.05f && Pulse.First < 0.16f && Pulse.Second > 0.025f && Pulse.Second < Pulse.First);
+    TestTrue(TEXT("Both ears hear the centered beat with silence in the gaps"),
+        Pulse.Gap < 0.0001f && Pulse.Left > 0.1 && FMath::Abs(Pulse.Left - Pulse.Right) < 0.01 * Pulse.Left);
+    const auto NoPulse = Measure(0.0f, 0.0f, 0.0f, 0.0f);
+    TestTrue(TEXT("The four-parameter mix leaves no heartbeat behind"), NoPulse.Peak < 0.0001f);
 
     FPillowASMRTrack Track;
     for (int32 Frame = 0; Frame < 300; ++Frame)

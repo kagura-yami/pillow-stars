@@ -358,7 +358,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
         };
         const auto Silent = [](const FPillowCareSound& Cue)
         {
-            return Cue.Hair == 0.0f && Cue.Cloth == 0.0f && Cue.Breath == 0.0f;
+            return Cue.Hair == 0.0f && Cue.Cloth == 0.0f && Cue.Breath == 0.0f && Cue.Heart == 0.0f;
         };
         const auto VerifyCheekContact = [&]
         {
@@ -425,7 +425,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
                     const auto Cue = Companion->SampleCareSound(Cheek, Side);
                     PeakCloth = FMath::Max(PeakCloth, Cue.Cloth);
                     PeakBreath = FMath::Max(PeakBreath, Cue.Breath);
-                    bStillSeated &= Cue.Hair == 0.0f && (Frame >= 26 || Silent(Cue));
+                    bStillSeated &= Cue.Hair == 0.0f && Cue.Heart == 0.0f && (Frame >= 26 || Silent(Cue));
                     FVector Center;
                     if (!MotionRig->GetActivityHead(Center)) { bStillSeated = false; break; }
                     const double Gap = FVector::Distance(Cheek, Center);
@@ -794,7 +794,8 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
                 MinimumWristTravel = FMath::Min(MinimumWristTravel, Outside);
                 bLapSettled &= LapIsFixed() && MotionRig->GetCheekContact() < 0.01 && MotionRig->ActivityPose.Dangle < 0.01
                     && MotionRig->ActivityPose.Invite < 0.01 && MotionRig->GestureStretch < 0.01 && MotionRig->GestureWave < 0.01
-                    && MotionRig->GetNuzzleWeight() < 0.01;
+                    && MotionRig->GetNuzzleWeight() < 0.01 && MotionRig->GetHugWeight() == 0.0
+                    && MotionRig->GetBellyWeight() == 0.0 && Companion->SampleCareSound(LapEye, Across).Heart == 0.0f;
             }
         }
         TestTrue(FString::Printf(TEXT("One hand strokes the crown in spaced bouts (%d bouts, %d contact frames, %.2f cm/step at 20 Hz)"),
@@ -851,7 +852,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
                 Cloth = FMath::Max(Cloth, Cue.Cloth);
                 Air = FMath::Max(Air, Cue.Breath);
                 Peak = FMath::Max(Peak, Weight());
-                bClean &= Fixed() && Cue.Hair == 0.0f && MotionRig->GetNuzzleWeight() == 0.0
+                bClean &= Fixed() && Cue.Hair == 0.0f && Cue.Heart == 0.0f && MotionRig->GetNuzzleWeight() == 0.0
                     && MotionRig->GetCaressWeight() == 0.0 && (Frame >= 8 || Silent(Cue));
                 if (Frame == 7) { Before = BoneRotation(HeadBone); }
                 if (Weight() > 0.8)
@@ -870,6 +871,101 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
             for (int32 Frame = 0; Frame < 25; ++Frame) { TickActivity(OffLap); }
             TestTrue(TEXT("Leaving the shoulder or forehead releases the contact"), !MotionRig->HasCloseContact()
                 && Silent(Companion->SampleCareSound(Eye, Across)));
+        }
+
+        // Record both points before either animation moves the spine. The tracked viewer stays
+        // fixed in the room, including when the companion leans in or exhales.
+        {
+            Companion->Place(Seat, Forward);
+            Companion->SetActivityContext(Bed, false, 0.5f, false, Forward);
+            ApplyView(OffLap);
+            const auto Fixed = CaptureSupport();
+            const FVector Hip = MotionRig->GetBoneLocation(HipsBone);
+            const FVector Neck = MotionRig->GetBoneLocation(TEXT("J_Bip_C_Neck"));
+            const FVector ChestEye = FMath::Lerp(Hip, Neck, 0.70) + Forward * 23.0 + Across * 3.0;
+            const FVector BellyEye = FMath::Lerp(Hip, Neck, 0.34) + Forward * 23.0 - Across * 3.0;
+            const auto Released = [&] { return MotionRig->GetHugWeight() == 0.0 && MotionRig->GetBellyWeight() == 0.0; };
+            for (const FVector& Eye : {ChestEye, BellyEye})
+            {
+                bool bIgnored = true;
+                for (int32 Frame = 0; Frame < 90; ++Frame)
+                {
+                    const bool bBehind = Frame >= 25 && Frame < 65;
+                    const FVector View = Frame < 4 ? Eye : (bBehind ? Eye - Forward * 46.0 : OffLap);
+                    TickActivity(View);
+                    bIgnored &= Released() && Silent(Companion->SampleCareSound(View, Across));
+                }
+                TestTrue(TEXT("Passing the torso or waiting behind it elicits no close response"), bIgnored);
+            }
+
+            const FVector LeftRest = Palm(true), RightRest = Palm(false);
+            const FQuat HeadRest = BoneRotation(HeadBone);
+            // Switch directly from chest to abdomen. The old arm can withdraw but its
+            // heartbeat must stop even while the second point is still being qualified.
+            for (const bool bChest : {true, false})
+            {
+                const FVector Eye = bChest ? ChestEye : BellyEye;
+                int32 HeldFrames = 0;
+                double ArmTravel = 0.0, Bow = 0.0;
+                float Heart = 0.0f, Cloth = 0.0f, Breath = 0.0f;
+                bool bClean = true;
+                for (int32 Frame = 0; Frame < 150; ++Frame)
+                {
+                    TickActivity(Eye);
+                    const auto Cue = Companion->SampleCareSound(Eye, Across);
+                    Heart = FMath::Max(Heart, Cue.Heart);
+                    Cloth = FMath::Max(Cloth, Cue.Cloth);
+                    Breath = FMath::Max(Breath, Cue.Breath);
+                    const double Weight = bChest ? MotionRig->GetHugWeight() : MotionRig->GetBellyWeight();
+                    bClean &= Fixed() && Cue.Heart >= 0.0f && Cue.Heart <= 1.0f && (bChest || Cue.Heart == 0.0f)
+                        && MotionRig->GetLapSupport() == 0.0 && MotionRig->GetCaressWeight() == 0.0
+                        && MotionRig->GetShoulderWeight() == 0.0 && MotionRig->GetNuzzleWeight() == 0.0
+                        && MotionRig->GetForeheadWeight() == 0.0 && (Frame >= 8 || (Weight == 0.0 && Silent(Cue)));
+                    if (Weight < 0.8) { continue; }
+                    ++HeldFrames;
+                    ArmTravel = FMath::Max3(ArmTravel, FVector::Dist(LeftRest, Palm(true)), FVector::Dist(RightRest, Palm(false)));
+                    Bow = FMath::Max(Bow, -(BoneRotation(HeadBone) * HeadRest.Inverse()).Rotator().Pitch);
+                }
+                TestTrue(FString::Printf(TEXT("%s at 20 Hz: %d held frames, hand %.1f cm, bow %.1f deg, heart %.2f, cloth %.2f, air %.2f"),
+                    bChest ? TEXT("Chest") : TEXT("Abdomen"), HeldFrames, ArmTravel, Bow, Heart, Cloth, Breath),
+                    bClean && HeldFrames >= 10 && Cloth > 0.01f && Breath > 0.01f
+                    && (bChest ? Heart > 0.01f && ArmTravel > 3.0 : Bow > 1.0));
+            }
+            // The seated abdomen is only a few centimetres above the lap on shorter rigs.
+            const FVector OnThigh = LeftThigh + FVector::UpVector * 14.0;
+            bool bReturnedToLap = false;
+            for (int32 Frame = 0; Frame < 100; ++Frame)
+            {
+                TickActivity(OnThigh);
+                bReturnedToLap |= Released() && MotionRig->GetCaressWeight() > 0.8
+                    && Companion->SampleCareSound(OnThigh, Across).Hair > 0.1f;
+            }
+            TestTrue(TEXT("Moving from the abdomen onto a thigh hands the response back to lap care"), bReturnedToLap);
+            for (int32 Frame = 0; Frame < 30; ++Frame) { TickActivity(OffLap); }
+            TestTrue(TEXT("Moving away clears close contact and stops its audio"),
+                Released() && !MotionRig->HasCloseContact() && Silent(Companion->SampleCareSound(OnThigh, Across)));
+
+            // Settle just above or below the divide. Ordinary tracking noise
+            // must not drop a hug or start a heartbeat during the lower nod.
+            const FVector Divide = FMath::Lerp(Hip, Neck, 0.52) + Forward * 23.0;
+            for (const double Direction : {-1.0, 1.0})
+            {
+                for (int32 Frame = 0; Frame < 53; ++Frame)
+                {
+                    TickActivity(Divide + FVector::UpVector * (Direction * 1.7));
+                }
+                bool bSteady = true;
+                for (int32 Frame = 0; Frame < 33; ++Frame)
+                {
+                    const FVector Eye = Divide + FVector::UpVector * (Frame % 2 ? 0.75 : -0.75);
+                    TickActivity(Eye);
+                    const float Pulse = Companion->SampleCareSound(Eye, Across).Heart;
+                    bSteady &= Direction > 0.0 ? MotionRig->GetHugWeight() > 0.9 && Pulse > 0.9f
+                        : MotionRig->GetBellyWeight() > 0.9 && Pulse == 0.0f;
+                }
+                TestTrue(TEXT("A still viewer near the chest and abdomen boundary keeps the same response"), bSteady);
+                for (int32 Frame = 0; Frame < 30; ++Frame) { TickActivity(OffLap); }
+            }
         }
 
         // Test each thigh separately at headset rate. On the right the viewer also rolls their head.
@@ -900,7 +996,7 @@ bool FPillowStarsCompanionProximityTest::RunTest(const FString& Parameters)
                 LargestStep = FMath::Max(LargestStep, Step(Eye));
                 const auto Cue = Companion->SampleCareSound(Eye, Across);
                 Hair = FMath::Max(Hair, Cue.Hair);
-                bOtherHandClear &= Cue.Cloth == 0.0f && (Frame >= 50 || Silent(Cue));
+                bOtherHandClear &= Cue.Cloth == 0.0f && Cue.Heart == 0.0f && (Frame >= 50 || Silent(Cue));
                 if (MotionRig->GetCaressWeight() < 0.95) { continue; }
                 const FVector Contact = Palm(bLeft) - Eye;
                 Closest = FMath::Min(Closest, Contact.Length());

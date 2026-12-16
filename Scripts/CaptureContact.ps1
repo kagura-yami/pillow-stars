@@ -22,7 +22,7 @@ if (!$SkipBuild) {
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
 $name = if ($ASMR) { "ASMR-$Avatar" } elseif ($Care) { "Care-$Avatar" } else { "Contact-$Avatar" }
-$expected = if ($ASMR) { 780 } else { 420 }
+$expected = if ($ASMR) { 38 * 30 } else { 14 * 30 }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'

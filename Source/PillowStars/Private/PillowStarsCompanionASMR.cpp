@@ -47,12 +47,16 @@ struct FPillowASMRControls
     static_assert(std::atomic<uint64>::is_always_lock_free);
     std::atomic<uint64> Mix{0};
 
-    void Set(float Pan, float Hair, float Cloth, float Breath)
+    // Four 12-bit gains leave the high 16 bits for the signed ear direction.
+    static constexpr uint64 GainMask = 0xfffu;
+
+    void Set(float Pan, float Hair, float Cloth, float Breath, float Heart)
     {
-        const auto Pack = [](float Value) { return static_cast<uint64>(FMath::RoundToInt(Level(Value) * 65535.0f)); };
+        const auto Pack = [](float Value) { return static_cast<uint64>(FMath::RoundToInt(Level(Value) * float(GainMask))); };
         const float Bearing = FMath::IsFinite(Pan) ? FMath::Clamp(Pan, -1.0f, 1.0f) : 0.0f;
         const uint64 Direction = static_cast<uint64>(FMath::RoundToInt(Bearing * 32767.0f) + 32767);
-        Mix.store(Pack(Hair) | (Pack(Cloth) << 16) | (Pack(Breath) << 32) | (Direction << 48), std::memory_order_relaxed);
+        Mix.store(Pack(Hair) | (Pack(Cloth) << 12) | (Pack(Breath) << 24) | (Pack(Heart) << 36)
+            | (Direction << 48), std::memory_order_relaxed);
     }
 };
 
@@ -65,8 +69,12 @@ public:
     int32 OnGenerateAudio(float* Output, int32 NumSamples) override
     {
         const uint64 Mix = Controls->Mix.load(std::memory_order_relaxed);
-        const auto Unpack = [Mix](int32 Shift) { return static_cast<float>((Mix >> Shift) & 65535u) / 65535.0f; };
-        const FVector3f Target(Unpack(0), Unpack(16), Unpack(32));
+        const auto Unpack = [Mix](int32 Shift)
+        {
+            constexpr uint64 Mask = FPillowASMRControls::GainMask;
+            return float((Mix >> Shift) & Mask) / float(Mask);
+        };
+        const FVector4f Target(Unpack(0), Unpack(12), Unpack(24), Unpack(36));
         const float TargetPan = static_cast<float>(Mix >> 48) / 32767.0f - 1.0f;
         if (!bStarted) { Pan = TargetPan; bStarted = true; }
         for (int32 I = 0; I + 1 < NumSamples; I += Channels)
@@ -106,6 +114,29 @@ private:
         return static_cast<float>(State >> 8) * (1.0f / 8388608.0f) - 1.0f;
     }
 
+    // Advance on the audio clock. Lock the timing of each pair at its onset so
+    // a small variation in pressure changes the next interval, never the pitch mid-beat.
+    float Heartbeat(float Drift, float LowNoise)
+    {
+        if (BeatFrame == 0) { BeatPeriod = Rate + FMath::RoundToInt(0.10f * Rate * Drift); }
+        const int32 Frame = BeatFrame;
+        if (++BeatFrame >= BeatPeriod) { BeatFrame = 0; }
+
+        const int32 SecondStart = BeatPeriod * 27 / 100;
+        const bool bSecond = Frame >= SecondStart;
+        const int32 Offset = bSecond ? Frame - SecondStart : Frame;
+        const int32 Length = bSecond ? 2568 : 3528; // 107 and 147 ms at 24 kHz.
+        if (Offset >= Length) { return 0.0f; }
+
+        // Soft attack, falling pitch and a shorter, quieter second sound. The
+        // higher resonance carries the pulse on small headset speakers.
+        const float U = float(Offset) / float(Length);
+        const float Envelope = FMath::Square(6.75f * U * FMath::Square(1.0f - U));
+        const float Phase = (UE_TWO_PI / Rate) * Offset * ((bSecond ? 125.0f : 102.0f) - 26.0f * U);
+        const float Tone = 0.74f * FMath::Sin(Phase) + 0.26f * FMath::Sin(1.62f * Phase);
+        return (bSecond ? 0.067f : 0.11f) * Envelope * (Tone + 0.90f * LowNoise);
+    }
+
     float Texture()
     {
         // The wrist and chest define the long strokes. Uneven pressure, folds
@@ -125,11 +156,15 @@ private:
         const float Air = Noise();
         const float Breath = (Throat.Process(Air, 0.155f + 0.018f * Drift) * 0.24f
             + Mouth.Process(Air, 0.37f - 0.036f * Drift) * 0.074f) * (1.0f + 0.22f * Drift);
-        return FMath::Clamp(Gain.X * Hair + Gain.Y * Cloth + Gain.Z * Breath, -0.86f, 0.86f);
+        float Mix = Gain.X * Hair + Gain.Y * Cloth + Gain.Z * Breath;
+        if (Gain.W > 1.e-5f) { Mix += Gain.W * Heartbeat(Drift, Floor); }
+        else { BeatFrame = 0; }
+        return FMath::Clamp(Mix, -0.86f, 0.86f);
     }
 
     uint32 State;
-    FVector3f Gain = FVector3f::ZeroVector;
+    FVector4f Gain{0.0f, 0.0f, 0.0f, 0.0f};
+    int32 BeatFrame = 0, BeatPeriod = Rate;
     bool bStarted = false;
     float Pan = 0.0f;
     float Pressure = 0.0f, Fibres = 0.0f;
@@ -156,9 +191,9 @@ ISoundGeneratorPtr UPillowStarsASMRWave::CreateSoundGenerator(const FSoundGenera
     return MakeShared<FPillowASMRGenerator, ESPMode::ThreadSafe>(Controls.ToSharedRef(), GetTypeHash(Params.InstanceID) ^ 0x559dc361u);
 }
 
-void UPillowStarsASMRWave::SetMix(float Pan, float Hair, float Cloth, float Breath)
+void UPillowStarsASMRWave::SetMix(float Pan, float Hair, float Cloth, float Breath, float Heart)
 {
-    Controls->Set(Pan, Hair, Cloth, Breath);
+    Controls->Set(Pan, Hair, Cloth, Breath, Heart);
 }
 
 UPillowStarsCompanionASMR::UPillowStarsCompanionASMR(const FObjectInitializer& Init) : Super(Init)
@@ -168,7 +203,7 @@ UPillowStarsCompanionASMR::UPillowStarsCompanionASMR(const FObjectInitializer& I
     bStopWhenOwnerDestroyed = true;
 }
 
-void UPillowStarsCompanionASMR::Update(float Volume, float Pan, float Hair, float Cloth, float Breath)
+void UPillowStarsCompanionASMR::Update(float Volume, float Pan, float Hair, float Cloth, float Breath, float Heart)
 {
     const float Master = Level(Volume);
     if (Master <= UE_KINDA_SMALL_NUMBER)
@@ -177,7 +212,7 @@ void UPillowStarsCompanionASMR::Update(float Volume, float Pan, float Hair, floa
         bRequested = false;
         return;
     }
-    if (FMath::Max3(Level(Hair), Level(Cloth), Level(Breath)) <= UE_KINDA_SMALL_NUMBER)
+    if (FMath::Max(FMath::Max3(Level(Hair), Level(Cloth), Level(Breath)), Level(Heart)) <= UE_KINDA_SMALL_NUMBER)
     {
         Clear();
         return;
@@ -189,7 +224,7 @@ void UPillowStarsCompanionASMR::Update(float Volume, float Pan, float Hair, floa
         Wave = NewObject<UPillowStarsASMRWave>(this);
         SetSound(Wave);
     }
-    Wave->SetMix(Pan, Hair, Cloth, Breath);
+    Wave->SetMix(Pan, Hair, Cloth, Breath, Heart);
     if (VolumeMultiplier != Master) { SetVolumeMultiplier(Master); }
     if (!bRequested)
     {
@@ -206,14 +241,14 @@ void UPillowStarsCompanionASMR::Clear()
 }
 
 #if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
-void FPillowASMRTrack::AppendFrame(float Volume, float Pan, float Hair, float Cloth, float Breath)
+void FPillowASMRTrack::AppendFrame(float Volume, float Pan, float Hair, float Cloth, float Breath, float Heart)
 {
     if (!Generator)
     {
         Generator = MakeShared<FPillowASMRGenerator, ESPMode::ThreadSafe>(
             MakeShared<FPillowASMRControls, ESPMode::ThreadSafe>(), 0x559dc361u);
     }
-    Generator->Controls->Set(Pan, Hair, Cloth, Breath);
+    Generator->Controls->Set(Pan, Hair, Cloth, Breath, Heart);
     float Buffer[Channels * Rate / 30];
     Generator->OnGenerateAudio(Buffer, UE_ARRAY_COUNT(Buffer));
     const float Scale = 32767.0f * Level(Volume);
