@@ -1,6 +1,7 @@
 #include "PillowStarsGameMode.h"
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionASMR.h"
 #include "PillowStarsAtmosphere.h"
 #include "PillowStarsMotionLibrary.h"
 #include "PillowStarsCompanionDialogue.h"
@@ -597,8 +598,9 @@ void APillowStarsPawn::AdvanceEvening(float Step, const FVector& Viewer, bool bQ
 }
 
 void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid,
-    const FVector& HeadForward)
+    const FVector& HeadForward, const FVector& HeadUp)
 {
+    const FVector Up = HeadUp.IsNearlyZero() ? View->GetUpVector() : HeadUp;
     const bool bPlacing = IsPlacingCompanion();
     const bool bConversing = bViewValid && !bEnding && !bPlacing && CompanionDialogue->IsConversing();
     const bool bUsingPanel = CompanionPreferences.Pace == EPillowCompanionPace::Gradual && Panel->IsVisible();
@@ -657,13 +659,23 @@ void APillowStarsPawn::AdvanceCompanionInteraction(float DeltaSeconds, const FVe
         }
         const bool bShow = bViewValid && !bEnding && !bPlacing;
         Guest->SetDialogueExpression(bShow ? GuestDialogue.Get() : nullptr);
-        Guest->Advance(DeltaSeconds, Viewer, bViewValid, View->GetUpVector());
+        Guest->Advance(DeltaSeconds, Viewer, bViewValid, Up);
         FVector Anchor = FVector::ZeroVector;
         const bool bTarget = bShow && Guest->GetActionAnchor(Anchor);
         GuestDialogue->Advance(DeltaSeconds, Anchor, Viewer, bTarget);
     }
     Companion->SetDialogueExpression(bViewValid && !bEnding && !bPlacing ? CompanionDialogue.Get() : nullptr);
-    Companion->Advance(DeltaSeconds, Viewer, bViewValid, View->GetUpVector());
+    Companion->Advance(DeltaSeconds, Viewer, bViewValid, Up);
+    // One listener and one close-up source. A standing visitor never doubles it.
+    const float CareVolume = CompanionVolume();
+    if (bUnoccupied && CompanionPreferences.bASMR && Routine == EPillowCompanionRoutine::Normal
+        && CareVolume > UE_KINDA_SMALL_NUMBER)
+    {
+        const FVector Right = HeadForward.IsNearlyZero() ? View->GetRightVector() : (Up ^ HeadForward).GetSafeNormal();
+        const FPillowCareSound Cue = Companion->SampleCareSound(Viewer, Right);
+        CareAudio->Update(CareVolume, Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath);
+    }
+    else { CareAudio->Clear(); }
     FVector Head;
     const bool bDialogueTarget = bViewValid && bCompanion && !bEnding && !bPlacing && Companion->GetActionAnchor(Head);
     const bool bInvited = Companion->ConsumeSeatInvitation();
@@ -741,6 +753,16 @@ void APillowStarsPawn::ReceiveCompanionDirective(EPillowCompanionDirective Direc
         return;
     }
     DeferCompanionRest();
+    if (Directive == EPillowCompanionDirective::Lap)
+    {
+        if (Companion->OfferLap())
+        {
+            CompanionDialogue->Dismiss();
+            CompanionDialogue->Say(NSLOCTEXT("PillowStarsCompanionDialogue", "LapOffer", "靠在我膝上吧"), EPillowCompanionLine::Nod);
+        }
+        else { CompanionDialogue->Respond(Directive, false); }
+        return;
+    }
     if (Directive == EPillowCompanionDirective::Greet)
     {
         Companion->RequestGesture(EPillowCompanionGesture::Greet);

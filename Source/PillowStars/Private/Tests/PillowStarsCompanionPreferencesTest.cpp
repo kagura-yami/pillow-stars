@@ -26,7 +26,7 @@ bool FPillowStarsCompanionPreferencesTest::RunTest(const FString& Parameters)
     const auto HasDefaults = [&]
     {
         const FPreset Value = FPreset::Load(Path);
-        return Value.Pace == EPace::Natural && Value.bRememberAvatar && Value.Avatar == EPillowControl::AvatarVictoria;
+        return Value.Pace == EPace::Natural && Value.bRememberAvatar && Value.Avatar == EPillowControl::AvatarVictoria && Value.bASMR;
     };
     TestTrue(TEXT("New installations use the natural pace and default avatar"), HasDefaults());
     FPreset Choice;
@@ -37,20 +37,26 @@ bool FPillowStarsCompanionPreferencesTest::RunTest(const FString& Parameters)
         for (const EPillowControl Avatar : PillowPanelLayout::Avatars)
         {
             Choice.Avatar = Avatar;
-            TestTrue(TEXT("Save and replace companion preferences"), Choice.Save(Path));
-            const FPreset Loaded = FPreset::Load(Path);
-            TestTrue(TEXT("The pace and avatar round-trip together"),
-                Loaded.Pace == Pace && Loaded.bRememberAvatar && Loaded.Avatar == Avatar);
+            for (const bool bASMR : {true, false})
+            {
+                Choice.bASMR = bASMR;
+                TestTrue(TEXT("Save and replace companion preferences"), Choice.Save(Path));
+                const FPreset Loaded = FPreset::Load(Path);
+                TestTrue(TEXT("The pace, avatar and ASMR setting round-trip independently"),
+                    Loaded.Pace == Pace && Loaded.bRememberAvatar && Loaded.Avatar == Avatar && Loaded.bASMR == bASMR);
+            }
         }
     }
 
+    Choice.bASMR = false;
     Choice.bRememberAvatar = false;
     TArray<uint8> Disabled;
     TestTrue(TEXT("Opting out replaces the saved choice"),
         Choice.Save(Path) && FFileHelper::LoadFileToArray(Disabled, *Path));
     const FPreset Forgotten = FPreset::Load(Path);
-    TestTrue(TEXT("Opting out keeps the pace but forgets the avatar"),
-        !Forgotten.bRememberAvatar && Forgotten.Avatar == EPillowControl::AvatarVictoria && Forgotten.Pace == EPace::Quiet);
+    TestTrue(TEXT("Opting out keeps the pace and muted ASMR but forgets the avatar"),
+        !Forgotten.bRememberAvatar && Forgotten.Avatar == EPillowControl::AvatarVictoria
+        && Forgotten.Pace == EPace::Quiet && !Forgotten.bASMR);
     Choice.Avatar = EPillowControl::AvatarLime;
     TArray<uint8> Bytes;
     TestTrue(TEXT("Changing avatars after opt-out leaves no record of which one was chosen"),
@@ -58,8 +64,10 @@ bool FPillowStarsCompanionPreferencesTest::RunTest(const FString& Parameters)
 
     Choice.bRememberAvatar = true;
     Choice.Pace = EPace::Gradual;
+    Choice.bASMR = true;
     if (!TestTrue(TEXT("Opting back in records the current avatar and pace using stable identifiers"),
-        Choice.Save(Path) && FFileHelper::LoadFileToArray(Bytes, *Path) && Bytes.Num() == 12 && Bytes[5] == 1 && Bytes[6] == 3))
+        Choice.Save(Path) && FFileHelper::LoadFileToArray(Bytes, *Path) && Bytes.Num() == 12
+        && Bytes[4] == 1 && Bytes[5] == 1 && Bytes[6] == 3 && Bytes[7] == 0))
     {
         return false;
     }
@@ -71,8 +79,8 @@ bool FPillowStarsCompanionPreferencesTest::RunTest(const FString& Parameters)
     Choice.Pace = static_cast<EPace>(255);
     TestFalse(TEXT("Unknown paces cannot overwrite a valid file"), Choice.Save(Path));
     const FPreset Previous = FPreset::Load(Path);
-    TestTrue(TEXT("Rejected writes preserve the last valid preferences"),
-        Previous.bRememberAvatar && Previous.Pace == EPace::Gradual && Previous.Avatar == EPillowControl::AvatarLime);
+    TestTrue(TEXT("Legacy records preserve the saved pace and avatar with near-ear sounds enabled"),
+        Previous.bRememberAvatar && Previous.Pace == EPace::Gradual && Previous.Avatar == EPillowControl::AvatarLime && Previous.bASMR);
 
     const auto Reject = [&](const TCHAR* Message, const TArray<uint8>& Invalid)
     {
@@ -87,10 +95,19 @@ bool FPillowStarsCompanionPreferencesTest::RunTest(const FString& Parameters)
         Reject(Message, Invalid);
     };
     RejectField(TEXT("Ignore foreign records"), 0, 0);
-    RejectField(TEXT("Ignore unsupported versions"), 4, 2);
+    RejectField(TEXT("Ignore unsupported versions"), 4, 3);
     RejectField(TEXT("Ignore unknown pace IDs"), 5, 255);
     RejectField(TEXT("Ignore unknown avatar IDs"), 6, 255);
-    RejectField(TEXT("Ignore unsupported flags"), 7, 1);
+    RejectField(TEXT("Legacy records still require an empty reserved byte"), 7, 1);
+    Choice.Pace = EPace::Gradual;
+    Choice.bASMR = false;
+    if (!TestTrue(TEXT("An opt-out uses the new record version without increasing storage"),
+        Choice.Save(Path) && FFileHelper::LoadFileToArray(Bytes, *Path)
+        && Bytes.Num() == 12 && Bytes[4] == 2 && Bytes[7] == 1)) { return false; }
+    RejectField(TEXT("Ignore unknown audio flags"), 7, 3);
+    Bytes[7] ^= 1;
+    Reject(TEXT("Detect a corrupted audio choice"), Bytes);
+    Bytes[7] ^= 1;
     Bytes[5] ^= 1;
     Reject(TEXT("Detect a corrupted but in-range pace"), Bytes);
     Bytes.Pop();

@@ -4,7 +4,8 @@ param(
     [string]$EngineRoot = 'C:\Apps\UE\UE_5.6',
     [ValidateSet('Victoria','Eku','Chiffon','Lime','Chocolat')][string]$Avatar = 'Victoria',
     [switch]$SkipBuild,
-    [switch]$Care
+    [switch]$Care,
+    [switch]$ASMR
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,8 @@ if (!$SkipBuild) {
 }
 
 $Avatar = $Avatar.Substring(0,1).ToUpperInvariant() + $Avatar.Substring(1).ToLowerInvariant()
-$name = if ($Care) { "Care-$Avatar" } else { "Contact-$Avatar" }
+$name = if ($ASMR) { "ASMR-$Avatar" } elseif ($Care) { "Care-$Avatar" } else { "Contact-$Avatar" }
+$expected = if ($ASMR) { 780 } else { 420 }
 $report = Join-Path $root ("Saved\DesktopReports\$name-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $report | Out-Null
 $log = Join-Path $report 'Capture.log'
@@ -31,6 +33,7 @@ $arguments = @(
     ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
 )
 if ($Care) { $arguments += '-PillowContactCare' }
+if ($ASMR) { $arguments += '-PillowContactASMR' }
 $start = Get-Date
 $process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
 $index = Join-Path $report 'index.json'
@@ -42,17 +45,24 @@ $trace = Join-Path $checks "$name.csv"
 $stream = Get-Item -LiteralPath $raw -ErrorAction SilentlyContinue
 $samples = Get-Item -LiteralPath $trace -ErrorAction SilentlyContinue
 if (!$stream -or !$samples -or $stream.LastWriteTime -lt $start -or $samples.LastWriteTime -lt $start -or
-    $stream.Length -ne (420L * 768 * 704 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne 420) {
+    $stream.Length -ne ([long]$expected * 768 * 704 * 4) -or @(Import-Csv -LiteralPath $trace).Count -ne $expected) {
     throw "Incomplete contact capture. See $index."
 }
 
 # Preserve the video and matching joint samples even if a pose assertion failed.
 $video = Join-Path $report "$name.mp4"
 Copy-Item -LiteralPath $trace -Destination $report
-& ffmpeg -nostdin -v error -f rawvideo -pixel_format bgra -video_size 768x704 -framerate 30 -i $raw -an -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart $video
+$audioArgs = @('-an')
+if ($ASMR) {
+    $wave = Get-Item -LiteralPath (Join-Path $checks "$name.wav")
+    if ($wave.LastWriteTime -lt $start) { throw "Stale contact sound. See $index." }
+    Copy-Item -LiteralPath $wave.FullName -Destination $report
+    $audioArgs = @('-i', $wave.FullName, '-c:a', 'aac', '-b:a', '128k')
+}
+& ffmpeg -nostdin -v error -f rawvideo -pixel_format bgra -video_size 768x704 -framerate 30 -i $raw @audioArgs -c:v libx264 -threads 4 -preset fast -crf 14 -pix_fmt yuv420p -movflags +faststart $video
 if ($LASTEXITCODE -ne 0) { throw "Encoding failed. Raw frames retained at $raw." }
 $frames = & ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 $video
-if ($LASTEXITCODE -ne 0 -or $frames -ne '420') { throw "Incomplete video. Raw frames retained at $raw." }
+if ($LASTEXITCODE -ne 0 -or [int]$frames -ne $expected) { throw "Incomplete video. Raw frames retained at $raw." }
 Remove-Item -LiteralPath $raw
 Write-Output $video
 if ($process.ExitCode -ne 0 -or $result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains 'PillowCapture.Contact') {

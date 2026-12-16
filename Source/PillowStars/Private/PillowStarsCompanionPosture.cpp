@@ -215,6 +215,10 @@ void UPillowStarsCompanion::AdvancePosture(float Step, bool bSeated, bool bFree,
         Accent.Pitch -= 6.0 * MotionRig->GetLapSupport() + 13.0 * Stroke;
         Accent.Yaw += 9.0 * Bearing;
         Accent.Roll -= 2.8 * Bearing;
+        const double Lean = MotionRig->ShoulderLean();
+        Ribs.Roll += 1.9 * Lean;
+        Ribs.Yaw += 2.6 * Lean;
+        Shoulder[Lean > 0.0 ? 1 : 0] -= 0.46 * FMath::Abs(Lean);
     }
     // Eyes acquire the bearing first, then give up the excess angle as the head
     // arrives. Preserve independent blink, reading and pillow controls.

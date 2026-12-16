@@ -11,6 +11,7 @@ enum class EPillowCompanionDirective : uint8
     LieDown,
     ChangePose,
     Greet,
+    Lap,
     Dismiss,
 };
 

@@ -5,6 +5,7 @@
 #include "PillowStarsBedPosePlacement.h"
 #include "PillowStarsBedsidePlacement.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionASMR.h"
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsEntranceDoor.h"
 #include "PillowStarsGoodnight.h"
@@ -157,6 +158,8 @@ APillowStarsPawn::APillowStarsPawn()
     Atmosphere->SetupAttachment(GetRootComponent());
     Companion = CreateDefaultSubobject<UPillowStarsCompanion>(TEXT("Companion"));
     Companion->SetupAttachment(GetRootComponent());
+    CareAudio = CreateDefaultSubobject<UPillowStarsCompanionASMR>(TEXT("CompanionASMR"));
+    CareAudio->SetupAttachment(GetRootComponent());
     CompanionDialogue = CreateDefaultSubobject<UPillowStarsCompanionDialogue>(TEXT("CompanionDialogue"));
     CompanionDialogue->SetupAttachment(GetRootComponent());
     EntranceDoor = CreateDefaultSubobject<UPillowStarsEntranceDoor>(TEXT("EntranceDoor"));
@@ -291,6 +294,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
     bool bViewValid = true;
     FVector ViewerPosition = View->GetComponentLocation();
     FVector HeadForward = View->GetForwardVector();
+    FVector HeadUp = View->GetUpVector();
 
 #if PLATFORM_ANDROID
     IOpenXRHMD* Hmd = GEngine->XRSystem.IsValid() ? GEngine->XRSystem->GetIOpenXRHMD() : nullptr;
@@ -309,6 +313,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         {
             TrackingOrientation = TrackingToWorld.TransformRotation(TrackingOrientation);
             HeadForward = TrackingOrientation.GetForwardVector();
+            HeadUp = TrackingOrientation.GetUpVector();
         }
     }
     const bool bWasBedsideViewValid = bBedsideViewValid;
@@ -417,7 +422,7 @@ void APillowStarsPawn::Tick(float DeltaSeconds)
         Sky->Advance(DeltaSeconds, View->GetForwardVector());
     }
     Atmosphere->Advance(DeltaSeconds);
-    AdvanceCompanionInteraction(DeltaSeconds, ViewerPosition, bBedsideViewValid, HeadForward);
+    AdvanceCompanionInteraction(DeltaSeconds, ViewerPosition, bBedsideViewValid, HeadForward, HeadUp);
 }
 
 bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, double Now)
@@ -2261,6 +2266,7 @@ void APillowStarsPawn::ApplyCompanionPose(const FTransform& Placement, EPillowCo
 
 void APillowStarsPawn::ClearCompanion()
 {
+    CareAudio->Clear();
     DismissGuest();
     CancelPendingSummon();
     if (!bEnding)

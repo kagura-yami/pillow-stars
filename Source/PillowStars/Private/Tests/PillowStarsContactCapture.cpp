@@ -1,6 +1,7 @@
 #if PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS
 
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionASMR.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
@@ -37,7 +38,7 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
     auto* Actor = NewObject<UPillowStarsCompanion>(Owner);
     Owner->SetRootComponent(Actor);
     Actor->RegisterComponent();
-    Actor->SetRoomBrightness(0.88f);
+    Actor->SetRoomBrightness(FParse::Param(FCommandLine::Get(), TEXT("PillowContactASMR")) ? 0.55f : 0.88f);
     Actor->Build();
     auto* Rig = Owner->FindComponentByClass<UPillowStarsCompanionRig>();
     if (!TestTrue(TEXT("Contact rig available"), Rig && (Avatar == TEXT("Victoria")
@@ -47,7 +48,8 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
         return false;
     }
     const FVector Seat(0, 0, 53);
-    const bool bCare = FParse::Param(FCommandLine::Get(), TEXT("PillowContactCare"));
+    const bool bASMR = FParse::Param(FCommandLine::Get(), TEXT("PillowContactASMR"));
+    const bool bCare = bASMR || FParse::Param(FCommandLine::Get(), TEXT("PillowContactCare"));
     Actor->Place(Seat, FVector::ForwardVector);
     Actor->SetAutonomous(false);
     Actor->SetActivityContext({}, !bCare, 0.0f);
@@ -69,7 +71,7 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
 
     // Warm up the imported rig and masked materials before advancing the fixed clock.
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.6f));
-    const auto Record = [this, Owner, Actor, Rig, Bed, Seat, Avatar, bCare]()
+    const auto Record = [this, Owner, Actor, Rig, Bed, Seat, Avatar, bCare, bASMR]()
     {
         Actor->Place(Seat, FVector::ForwardVector);
         Actor->SetAutonomous(false);
@@ -109,14 +111,17 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
         const FVector RestHead = Joint(0);
         const FVector RestChest = Joint(2);
         const FVector Far = Skull + FVector(75, -4, 0);
-        constexpr int32 Width = 768, Height = 704, Rate = 30, FrameCount = 14 * Rate;
+        constexpr int32 Width = 768, Height = 704, Rate = 30;
+        const int32 FrameCount = (bASMR ? 26 : 14) * Rate;
+        const FVector Shoulder = Rig->GetBoneLocation(TEXT("J_Bip_L_UpperArm"));
+        FPillowASMRTrack Sound;
         const FString Directory = FPaths::ProjectSavedDir() / TEXT("DesktopChecks");
         IFileManager::Get().MakeDirectory(*Directory, true);
-        const FString Path = Directory / (FString(bCare ? TEXT("Care-") : TEXT("Contact-")) + Avatar);
+        const FString Path = Directory / (FString(bASMR ? TEXT("ASMR-") : bCare ? TEXT("Care-") : TEXT("Contact-")) + Avatar);
         TUniquePtr<FArchive> Frames(IFileManager::Get().CreateFileWriter(*(Path + TEXT(".bgra"))));
         if (!TestTrue(TEXT("Open contact stream"), Frames.IsValid())) { Owner->Destroy(); return true; }
         const FVector Focus = Seat + (bCare ? FVector(14, -3, 42) : FVector(12, 0, 39));
-        const FVector Eye = Focus + (bCare ? FVector(148, -192, 58) : FVector(116, -244, 34));
+        const FVector Eye = Focus + (bASMR ? FVector(203, -123, 63) : bCare ? FVector(148, -192, 58) : FVector(116, -244, 34));
         auto* Capture = NewObject<USceneCaptureComponent2D>(Owner);
         Capture->bCaptureEveryFrame = false;
         Capture->bCaptureOnMovement = false;
@@ -146,13 +151,16 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
                 TEXT("right_wrist_x,right_wrist_y,right_wrist_z,right_middle_x,right_middle_y,right_middle_z,")
                 TEXT("head_forward_x,head_forward_y,head_forward_z,nuzzle,caress");
         }
+        if (bASMR) { Trace += TEXT(",shoulder,forehead,pan,hair,cloth,breath"); }
         Trace += TEXT("\n");
         const FQuat RestHeadRotation = Rig->GetBoneQuaternion(Bones[0]);
         const FQuat RestChestRotation = Rig->GetBoneQuaternion(Bones[2]);
         const double Focal = 0.5 * Width / FMath::Tan(FMath::DegreesToRadians(Capture->FOVAngle * 0.5));
         bool bStable = true;
+        double Peaks[4]{};
         for (int32 Frame = 0; Frame < FrameCount; ++Frame)
         {
+            if (bASMR && Frame == 5 * Rate) { TestTrue(TEXT("Offer before the head arrives"), Actor->OfferLap()); }
             FVector Viewer = Far, Palm = FVector::ZeroVector;
             bool bHand = false;
             const TCHAR* Phase = TEXT("cheek");
@@ -176,10 +184,20 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
                         const FVector Touch = Skull + FVector(20, -10 + 3.0 * Rub, 1.5 * Rub);
                         Viewer = FMath::Lerp(Away, Touch, Pulse(.15, 1.10, 4.30, 5.0));
                     }
-                    else
+                    else if (T < 14.0)
                     {
                         Phase = T <= 13.0 ? TEXT("lap") : TEXT("lift");
                         Viewer = FMath::Lerp(Away, Lap + FVector(0, 0, 16), Pulse(5.0, 6.25, 13.0, 13.62));
+                    }
+                    else if (T < 18.5)
+                    {
+                        Phase = TEXT("forehead");
+                        Viewer = FMath::Lerp(Away, Skull + FVector(18, 0, 12), Pulse(14.0, 14.85, 17.55, 18.5));
+                    }
+                    else
+                    {
+                        Phase = TEXT("shoulder");
+                        Viewer = FMath::Lerp(Away, Shoulder + FVector(9, -8, 13), Pulse(18.5, 19.6, 24.75, 25.7));
                     }
                 }
                 else if (T <= 4.25)
@@ -237,6 +255,17 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
                 Trace += FString::Printf(TEXT(",%.5f,%.5f,%.5f,%.4f,%.4f"),
                     Forward.X, Forward.Y, Forward.Z, Rig->GetNuzzleWeight(), Rig->GetCaressWeight());
             }
+            if (bASMR)
+            {
+                const FPillowCareSound Cue = Actor->SampleCareSound(Viewer, -FVector::RightVector);
+                Sound.AppendFrame(0.85f, Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath);
+                Trace += FString::Printf(TEXT(",%.4f,%.4f,%.4f,%.4f,%.4f,%.4f"),
+                    Rig->GetShoulderWeight(), Rig->GetForeheadWeight(), Cue.Pan, Cue.Hair, Cue.Cloth, Cue.Breath);
+                Peaks[0] = FMath::Max(Peaks[0], Rig->GetNuzzleWeight());
+                Peaks[1] = FMath::Max(Peaks[1], static_cast<double>(Cue.Hair));
+                Peaks[2] = FMath::Max(Peaks[2], Rig->GetForeheadWeight());
+                Peaks[3] = FMath::Max(Peaks[3], Rig->GetShoulderWeight());
+            }
             Trace += TEXT("\n");
             Capture->CaptureScene();
             if (!Target->ReadPixels(Pixels, Flags) || Pixels.Num() != Width * Height) { break; }
@@ -281,6 +310,14 @@ bool FPillowStarsContactCapture::RunTest(const FString& Parameters)
         TestTrue(TEXT("Saved all frames and traces"), Frames->Close() && bComplete
             && FFileHelper::SaveStringToFile(Trace, *(Path + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM));
         TestTrue(TEXT("Seat stays planted through every contact"), bStable);
+        if (bASMR)
+        {
+            TestTrue(TEXT("Save synchronised stereo contact samples"), Sound.Save(Path + TEXT(".wav")));
+            for (int32 I = 0; I < 4; ++I)
+            {
+                TestTrue(FString::Printf(TEXT("Contact phase %d reaches the expected response (%.2f)"), I, Peaks[I]), Peaks[I] > 0.55);
+            }
+        }
         Capture->DestroyComponent();
         Owner->Destroy();
         return true;

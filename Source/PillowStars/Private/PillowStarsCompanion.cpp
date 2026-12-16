@@ -864,6 +864,7 @@ void UPillowStarsCompanionRig::ResetBodyCollision()
     BodyRotation = FQuat::Identity;
     NeckRotation = FQuat::Identity;
     LapTime = CheekTime = LapOffset = 0.0;
+    ShoulderTime = LapOffer = LapReady = 0.0;
     Reply = {};
     BodyProbes.Reset();
     bBodySolvePending = false;
@@ -2076,6 +2077,17 @@ void UPillowStarsCompanion::SetAutonomous(bool bEnabled)
     ResetActivity();
 }
 
+bool UPillowStarsCompanion::OfferLap()
+{
+    if (!bPlaced || !MotionRig || bStanding || bEntering || bResting || bShowPreview
+        || Routine != EPillowCompanionRoutine::Normal || IsTransitioningPose()
+        || CurrentPose != EPillowCompanionPose::Seated) { return false; }
+    DeferAutonomousRest();
+    bAnnounceSeatInvitation = false;
+    MotionRig->OfferLap();
+    return true;
+}
+
 void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
 {
     if (!bPlaced || bEntering || bResting || !MotionRig || IsTransitioningPose()
@@ -2096,6 +2108,7 @@ void UPillowStarsCompanion::RequestGesture(EPillowCompanionGesture Gesture)
     {
         return;
     }
+    if (Gesture == EPillowCompanionGesture::Greet) { MotionRig->CancelLapOffer(); }
     ActiveGesture = Gesture;
     GestureTime = 0.0f;
     GestureCooldown = GestureRandom.FRandRange(14.0f, 24.0f);

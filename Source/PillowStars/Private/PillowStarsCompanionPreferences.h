@@ -15,6 +15,7 @@ struct FPillowCompanionPreferences
     EPillowCompanionPace Pace = EPillowCompanionPace::Natural;
     bool bRememberAvatar = true;
     EPillowControl Avatar = EPillowControl::AvatarVictoria;
+    bool bASMR = true;
 
     bool Save(const FString& Path) const;
     static FPillowCompanionPreferences Load(const FString& Path);

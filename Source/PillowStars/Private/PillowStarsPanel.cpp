@@ -198,6 +198,7 @@ EMenuGlyph GetGlyph(EPillowControl Control)
     case EPillowControl::TimerApply: return EMenuGlyph::Check;
     case EPillowControl::TimerCustom:
     case EPillowControl::OpenMixer: return EMenuGlyph::Equalizer;
+    case EPillowControl::CompanionASMR:
     case EPillowControl::PickSounds:
     case EPillowControl::PageAudio: return EMenuGlyph::Wave;
     case EPillowControl::OpenRoutines:
@@ -754,6 +755,8 @@ FText SPillowStarsPanel::GetControlLabel(EPillowControl Control) const
     case EPillowControl::PaceQuiet: return LOCTEXT("Quiet", "安静陪伴");
     case EPillowControl::RememberAvatar: return Session.IsValid() && Session->IsControlSelected(Control)
         ? LOCTEXT("RememberOn", "记住角色 · 开") : LOCTEXT("RememberOff", "记住角色 · 关");
+    case EPillowControl::CompanionASMR: return Session.IsValid() && Session->IsControlSelected(Control)
+        ? LOCTEXT("ASMRon", "近耳 ASMR · 开") : LOCTEXT("ASMRoff", "近耳 ASMR · 关");
     case EPillowControl::AvatarVictoria: return LOCTEXT("AvatarVictoria", "维多利亚");
     case EPillowControl::AvatarEku: return LOCTEXT("AvatarEku", "Eku");
     case EPillowControl::AvatarLime: return LOCTEXT("AvatarLime", "Lime");
@@ -927,6 +930,7 @@ TSharedRef<SWidget> SPillowStarsPanel::MakeControl(EPillowControl Control, bool 
         || (Control >= EPillowControl::PlayRoutine1 && Control <= EPillowControl::PlayRoutine3)
         || Control == EPillowControl::SaveMix || Control == EPillowControl::ResumeBedtime || Control == EPillowControl::OpenRelease;
     const bool bCompactLabel = bAvatar || bTab || bUtility || bPace || Control == EPillowControl::RememberAvatar || Control == EPillowControl::Timer
+        || Control == EPillowControl::CompanionASMR
         || Control == EPillowControl::RoutineBreath || PillowPanelLayout::RoutineIndex(Control) != INDEX_NONE
         || Control == EPillowControl::Drowsy || Control == EPillowControl::ExtendTimer || Control == EPillowControl::TimerCustom;
     // The headset can show five actions across, including a four-character label beside the heart.
@@ -1429,25 +1433,37 @@ void SPillowStarsPanel::Construct(const FArguments& Args)
             })
         ]
     ];
-    Canvas->AddSlot().Position_Lambda([WeakSession = Session]
-    {
-        return FVector2D(WeakSession.IsValid() && WeakSession->HasAvatarChoices() ? 382 : 46, 294);
-    }).Size(FVector2D(652, 62))
+    const auto HintLeft = [WeakSession = Session] { return WeakSession.IsValid() && WeakSession->HasAvatarChoices() ? 382 : 46; };
+    Canvas->AddSlot().Position_Lambda([HintLeft] { return FVector2D(HintLeft(), 294); })
+        .Size_Lambda([HintLeft] { return FVector2D(698 - HintLeft(), 62); })
     [
-        SNew(SBox).VAlign(VAlign_Center)
+        SNew(SBox).VAlign(VAlign_Center).HAlign(HAlign_Center)
         .Visibility_Lambda([PageVisibility] { return PageVisibility(EPillowPanelPage::CompanionPreferences); })
         [
-            SNew(STextBlock).Font(Font(19)).ColorAndOpacity(SecondaryInk)
+            SNew(STextBlock).Font(Font(17)).ColorAndOpacity(SecondaryInk).Justification(ETextJustify::Center)
             .Text_Lambda([WeakSession = Session]
             {
                 const APillowStarsPawn* Pawn = WeakSession.Get();
-                if (!Pawn || !Pawn->HasAvatarChoices())
+                if (!Pawn) { return FText::GetEmpty(); }
+                if (Pawn->HasAvatarChoices() && Pawn->IsControlHovered(EPillowControl::RememberAvatar))
                 {
-                    return LOCTEXT("OneCompanion", "当前角色为维多利亚，陪伴节奏只保存在本机");
+                    return Pawn->IsControlSelected(EPillowControl::RememberAvatar)
+                        ? LOCTEXT("RecallAvatar", "下次默认选中她\n仍需手动召唤")
+                        : LOCTEXT("DefaultAvatar", "下次预选维多利亚\n仍需手动召唤");
                 }
-                return Pawn->IsControlSelected(EPillowControl::RememberAvatar)
-                    ? LOCTEXT("RecallAvatar", "下次默认选中她，仍需手动召唤")
-                    : LOCTEXT("DefaultAvatar", "下次预选维多利亚，仍需手动召唤");
+                if (!Pawn->IsControlSelected(EPillowControl::CompanionASMR))
+                {
+                    return LOCTEXT("ASMRdisabled", "近耳声已关闭\n她仍会用动作回应");
+                }
+                if (Pawn->GetSliderValue(EPillowControl::VolumeSlider) == 0.0f)
+                {
+                    return LOCTEXT("ASMRmasterMuted", "膝枕、靠肩或贴脸时触发\n总音量已静音");
+                }
+                if (Pawn->GetSliderValue(EPillowControl::CompanionLevel) == 0.0f)
+                {
+                    return LOCTEXT("ASMRlayerMuted", "膝枕、靠肩或贴脸时触发\n「陪伴音效」已静音");
+                }
+                return LOCTEXT("ASMRhelp", "膝枕、靠肩或贴脸时触发\n音量跟随「陪伴音效」");
             })
         ]
     ];

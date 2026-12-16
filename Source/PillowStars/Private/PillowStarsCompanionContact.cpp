@@ -1,5 +1,73 @@
 #include "PillowStarsCompanion.h"
 
+FPillowCareSound UPillowStarsCompanion::SampleCareSound(const FVector& Viewer, const FVector& Right) const
+{
+    if (!MotionRig || !bPlaced || !bViewerTracked || !bViewRenderable || bEntering || bStanding || bResting
+        || bShowPreview || bConversing || IsTransitioningPose() || ActiveGesture || CurrentPose != EPillowCompanionPose::Seated
+        || Routine != EPillowCompanionRoutine::Normal || SessionVisibility < 0.93f) { return {}; }
+    return MotionRig->SampleCareSound(Viewer, Right, Breath.Exhale);
+}
+
+FPillowCareSound UPillowStarsCompanionRig::SampleCareSound(const FVector& Viewer, const FVector& Right, float Exhale) const
+{
+    if (!bAllowContactReply || Reply.ListeningTime <= 0.0 || Reply.bReleasing || Reply.Kind == EReply::None
+        || Viewer.ContainsNaN() || Right.ContainsNaN()) { return {}; }
+    // The final bone pose trails tracking by one frame. Reject the old sound at
+    // once after a tracking jump instead of projecting it across the new room.
+    const FTransform& World = GetComponentTransform();
+    if (FVector::DistSquared(Viewer, World.TransformPosition(Reply.Anchor)) > FMath::Square(10.0)) { return {}; }
+    FVector Source;
+    if (!GetActivityHead(Source)) { return {}; }
+    FPillowCareSound Cue;
+    const double T = Reply.Age;
+    const double Weight = Reply.Weight();
+    const auto Pass = [T](double Start, double End)
+    {
+        // Derivative of the smoothstep used by the wrist, silent on the way back.
+        const double U = FMath::Clamp((T - Start) / (End - Start), 0.0, 1.0);
+        return 4.0 * U * (1.0 - U);
+    };
+    // Ease in even if the user arrives in the middle of a full exhale.
+    Cue.Breath = Exhale * static_cast<float>(FMath::SmoothStep(0.08, 0.48, Reply.ListeningTime));
+    if (Reply.Kind == EReply::Caress)
+    {
+        Cue.Breath *= 0.16f;
+        const FLimb& Hand = Arms[Reply.Side];
+        const TArray<FTransform>& Pose = GetComponentSpaceTransforms();
+        if (Weight > 0.0 && Hand.IsValid() && Pose.IsValidIndex(Hand.Extension))
+        {
+            const FVector Palm = World.TransformPosition(FMath::Lerp(Pose[Hand.End].GetLocation(),
+                Pose[Hand.Extension].GetLocation(), 0.65));
+            const double Contact = 1.0 - FMath::SmoothStep(15.0, 21.0, FVector::Dist(Palm, Viewer));
+            const double Sweep = Pass(0.87, 1.98) + (Reply.bShort ? 0.0 : 0.82 * Pass(2.50, 3.50));
+            Cue.Hair = static_cast<float>(Weight * Contact * Sweep);
+            Source = FMath::Lerp(Source, Palm, Weight);
+        }
+    }
+    else if (Reply.Kind == EReply::Shoulder)
+    {
+        const FLimb& Arm = Arms[Reply.Side];
+        if (Arm.IsValid())
+        {
+            const FVector Shoulder = World.TransformPosition(GetComponentSpaceTransforms()[Arm.Upper].GetLocation());
+            Source = FMath::Lerp(Source, Shoulder, 0.55);
+        }
+        const double End = Reply.bShort ? 3.8 : 5.0;
+        Cue.Cloth = static_cast<float>(0.84 * Pass(0.0, 1.30) + 0.57 * Pass(End, End + 1.35) + 0.09 * Exhale * Weight);
+        Cue.Breath *= 0.65f;
+    }
+    else if (Reply.Kind == EReply::Nuzzle)
+    {
+        const double Scale = Reply.bShort ? 0.76 : 1.0;
+        Cue.Cloth = static_cast<float>(Weight * (0.60 * Pass(0.41 * Scale, 0.99 * Scale)
+            + 0.46 * Pass(0.99 * Scale, 1.68 * Scale)));
+    }
+    else { Cue.Breath *= 0.80f; }
+    // World-space source and the actual ear axis, including the roll of a reclined listener.
+    Cue.Pan = static_cast<float>(FMath::Clamp(((Source - Viewer) | Right) / 17.0, -0.88, 0.88));
+    return Cue;
+}
+
 void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull)
 {
     const FTransform& World = GetComponentTransform();
@@ -32,19 +100,47 @@ void UPillowStarsCompanionRig::UpdateCloseContact(const TArray<FTransform>& Pose
     }
     // Allow a short crossing without starting a new social action. Ease the wrists off the lap and back.
     LapTime = FMath::Clamp(LapTime + Step * (bOverLap ? 2.1 : -1.6), 0.0, 1.0);
+    // The invitation opens her hands in advance. It never simulates contact or drives the viewer.
+    LapOffer = !bSeated || LapTime >= 0.70 ? 0.0 : FMath::Max(0.0, LapOffer - Step);
+    LapReady = FMath::Clamp(LapReady + Step * (LapOffer > 0.0 && bAllowContactReply ? 0.94 : -1.15), 0.0, 1.0);
     const FVector Offset = Eye - Skull;
     const FVector HeadUp = (Pose[HeadIndex].GetLocation() - Pose[NeckIndex].GetLocation()).GetSafeNormal();
     const FVector Local = World.InverseTransformVectorNoScale(Offset);
-    const bool bCheek = !bOverLap && !bProtectSupport && !Entrance
+    // Project into the animated shoulder frame on both sides. Avoid the neck, the
+    // space behind the back and deep intersections. The exit band absorbs HMD jitter.
+    bool bShoulder = false;
+    const double Margin = ShoulderTime > 0.0 ? 3.0 : 0.0;
+    if (bSeated && !bOverLap && FMath::Abs(Local.Y) > 15.0 - Margin && Local.Z < -4.5 + Margin
+        && Offset.SquaredLength() >= FMath::Square(17.0))
+    {
+        for (const FLimb& Arm : Arms)
+        {
+            if (!Arm.IsValid()) { continue; }
+            const FVector FromShoulder = World.InverseTransformVectorNoScale(
+                Eye - World.TransformPosition(Pose[Arm.Upper].GetLocation()));
+            bShoulder |= FromShoulder.X > -8.0 - Margin && FromShoulder.Z > 8.0 - Margin
+                && FromShoulder.SquaredLength() < FMath::Square(23.0 + Margin);
+        }
+    }
+    ShoulderTime = FMath::Clamp(ShoulderTime + Step * (bShoulder ? 3.0 : -2.0), 0.0, 1.0);
+    const bool bCheek = !bOverLap && !bShoulder && !bProtectSupport && !Entrance
         && Offset.SquaredLength() < FMath::Square(CheekTime > 0.0 ? 27.0 : 25.0)
-        && FMath::Abs(Local | HeadUp) < 13.5 && Local.X > -4.0;
+        && (Local | HeadUp) > -13.5 && (Local | HeadUp) < 18.0 && Local.X > -4.0;
     CheekTime = FMath::Clamp(CheekTime + Step * (bCheek ? 2.5 : -1.9), 0.0, 1.0);
-    AdvanceContactReply(Step, bOverLap, bCheek, LocalEye, Local);
+    EReply Requested = EReply::None;
+    if (bOverLap) { Requested = EReply::Caress; }
+    else if (bShoulder) { Requested = EReply::Shoulder; }
+    else if (bCheek && Offset.SquaredLength() >= FMath::Square(14.5) && Local.X >= 0.0)
+    {
+        const bool bHigh = (Local | HeadUp) > (Reply.Kind == EReply::Forehead ? 5.5 : 9.0);
+        Requested = bHigh && FMath::Abs(Local.Y) < 12.0 && Local.X > 8.0 ? EReply::Forehead : EReply::Nuzzle;
+    }
+    AdvanceContactReply(Step, bAllowContactReply ? Requested : EReply::None, LocalEye, Local);
 }
 
 void UPillowStarsCompanionRig::MakeRoomOnLap(TArray<FTransform>& Pose) const
 {
-    const double Weight = GetLapSupport();
+    const double Weight = FMath::Max(GetLapSupport(), 0.80 * FMath::SmoothStep(0.0, 1.0, LapReady));
     if (Weight <= 0.0 || Entrance || bBodyLying || bProtectSupport) { return; }
     for (int32 Side = 0; Side < 2; ++Side)
     {
@@ -62,26 +158,25 @@ void UPillowStarsCompanionRig::MakeRoomOnLap(TArray<FTransform>& Pose) const
         // A shallow arc clears the knees. Preserve the resting wrist and finger orientation.
         const FVector Target = FMath::Lerp(Wrist.GetLocation(), Outside, Weight)
             + FVector::UpVector * (18.0 * Weight * (1.0 - Weight));
-        SolveLimb(Pose, Arm, Target, Elbow - Shoulder + FVector(0.0, SideSign * Weight * (6.0 + 0.95 * Clearance), 0.0));
+        // Relax the elbow behind the wrist instead of lifting both upper arms out to the sides.
+        const FVector RestPole(-18.0, SideSign * (7.0 + 0.55 * Clearance), -10.0);
+        SolveLimb(Pose, Arm, Target, FMath::Lerp(Elbow - Shoulder, RestPole, Weight));
         RotateJoint(Pose, Arm.End, Wrist.GetRotation() * Pose[Arm.End].GetRotation().Inverse());
     }
 }
 
-void UPillowStarsCompanionRig::AdvanceContactReply(double Step, bool bOnLap, bool bAtCheek,
+void UPillowStarsCompanionRig::AdvanceContactReply(double Step, EReply Requested,
     const FVector& LocalEye, const FVector& ToViewer)
 {
     if (Step <= 0.0) { return; }
-    // Stay still through a glance, a foreground pass, or a deep tracking overlap.
-    const bool bFace = bAtCheek && ToViewer.Size() >= 14.5 && ToViewer.X >= 0.0;
-    const EReply Requested = !bAllowContactReply ? EReply::None
-        : bOnLap ? EReply::Caress : bFace ? EReply::Nuzzle : EReply::None;
     const bool bStroking = Reply.Kind == EReply::Caress;
+    const bool bShoulder = Reply.Kind == EReply::Shoulder;
     const auto BeginWait = [&]()
     {
         Reply = {};
         Reply.Kind = Requested;
         Reply.Anchor = LocalEye;
-        Reply.Wait = Requested == EReply::Caress ? 0.68 : 0.46;
+        Reply.Wait = Requested == EReply::Caress ? 0.68 : (Requested == EReply::Shoulder ? 0.84 : 0.46);
     };
 
     // During withdrawal the hand leaves the last contact point. Never follow a rising headset.
@@ -100,6 +195,7 @@ void UPillowStarsCompanionRig::AdvanceContactReply(double Step, bool bOnLap, boo
         return;
     }
     if (Reply.Kind == EReply::None) { return; }
+    if (Reply.ListeningTime > 0.0) { Reply.ListeningTime = FMath::Min(1.0, Reply.ListeningTime + Step); }
     if (Reply.Wait > 0.0)
     {
         if (FVector::DistSquared(LocalEye, Reply.Anchor) > FMath::Square(bStroking ? 3.4 : 4.2))
@@ -113,12 +209,14 @@ void UPillowStarsCompanionRig::AdvanceContactReply(double Step, bool bOnLap, boo
         Reply.Side = (bStroking ? LocalEye.Y : ToViewer.Y) > 0.0 ? 1 : 0;
         Reply.Anchor = Reply.Eye = LocalEye;
         Reply.Crown = LocalViewerUp;
+        if (Reply.ListeningTime == 0.0) { Reply.ListeningTime = Step; }
     }
 
     Reply.Age += Step;
-    const double Rise = bStroking ? 0.90 : 0.61;
-    const double End = bStroking ? (Reply.bShort ? 2.38 : 3.56) : (Reply.bShort ? 1.18 : 1.65);
-    const double Fall = bStroking ? 0.90 : 0.63;
+    const double Rise = bShoulder ? 1.30 : (bStroking ? 0.90 : 0.61);
+    const double End = bShoulder ? (Reply.bShort ? 3.8 : 5.0)
+        : bStroking ? (Reply.bShort ? 2.38 : 3.56) : (Reply.bShort ? 1.18 : 1.65);
+    const double Fall = bShoulder ? 1.35 : (bStroking ? 0.90 : 0.63);
     Reply.Blend = FMath::Min(FMath::Clamp(Reply.Age / Rise, 0.0, 1.0),
         FMath::Clamp((End + Fall - Reply.Age) / Fall, 0.0, 1.0));
     if (Reply.Age < End)
@@ -139,8 +237,8 @@ void UPillowStarsCompanionRig::AdvanceContactReply(double Step, bool bOnLap, boo
 
 void UPillowStarsCompanionRig::ApplyNuzzle(TArray<FTransform>& Pose) const
 {
-    const double Weight = GetNuzzleWeight();
-    if (Weight <= 0.0 || bBodyLying || Entrance || bProtectSupport) { return; }
+    const double Weight = Reply.Weight();
+    if (Weight <= 0.0 || bBodyLying || Entrance || bProtectSupport || Reply.Kind == EReply::Caress) { return; }
     const FVector Neck = Pose[NeckIndex].GetLocation();
     const FVector Head = Pose[HeadIndex].GetLocation();
     const FVector Up = (Head - Neck).GetSafeNormal();
@@ -154,6 +252,22 @@ void UPillowStarsCompanionRig::ApplyNuzzle(TArray<FTransform>& Pose) const
     // before the tangential stroke is over, keeping the existing passive clearance.
     const double Sign = Reply.Side == 0 ? -1.0 : 1.0;
     const double Time = Reply.Age / (Reply.bShort ? 0.76 : 1.0);
+    if (Reply.Kind == EReply::Shoulder)
+    {
+        // Let the neck settle toward the occupied shoulder. Leave clearance
+        // for the headset when the two heads are already touching.
+        const double Room = FMath::SmoothStep(20.0, 26.0, ToEye.Length());
+        RotateJoint(Pose, NeckIndex, FQuat(Across, FMath::DegreesToRadians(Weight * Room * 5.0)));
+        RotateJoint(Pose, HeadIndex, FRotator(-3.0 * Weight, Sign * Weight * 4.0, Sign * Weight * 6.5).Quaternion());
+        return;
+    }
+    if (Reply.Kind == EReply::Forehead)
+    {
+        const double Nod = FMath::SmoothStep(0.08, 0.76, Time) - FMath::SmoothStep(0.85, 1.85, Time);
+        RotateJoint(Pose, NeckIndex, FRotator(-Weight * 2.2, 0.0, 0.0).Quaternion());
+        RotateJoint(Pose, HeadIndex, FRotator(-Weight * (1.8 + 4.2 * Nod), 0.0, 0.0).Quaternion());
+        return;
+    }
     const double Rub = FMath::SmoothStep(0.41, 0.99, Time) - FMath::SmoothStep(0.99, 1.68, Time);
     const double Room = FMath::SmoothStep(19.5, 22.6, ToEye.Length());
     const double Lean = (Reply.bShort ? 4.7 : 6.4) * Room * (1.0 - 0.30 * Rub);

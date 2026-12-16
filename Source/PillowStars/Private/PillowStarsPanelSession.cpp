@@ -225,6 +225,9 @@ void APillowStarsPawn::ActivateCompanionPreference(EPillowControl Control)
         CompanionPreferences.bRememberAvatar = !CompanionPreferences.bRememberAvatar;
         CompanionPreferences.Avatar = CompanionPreferences.bRememberAvatar ? SelectedAvatar : EPillowControl::AvatarVictoria;
         break;
+    case EPillowControl::CompanionASMR:
+        CompanionPreferences.bASMR = !CompanionPreferences.bASMR;
+        break;
     case EPillowControl::PaceNatural: CompanionPreferences.Pace = EPillowCompanionPace::Natural; break;
     case EPillowControl::PaceGradual: CompanionPreferences.Pace = EPillowCompanionPace::Gradual; break;
     case EPillowControl::PaceQuiet: CompanionPreferences.Pace = EPillowCompanionPace::Quiet; break;
@@ -273,6 +276,7 @@ bool APillowStarsPawn::IsControlSelected(EPillowControl Control) const
     case EPillowControl::PaceGradual: return CompanionPreferences.Pace == EPillowCompanionPace::Gradual;
     case EPillowControl::PaceQuiet: return CompanionPreferences.Pace == EPillowCompanionPace::Quiet;
     case EPillowControl::RememberAvatar: return HasAvatarChoices() && CompanionPreferences.bRememberAvatar;
+    case EPillowControl::CompanionASMR: return CompanionPreferences.bASMR;
     case EPillowControl::AvatarVictoria:
     case EPillowControl::AvatarEku:
     case EPillowControl::AvatarLime:

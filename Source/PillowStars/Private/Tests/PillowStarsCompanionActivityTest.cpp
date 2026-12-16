@@ -540,12 +540,14 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     Dialogue->Advance(0.05f, DialogueHead, Viewer, true);
     TestTrue(TEXT("Standing offers a greeting and close button without unsupported bed commands"),
         SelectBubble(144, 47) == ECommand::None && SelectBubble(342, 47) == ECommand::Greet
-        && SelectBubble(84, 121) == ECommand::None && SelectBubble(389, 121) == ECommand::Dismiss);
+        && SelectBubble(84, 121) == ECommand::None && SelectBubble(243, 121) == ECommand::None
+        && SelectBubble(389, 121) == ECommand::Dismiss);
     Dialogue->Open(false, EPillowCompanionPose::Seated);
     Dialogue->Advance(0.05f, DialogueHead, Viewer, true);
-    TestTrue(TEXT("A seated companion can greet, lie down or turn onto her side"),
+    TestTrue(TEXT("Lap is a separate seated command, with dismissal still in the same spot"),
         SelectBubble(144, 47) == ECommand::LieDown && SelectBubble(342, 47) == ECommand::Greet
-        && SelectBubble(84, 121) == ECommand::ChangePose);
+        && SelectBubble(84, 121) == ECommand::ChangePose && SelectBubble(243, 121) == ECommand::Lap
+        && SelectBubble(389, 121) == ECommand::Dismiss);
     Dialogue->SetHovered(ECommand::Greet);
     Dialogue->Advance(13.0f, DialogueHead, Viewer, true);
     TestTrue(TEXT("Aiming at a choice keeps the conversation open"), Dialogue->HasChoices());
@@ -556,7 +558,7 @@ bool FPillowStarsCompanionActivityTest::RunTest(const FString& Parameters)
     Dialogue->Advance(0.05f, DialogueHead, Viewer, true);
     TestTrue(TEXT("In bed only sitting up or changing pose is offered"),
         SelectBubble(144, 47) == ECommand::Sit && SelectBubble(342, 47) == ECommand::ChangePose
-        && SelectBubble(84, 121) == ECommand::None);
+        && SelectBubble(84, 121) == ECommand::None && SelectBubble(243, 121) == ECommand::None);
     Dialogue->Respond(ECommand::Sit);
     Dialogue->Advance(3.0f, DialogueHead, Viewer, false);
     TestFalse(TEXT("A reply expires even if tracking is lost"), Dialogue->IsConversing());

@@ -4,6 +4,7 @@
 #include "PillowStarsAtmosphere.h"
 #include "PillowStarsBedPosePlacement.h"
 #include "PillowStarsCompanion.h"
+#include "PillowStarsCompanionASMR.h"
 #include "PillowStarsCompanionDialogue.h"
 #include "PillowStarsCompanionProps.h"
 #include "PillowStarsPanelPlacement.h"
@@ -173,14 +174,80 @@ struct FPillowStarsPanelTestAccess
             Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
             Test.TestTrue(TEXT("Clicking the NPC opens the head bubbles with the main menu closed"),
                 Pawn.CompanionDialogue->HasChoices() && Pawn.CompanionDialogue->IsConversing() && !Pawn.Panel->IsVisible());
-            const FVector Greet = Pawn.CompanionDialogue->GetComponentTransform().TransformPosition(FVector(0.0, -99.0, 129.0));
+            auto* Dialogue = Pawn.CompanionDialogue.Get();
+            Dialogue->SetTickWhenOffscreen(true);
+            Dialogue->RequestRenderUpdate();
+            Dialogue->TickComponent(0.0f, LEVELTICK_All, &Dialogue->PrimaryComponentTick);
+            if (UTextureRenderTarget2D* Drawn = Dialogue->GetRenderTarget())
+            {
+                TArray<FColor> Pixels;
+                if (Drawn->GameThread_GetRenderTargetResource()->ReadPixels(Pixels))
+                {
+                    TArray64<uint8> Png;
+                    FImageUtils::PNGCompressImageArray(Drawn->SizeX, Drawn->SizeY, MakeArrayView(Pixels), Png);
+                    FFileHelper::SaveArrayToFile(Png, *(FPaths::ProjectSavedDir() / TEXT("DesktopChecks/SeatedChoices.png")));
+                }
+            }
+            Dialogue->SetTickWhenOffscreen(false);
+            const auto Greet = [Dialogue]() { return Dialogue->GetComponentTransform().TransformPosition(FVector(0.0, -99.0, 129.0)); };
             FVector Hit;
             Test.TestTrue(TEXT("The greeting bubble has an independent selectable ray target"),
-                Pawn.CompanionDialogue->HitTest(Viewer, (Greet - Viewer).GetSafeNormal(), Hit) == EPillowCompanionDirective::Greet);
-            Point(Pawn, Viewer, Greet, true);
-            Point(Pawn, Viewer, Greet, false, true);
+                Pawn.CompanionDialogue->HitTest(Viewer, (Greet() - Viewer).GetSafeNormal(), Hit) == EPillowCompanionDirective::Greet);
+            const FVector Lap = Pawn.CompanionDialogue->GetComponentTransform().TransformPosition(FVector(0.0, 0.0, 55.0));
+            Test.TestTrue(TEXT("The seated lap invitation is separate from greeting and dismissal"),
+                Pawn.CompanionDialogue->HitTest(Viewer, (Lap - Viewer).GetSafeNormal(), Hit) == EPillowCompanionDirective::Lap);
+            Point(Pawn, Viewer, Lap, true);
+            Point(Pawn, Viewer, Lap, false, true);
+            Test.TestTrue(TEXT("Lap offer keeps her seated and frees the contact response immediately"),
+                Rig && Rig->IsOfferingLap() && !Pawn.CompanionDialogue->IsConversing()
+                && !Pawn.Companion->IsLyingDown() && Pawn.View->GetComponentTransform().Equals(CameraBefore, 0.001));
+            if (Rig)
+            {
+                TGuardValue<float> Master(Pawn.Volume, 0.4f);
+                TGuardValue<float> Mix(Pawn.Levels.Companion, 0.5f);
+                TGuardValue<bool> Enabled(Pawn.CompanionPreferences.bASMR, false);
+                // Manual pawn ticks skip the engine's skeletal mesh tick. Sample the seated legs,
+                // not the last bones that were refreshed at the door latch.
+                const auto Settle = [&]()
+                {
+                    for (int32 Frame = 0; Frame < 90; ++Frame)
+                    {
+                        Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+                        Rig->RefreshBoneTransforms();
+                    }
+                };
+                Settle();
+                const FVector Eye = FMath::Lerp(Rig->GetBoneLocation(TEXT("J_Bip_L_UpperLeg")),
+                    Rig->GetBoneLocation(TEXT("J_Bip_L_LowerLeg")), 0.64) + FVector::UpVector * 16.0;
+                const auto Rest = [&]()
+                {
+                    Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Eye, true,
+                        -Pawn.Companion->GetForwardVector(), FVector::UpVector);
+                    Rig->RefreshBoneTransforms();
+                };
+                for (int32 Frame = 0; Frame < 120; ++Frame) { Rest(); }
+                Test.TestTrue(FString::Printf(TEXT("Lap contact still strokes the head with ASMR muted (support %.2f, caress %.2f)"),
+                    Rig->GetLapSupport(), Rig->GetCaressWeight()),
+                    Rig->GetCaressWeight() > 0.9 && !Pawn.CareAudio->HasPlaybackRequest());
+                Pawn.CompanionPreferences.bASMR = true;
+                for (int32 Frame = 0; Frame < 32 && !Pawn.CareAudio->HasPlaybackRequest(); ++Frame) { Rest(); }
+                Test.TestTrue(TEXT("The active stroke reaches the pawn audio component at the mixed level"),
+                    Pawn.CareAudio->HasPlaybackRequest() && FMath::IsNearlyEqual(Pawn.CareAudio->VolumeMultiplier, 0.2f));
+                Pawn.CompanionPreferences.bASMR = false;
+                Rest();
+                Test.TestTrue(TEXT("Disabling ASMR mid-stroke leaves the tracked camera and caress alone"),
+                    !Pawn.CareAudio->HasPlaybackRequest() && Rig->GetCaressWeight() > 0.9
+                    && Pawn.View->GetComponentTransform().Equals(CameraBefore, 0.001));
+                Settle();
+                Pawn.ReceiveCompanionDirective(EPillowCompanionDirective::Lap);
+                Test.TestTrue(TEXT("A fresh invitation is accepted after lifting off"), Rig->IsOfferingLap());
+            }
+            Pawn.CompanionDialogue->Open(false, EPillowCompanionPose::Seated);
+            Pawn.AdvanceCompanionInteraction(1.0f / 60.0f, Viewer, true);
+            Point(Pawn, Viewer, Greet(), true);
+            Point(Pawn, Viewer, Greet(), false, true);
             Test.TestTrue(TEXT("Selecting the greeting replaces the choices with a conversational reply"),
-                !Pawn.CompanionDialogue->HasChoices() && Pawn.CompanionDialogue->IsConversing());
+                !Pawn.CompanionDialogue->HasChoices() && Pawn.CompanionDialogue->IsConversing() && Rig && !Rig->IsOfferingLap());
             Pawn.CompanionDialogue->Dismiss();
             Pawn.CompanionDialogue->Say(FText::FromString(TEXT("Ambient invitation")));
             Test.TestFalse(TEXT("An ambient invitation does not open a conversation"), Pawn.CompanionDialogue->IsConversing());
@@ -669,6 +736,7 @@ struct FPillowStarsPanelTestAccess
         const FString DefaultMesh = MeshPath();
         const double Deadline = Pawn.TimerDeadline;
         const float Volume = Pawn.Volume;
+        const float CompanionLevel = Pawn.GetSliderValue(Button::CompanionLevel);
         const bool bHasChoices = Pawn.HasAvatarChoices();
         Button Selected = Button::AvatarVictoria;
         for (Button Avatar : PillowPanelLayout::Avatars)
@@ -689,6 +757,7 @@ struct FPillowStarsPanelTestAccess
             Pawn.GetPanelPage() == Page::CompanionPreferences && Pawn.IsControlSelected(Button::PageCompanion)
             && !Pawn.IsControlVisible(Button::Companion) && !Pawn.IsControlVisible(Button::BedsidePlacement)
             && !Pawn.IsControlVisible(Selected) && Pawn.IsControlSelected(Button::PaceNatural)
+            && Pawn.IsControlVisible(Button::CompanionASMR) && Pawn.IsControlSelected(Button::CompanionASMR)
             && Pawn.IsControlVisible(Button::RememberAvatar) == bHasChoices
             && (!bHasChoices || Pawn.IsControlSelected(Button::RememberAvatar)));
         Press(Button::PaceGradual);
@@ -696,9 +765,16 @@ struct FPillowStarsPanelTestAccess
             Pawn.IsControlSelected(Button::PaceGradual) && !Pawn.IsControlSelected(Button::PaceNatural)
             && !Pawn.IsControlSelected(Button::PaceQuiet) && IFileManager::Get().FileSize(*Temp) > 0);
         Snapshot(TEXT("CompanionPace.png"));
+        Press(Button::CompanionASMR);
+        Test.TestTrue(TEXT("Muting near-ear sounds leaves playback, avatar and pacing untouched"),
+            !Pawn.IsControlSelected(Button::CompanionASMR) && Pawn.IsControlSelected(Button::PaceGradual)
+            && Pawn.TimerDeadline == Deadline && Pawn.Volume == Volume && Pawn.GetSliderValue(Button::CompanionLevel) == CompanionLevel
+            && Pawn.IsControlSelected(Selected) && MeshPath() == SelectedMesh && !Pawn.IsCompanionOn());
+        Snapshot(TEXT("CompanionASMROff.png"));
         Press(Button::OpenCompanionPreferences);
         Test.TestTrue(TEXT("The header returns to the character picker"),
-            Pawn.GetPanelPage() == Page::Companion && !Pawn.IsControlVisible(Button::PaceQuiet));
+            Pawn.GetPanelPage() == Page::Companion && !Pawn.IsControlVisible(Button::PaceQuiet)
+            && !Pawn.IsControlVisible(Button::CompanionASMR));
         Snapshot(TEXT("CompanionGradual.png"));
 
         // Simulate opening the same profile in a default-only package, without erasing the personal selection.
@@ -709,13 +785,20 @@ struct FPillowStarsPanelTestAccess
             Test.TestTrue(TEXT("A missing remembered rig falls back to Victoria without losing pacing"),
                 Pawn.IsControlSelected(Button::AvatarVictoria) && MeshPath() == DefaultMesh
                 && Pawn.IsControlSelected(Button::PaceGradual) && !Pawn.IsControlVisible(Button::RememberAvatar));
+            Test.TestTrue(TEXT("The default-only package also respects the saved ASMR opt-out"),
+                Pawn.IsControlVisible(Button::CompanionASMR) && !Pawn.IsControlSelected(Button::CompanionASMR));
+            Press(Button::CompanionASMR);
+            Test.TestTrue(TEXT("The public build can restore near-ear sound without changing volume"),
+                Pawn.IsControlSelected(Button::CompanionASMR) && Pawn.Volume == Volume
+                && Pawn.GetSliderValue(Button::CompanionLevel) == CompanionLevel);
             Snapshot(TEXT("CompanionPacePublic.png"));
             Press(Button::PageCompanion);
             Test.TestTrue(TEXT("The Companion tab also returns to the picker"), Pawn.GetPanelPage() == Page::Companion);
         }
         Pawn.LoadCompanionPreferences();
         Test.TestTrue(TEXT("Reopening with the original rigs restores the saved mesh and keeps the room empty"),
-            Pawn.IsControlSelected(Selected) && MeshPath() == SelectedMesh && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom());
+            Pawn.IsControlSelected(Selected) && MeshPath() == SelectedMesh && !Pawn.IsCompanionOn() && !Pawn.IsWaitingForRoom()
+            && Pawn.IsControlSelected(Button::CompanionASMR));
         Press(Button::OpenCompanionPreferences);
         if (bHasChoices)
         {

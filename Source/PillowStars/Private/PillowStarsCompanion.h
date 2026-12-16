@@ -61,6 +61,7 @@ struct FPillowCompanionBreath
     void Advance(float DeltaSeconds, float Calm, float Yawn, float YawnBlend, bool bVoice);
     float Chest = 0.0f;
     float Shoulder = 0.0f;
+    float Exhale = 0.0f;
 
 private:
     FRandomStream Random;
@@ -127,6 +128,15 @@ struct FPillowCompanionEntrancePose
     bool bWalking = false;
 };
 
+// Frame of unamplified contact sound in the listener's coordinate system.
+struct FPillowCareSound
+{
+    float Pan = 0.0f;
+    float Hair = 0.0f;
+    float Cloth = 0.0f;
+    float Breath = 0.0f;
+};
+
 UCLASS()
 class UPillowStarsCompanionRig : public USkeletalMeshComponent
 {
@@ -151,7 +161,15 @@ public:
     double GetCaressWeight() const { return Reply.Kind == EReply::Caress ? Reply.Weight() : 0.0; }
     double GetCaressBearing() const { return FMath::Clamp(Reply.Anchor.Y / 14.0, -1.0, 1.0); }
     double GetNuzzleWeight() const { return Reply.Kind == EReply::Nuzzle ? Reply.Weight() : 0.0; }
-    bool HasCloseContact() const { return LapTime > 0.0 || CheekTime > 0.0 || Reply.Blend > 0.0; }
+    double GetShoulderWeight() const { return Reply.Kind == EReply::Shoulder ? Reply.Weight() : 0.0; }
+    double GetForeheadWeight() const { return Reply.Kind == EReply::Forehead ? Reply.Weight() : 0.0; }
+    double ShoulderLean() const { return GetShoulderWeight() * (Reply.Side ? 1.0 : -1.0); }
+    bool HasCloseContact() const { return LapTime > 0.0 || CheekTime > 0.0 || ShoulderTime > 0.0
+        || Reply.Blend > 0.0 || LapOffer > 0.0 || LapReady > 0.0; }
+    void OfferLap() { LapOffer = 30.0; }
+    void CancelLapOffer() { LapOffer = 0.0; }
+    bool IsOfferingLap() const { return LapOffer > 0.0; }
+    FPillowCareSound SampleCareSound(const FVector& Viewer, const FVector& Right, float Exhale) const;
     void HoldBodyCollision();
     void ResetBodyCollision();
     void RebaseWorldContacts(const FTransform& Delta);
@@ -222,7 +240,8 @@ private:
         double Weight) const;
     void UpdateCloseContact(const TArray<FTransform>& Pose, const FVector& Skull);
     void MakeRoomOnLap(TArray<FTransform>& Pose) const;
-    void AdvanceContactReply(double Step, bool bOnLap, bool bAtCheek, const FVector& LocalEye, const FVector& ToViewer);
+    enum class EReply : uint8 { None, Caress, Nuzzle, Shoulder, Forehead };
+    void AdvanceContactReply(double Step, EReply Requested, const FVector& LocalEye, const FVector& ToViewer);
     void ApplyCaress(TArray<FTransform>& Pose) const;
     void ApplyNuzzle(TArray<FTransform>& Pose) const;
     void ApplyBodyCollision(TArray<FTransform>& Pose);
@@ -279,7 +298,6 @@ private:
     FPillowHandDeflection HandDeflection;
     FQuat BodyRotation = FQuat::Identity;
     FQuat NeckRotation = FQuat::Identity;
-    enum class EReply : uint8 { None, Caress, Nuzzle };
     struct FContactReply
     {
         EReply Kind = EReply::None;
@@ -292,6 +310,7 @@ private:
         int32 Side = 0;
         bool bReleasing = false;
         bool bShort = false;
+        double ListeningTime = 0.0;
 
         double Weight() const { return FMath::SmoothStep(0.0, 1.0, Blend); }
     };
@@ -301,6 +320,9 @@ private:
     double LapTime = 0.0;
     double LapOffset = 0.0;
     double CheekTime = 0.0;
+    double ShoulderTime = 0.0;
+    double LapOffer = 0.0;
+    double LapReady = 0.0;
     float BodyStepSeconds = 0.0f;
     bool bBodySolvePending = false;
     bool bProtectSupport = false;
@@ -353,6 +375,8 @@ public:
     bool ConsumeSeatInvitation();
     EPillowCompanionBedAction GetBedAction() const { return BedAction; }
     void RequestGesture(EPillowCompanionGesture Gesture);
+    bool OfferLap();
+    FPillowCareSound SampleCareSound(const FVector& Viewer, const FVector& Right) const;
     bool GetActionAnchor(FVector& OutHead) const;
     bool RayHit(const FVector& Origin, const FVector& Direction, double& Distance) const;
     void TransitionTo(const FTransform& Placement, EPillowCompanionPose Pose, const FPillowStarsBedOccluder& Bed);

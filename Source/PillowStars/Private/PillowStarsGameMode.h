@@ -29,6 +29,7 @@ class UPillowStarsPassthrough;
 class UPillowStarsSky;
 class UPillowStarsAtmosphere;
 class UPillowStarsCompanion;
+class UPillowStarsCompanionASMR;
 class UPillowStarsCompanionDialogue;
 class UPillowStarsEntranceDoor;
 class UPillowStarsGoodnight;
@@ -171,7 +172,7 @@ private:
     FPanelHit TracePanel(const FVector& Origin, const FVector& Direction, bool bTestControls = true) const;
     FCompanionHit TraceCompanion(const FVector& Origin, const FVector& Direction, double MaxDistance) const;
     void AdvanceCompanionInteraction(float DeltaSeconds, const FVector& Viewer, bool bViewValid,
-        const FVector& HeadForward = FVector::ZeroVector);
+        const FVector& HeadForward = FVector::ZeroVector, const FVector& HeadUp = FVector::ZeroVector);
     void DeferCompanionRest();
     void ReceiveCompanionDirective(EPillowCompanionDirective Directive);
     bool TryStartDoorArrival();
@@ -324,6 +325,7 @@ private:
     UPROPERTY() TObjectPtr<UPillowStarsSky> Sky;
     UPROPERTY() TObjectPtr<UPillowStarsAtmosphere> Atmosphere;
     UPROPERTY() TObjectPtr<UPillowStarsCompanion> Companion;
+    UPROPERTY() TObjectPtr<UPillowStarsCompanionASMR> CareAudio;
     UPROPERTY() TObjectPtr<UPillowStarsCompanionDialogue> CompanionDialogue;
     UPROPERTY() TObjectPtr<UPillowStarsCompanion> Guest;
     UPROPERTY() TObjectPtr<UPillowStarsCompanionDialogue> GuestDialogue;

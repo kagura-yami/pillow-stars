@@ -122,6 +122,7 @@ enum class EPillowControl : uint8
     MinuteLess,
     MinuteMore,
     TimerApply,
+    CompanionASMR,
 };
 
 struct FPillowControlBounds
@@ -312,6 +313,7 @@ inline constexpr FPillowControlBounds Controls[] = {
     {EPillowControl::PaceGradual,     382, 146, 316, 132},
     {EPillowControl::PaceQuiet,       718, 146, 316, 132},
     {EPillowControl::RememberAvatar,   46, 294, 316,  62},
+    {EPillowControl::CompanionASMR,   718, 294, 316,  62},
 
     {EPillowControl::TimerOff,        46, 161, 153, 106},
     {EPillowControl::Timer5,         213, 161, 153, 106},
@@ -414,6 +416,7 @@ inline TOptional<EPillowPanelPage> GetControlPage(EPillowControl Control)
     case EPillowControl::PaceGradual:
     case EPillowControl::PaceQuiet:
     case EPillowControl::RememberAvatar:
+    case EPillowControl::CompanionASMR:
         return EPillowPanelPage::CompanionPreferences;
     case EPillowControl::TimerDuration:
     case EPillowControl::TimerFade:

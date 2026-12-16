@@ -32,6 +32,9 @@ void FPillowCompanionBreath::Advance(float DeltaSeconds, float Calm, float Yawn,
         Phase = Remainder / Period;
     }
     const float Air = FMath::SmoothStep(0.0f, Inhale, Phase) - FMath::SmoothStep(Inhale, ExhaleEnd, Phase);
+    // Airflow peaks halfway down the same smoothstep that lowers the chest.
+    const float OutPhase = FMath::Clamp((Phase - Inhale) / (ExhaleEnd - Inhale), 0.0f, 1.0f);
+    Exhale = bVoice ? 0.0f : 4.0f * OutPhase * (1.0f - OutPhase);
     float Target = (Depth * Air - 0.80f) * (1.0f - 0.30f * Ease);
 
     // A yawn replaces the current inhale. Return to the same point in the

@@ -22,16 +22,24 @@ constexpr EPillowControl AvatarIds[] = {
     EPillowControl::None, EPillowControl::AvatarVictoria, EPillowControl::AvatarEku,
     EPillowControl::AvatarLime, EPillowControl::AvatarChiffon, EPillowControl::AvatarChocolat
 };
+constexpr uint8 LegacyVersion = 1;
+constexpr uint8 AudioVersion = 2;
+constexpr uint8 DisableASMR = 1;
 
 struct FRecord
 {
     uint8 Magic[4] = {'P', 'C', 'M', 'P'};
-    uint8 Version = 1;
+    uint8 Version = LegacyVersion;
     uint8 PaceId;
     // Zero encodes opt-out, so a disabled record cannot carry the previous choice.
     uint8 AvatarId;
-    uint8 Reserved = 0;
+    uint8 Flags = 0; // Reserved in v1. No flags means the default near-ear sounds are enabled.
     uint32 Checksum;
+
+    bool HasValidFlags() const
+    {
+        return Version == LegacyVersion ? Flags == 0 : Version == AudioVersion && (Flags & ~DisableASMR) == 0;
+    }
 
     uint32 ComputeChecksum() const
     {
@@ -61,6 +69,11 @@ bool FPillowCompanionPreferences::Save(const FString& Path) const
     FRecord Record;
     Record.PaceId = static_cast<uint8>(PaceId);
     Record.AvatarId = static_cast<uint8>(AvatarId);
+    if (!bASMR)
+    {
+        Record.Version = AudioVersion;
+        Record.Flags = DisableASMR;
+    }
     Record.Checksum = Record.ComputeChecksum();
 
     IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
@@ -83,7 +96,7 @@ FPillowCompanionPreferences FPillowCompanionPreferences::Load(const FString& Pat
     FRecord Record;
     if (!Reader || Reader->Size() != static_cast<int64>(sizeof(Record))
         || !Reader->Read(reinterpret_cast<uint8*>(&Record), sizeof(Record))
-        || FMemory::Memcmp(Record.Magic, "PCMP", 4) != 0 || Record.Version != 1 || Record.Reserved != 0
+        || FMemory::Memcmp(Record.Magic, "PCMP", 4) != 0 || !Record.HasValidFlags()
         || Record.Checksum != Record.ComputeChecksum() || Record.PaceId >= UE_ARRAY_COUNT(Paces)
         || Record.AvatarId >= UE_ARRAY_COUNT(AvatarIds))
     {
@@ -91,6 +104,7 @@ FPillowCompanionPreferences FPillowCompanionPreferences::Load(const FString& Pat
     }
     FPillowCompanionPreferences Result;
     Result.Pace = Paces[Record.PaceId];
+    Result.bASMR = (Record.Flags & DisableASMR) == 0;
     Result.bRememberAvatar = Record.AvatarId != 0;
     if (Result.bRememberAvatar) { Result.Avatar = AvatarIds[Record.AvatarId]; }
     return Result;

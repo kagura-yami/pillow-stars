@@ -47,6 +47,7 @@ const FChoice Choices[] = {
     {{65, 18}, {158, 58}, EChoice::None, EChoice::LieDown, EChoice::Sit},
     {{263, 18}, {158, 58}, EChoice::Greet, EChoice::Greet, EChoice::ChangePose},
     {{8, 92}, {153, 58}, EChoice::None, EChoice::ChangePose, EChoice::None},
+    {{183, 92}, {120, 58}, EChoice::None, EChoice::Lap, EChoice::None},
     {{360, 92}, {58, 58}, EChoice::Dismiss, EChoice::Dismiss, EChoice::Dismiss},
 };
 
@@ -58,6 +59,7 @@ FText Label(EPillowCompanionDirective Directive)
     case EPillowCompanionDirective::LieDown: return LOCTEXT("LieDown", "一起躺");
     case EPillowCompanionDirective::ChangePose: return LOCTEXT("ChangePose", "换个睡姿");
     case EPillowCompanionDirective::Greet: return LOCTEXT("Greet", "打招呼");
+    case EPillowCompanionDirective::Lap: return LOCTEXT("Lap", "膝枕");
     case EPillowCompanionDirective::Dismiss: return LOCTEXT("Dismiss", "×");
     default: return FText::GetEmpty();
     }

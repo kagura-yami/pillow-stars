@@ -13,7 +13,7 @@ public class PillowStars : ModuleRules
         {
             "InputCore", "EnhancedInput", "HeadMountedDisplay", "XRBase",
             "OpenXRHMD", "PICOOpenXRPassthrough", "Slate", "SlateCore", "UMG",
-            "MeshDescription", "StaticMeshDescription"
+            "MeshDescription", "StaticMeshDescription", "AudioExtensions"
         });
         if (Target.Platform == UnrealTargetPlatform.Android)
         {

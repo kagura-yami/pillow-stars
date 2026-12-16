@@ -71,6 +71,7 @@ void UPillowStarsCompanion::SetActivityContext(const FPillowStarsBedOccluder& Ma
     if (Routine != InRoutine)
     {
         Routine = InRoutine;
+        if (MotionRig && Routine != EPillowCompanionRoutine::Normal) { MotionRig->CancelLapOffer(); }
         bDrowsyPoseChosen = false;
         bAnnounceSeatInvitation = false;
         DeferAutonomousRest();
