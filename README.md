@@ -68,7 +68,7 @@
 
 参赛首版范围与验收见 [《星栖·同频岛》参赛首版执行方案](方案/详细实施方案/05-参赛首版执行方案.md)。
 
-裸手操作需要先在头显上开启手部追踪。拇指和食指捏合约半秒可以呼出控制条。对准按钮后短捏并松开来确认，对准面板持续捏合约四分之一秒即可抓取并移动。点「收起」可隐藏控制条。
+裸手操作需要先在头显上开启手部追踪。先张开拇指和食指，指向角色以外的空处，捏合约半秒呼出控制条。对准按钮短捏并松开确认，捏住滑块左右移动可调节数值。捏住顶部拖动条可立即移动面板。在 PICO OS 6 上，也可对准面板空白处持续捏合约四分之一秒再移动。松开手指结束拖动。追踪中断会取消按压，重新张开手指后才能再捏合。
 
 ## 调出自己喜欢的声音
 
@@ -237,7 +237,9 @@ PICO 4 Pro 的历史验证环境为 PICO OS 5.13.7、Android 10（API 29）。0.
 
 每次交付新版 APK 时，将通过本轮验证的 PICO 4 Pro 和 OS 6 模拟器包一起发布到 [GitHub Releases](https://github.com/kagura-yami/pillow-stars/releases/latest)。发布前核对两个 APK 的签名、包名和版本号。用 `v<版本>` 标记该版 APK 对应的源码提交，并将本次验证范围写入发布说明。
 
-两个默认构建都完成后，在清理 `Intermediate` 前运行 [PrepareRelease.py](Scripts/PrepareRelease.py)。脚本核对构建目录和归档的哈希，检查资源清单包含公开角色和两套字体、排除个人角色，再用 Android SDK 的 build-tools 校验 APK 和签名，生成发布副本。传入 `--previous 上一版版本号` 可比对已归档安装包的签名。用 GitHub CLI 发布时，从仓库根目录执行以下步骤。将 `$Commit` 设为已推送、实际用于构建这两个 APK 的提交，`$NotesFile` 设为本次发布说明的路径。
+在清理 `Intermediate` 前运行 [PrepareRelease.py](Scripts/PrepareRelease.py)。仅发布 OS 6 时使用 `python Scripts/PrepareRelease.py --target OS6`，上传生成的 OS6 APK。检查包括系统手部追踪权限与启用标记、OpenXR 插件、左右手骨骼资源和 OS 6 配置。
+
+不指定平台时需要两个默认构建。脚本核对构建目录和归档的哈希，检查资源清单包含公开角色和两套字体、排除个人角色，再用 Android SDK 的 build-tools 校验 APK 和签名，生成发布副本。传入 `--previous 上一版版本号` 可比对已归档安装包的签名。用 GitHub CLI 发布双平台版本时，从仓库根目录执行以下步骤。将 `$Commit` 设为已推送、实际用于构建这两个 APK 的提交，`$NotesFile` 设为本次发布说明的路径。
 
 ```powershell
 $Version = ((Select-String '^ProjectVersion=' Config/DefaultGame.ini).Line -split '=', 2)[1].Trim()
@@ -259,6 +261,12 @@ gh release view "v$Version" --json url,isDraft,assets
 0.1.15 的模拟器验证使用 PICO Emulator 6.2.1，来宾系统为 PICO OS 6.2.0（Android 16 / API 36）。该镜像的 OpenXR 运行库是 ARM64，应用通过模拟器的 ARM 转译运行。房间透视从 35% 开始，用独立的虚拟遮光层调暗模拟房间。星点、雨丝与月亮在遮光层前绘制，保留各自的亮度。启用模拟器的键盘输入时，可用 `[`／`]` 调整房间透视，用 `1`／`2`／`7`／`8` 选择夜间、星空、雨夜、月夜。
 
 开发包启动时在 `LogPillowOS6` 记录运行时、合成模式、手部追踪和空间扩展。「空间扫描」也可用键盘 `9` 触发。已有房间的读取需要用户授权空间数据，放置和遮挡需要扫描返回有稳定定位的三维床边界。
+
+### OS 6 裸手验收
+
+项目使用 [PICO 官方说明中的 UE 内置 OpenXRHandTracking 路径](https://developer.picoxr.com/document/unreal-openxr/hand-tracking/)。`PillowStars.OS6.HandInteraction` 在桌面注入关节数据，复用设备端的指向、捏合、滑块、拖动、追踪丢失、对话和触碰处理。该测试不读取设备传感器。
+
+实机验收时，头显开启手部追踪，放下手柄。只看当前应用会话的日志。`hands=supported` 表示运行时支持，随后应看到左右手分别出现 `acquired 26 OpenXR joints`。按上文依次呼出面板、切页、调节滑块和拖动后松手，`LogPillowPanel` 中应能找到 `OS6 hand: panel revealed`、`button confirmed`、`slider released` 和 `grab released`。按住按钮时将手移出追踪范围，确认没有误触。收起面板，指向角色捏合，确认出现动作气泡。张开手轻戳和轻抚，检查手模位置和角色反应，日志应分别记录 `companion poke` 与 `companion stroke`。
 
 ### 资源与桌面回归
 

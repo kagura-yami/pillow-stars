@@ -425,6 +425,7 @@ public:
 
 private:
     friend struct FPillowStarsPanelTestAccess;
+    friend class FPillowOS6HandInteractionTest;
     friend class FPillowStarsMannerismsTest;
     friend class FPillowStarsEveningCapture;
     friend class FPillowStarsCompanionBenchmark;

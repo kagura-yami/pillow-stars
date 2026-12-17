@@ -1,4 +1,4 @@
-"""Validate both public Android variants before copying them to the release folder."""
+"""Validate selected public Android builds before copying them to the release folder."""
 import argparse
 import hashlib
 import os
@@ -46,7 +46,7 @@ def digest(path):
     return result.hexdigest()
 
 
-def verify_saved_directory(tools, apk):
+def verify_manifest(tools, apk, os6):
     # Development builds need the app-scoped directory too. UAT can override the
     # project setting, so check the packaged Activity metadata instead of the ini.
     tree = subprocess.check_output([tools / "aapt.exe", "dump", "xmltree", apk.name, "AndroidManifest.xml"],
@@ -57,6 +57,13 @@ def verify_saved_directory(tools, apk):
     if len(matches) != 1 or not re.search(r"android:value\(0x[0-9a-f]+\)=\(type 0x12\)0x(?:ffffffff|1)\b",
                                            matches[0], re.I):
         raise ValueError(f"APK does not select app-scoped storage for settings and saved routines: {apk}")
+    if os6:
+        if not any(entry.startswith("uses-permission ") and '"com.picovr.permission.HAND_TRACKING"' in entry
+                   for entry in entries):
+            raise ValueError(f"OS 6 APK lacks the hand tracking permission: {apk}")
+        tracking = [entry for entry in entries if entry.startswith("meta-data ") and '"handtracking"' in entry]
+        if len(tracking) != 1 or not re.search(r"android:value\(0x[0-9a-f]+\)=\(type 0x10\)0x1\b", tracking[0], re.I):
+            raise ValueError(f"OS 6 APK does not enable hand tracking: {apk}")
 
 
 def verify(tools, apk, settings, code, version):
@@ -70,8 +77,23 @@ def verify(tools, apk, settings, code, version):
                 "native-code: 'arm64-v8a'")
     if not badging or not badging[0].startswith(expected[0]) or not all(line in badging for line in expected[1:]):
         raise ValueError(f"Wrong variant, API levels, ABI or version in {apk}. Expected {expected}")
-    verify_saved_directory(tools, apk)
+    verify_manifest(tools, apk, package == "com.kagurayami.pillowstars.spacepro")
     return certificate(tools, apk)
+
+
+def verify_os6_hands(stage, assets):
+    game = (stage / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
+    engine = stage / "Config/DefaultEngine.ini"
+    if (not re.search(r"(?m)^\[PillowStars\.OS6\]\s+Enabled=True\s*$", game)
+            or setting(engine, "bIsHandTrackingUsed") != "True"
+            or setting(engine, "bIsPICOHandTrackingModuleUsed") != "False"):
+        raise ValueError(f"Unexpected OS 6 OpenXR hand provider settings: {stage}")
+    required = ["/openxrhandtracking/openxrhandtracking.uplugin"]
+    for side in ("left", "right"):
+        required.extend(f"/meshes/hand/{side}/sk_hand_{side[0]}.{ext}" for ext in ("uasset", "uexp"))
+    for suffix in required:
+        if not any(path.endswith(suffix) for path in assets):
+            raise ValueError(f"Missing OS 6 hand resource {suffix} in {stage}")
 
 
 def verify_staging(target, checksum):
@@ -89,12 +111,15 @@ def verify_staging(target, checksum):
                 "pillowstars/content/pillowstars/companion/motion/companionrig.uasset"}
     if any("/localavatars/" in path for path in assets) or not required.issubset(assets):
         raise ValueError(f"Private assets or missing public assets in {manifest}")
+    if target == "SpacePro":
+        verify_os6_hands(stage, assets)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tools", type=Path, help="Windows Android SDK build-tools version directory")
     parser.add_argument("--previous", help="Compare certificates against this earlier archived version")
+    parser.add_argument("--target", choices=("OS6", "PICO4Pro"), help="Prepare a single platform (default: both)")
     args = parser.parse_args()
     tools = args.tools or build_tools()
     settings = ROOT / "Config/DefaultEngine.ini"
@@ -109,6 +134,8 @@ def main():
         ("PICO4Pro", "", settings, ""),
         ("OS6", "SpacePro", ROOT / "Config/Variants/SpacePro/AndroidEngine.ini", "-spacepro"),
     ):
+        if args.target and args.target != name:
+            continue
         folder = ARTIFACTS / "Android" / subdir
         apk = folder / version / "PillowStars-arm64.apk"
         signer = verify(tools, apk, config, code, version + suffix)

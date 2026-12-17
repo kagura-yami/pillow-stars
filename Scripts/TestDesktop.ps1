@@ -64,6 +64,9 @@ $result = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($result.failed -or $result.notRun -or $result.tests.fullTestPath -notcontains $requiredTest) {
     throw "Incomplete desktop run or test failure. See $index."
 }
+if (!$Benchmark -and $result.tests.fullTestPath -notcontains 'PillowStars.OS6.HandInteraction') {
+    throw "Missing OS 6 hand interaction replay. Rebuild the editor and check $index."
+}
 $result | Select-Object succeeded, succeededWithWarnings, failed, notRun
 Write-Output $index
 if ($Benchmark -eq 'Atmosphere') {

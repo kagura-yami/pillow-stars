@@ -142,6 +142,7 @@ protected:
 
 private:
     friend struct FPillowStarsPanelTestAccess;
+    friend class FPillowOS6HandInteractionTest;
     friend class FPillowStarsApproachCapture;
     friend class FPillowStarsCompositionCapture;
     friend class FPillowStarsEveningCapture;
@@ -184,7 +185,8 @@ private:
     void CancelDoorArrival();
     void UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
         bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose = nullptr,
-        bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector);
+        bool bImmediateGrab = false, const FVector2D& PanelStick = FVector2D::ZeroVector,
+        bool bHandPinch = false);
     void UpdateMousePanel(bool bPressed, bool bReleased, float DeltaSeconds);
     void DrawPointer(const FVector& Origin, const FVector& Direction, const FVector& End,
         double DotScale, bool bTargeted, bool bShowBeam);
@@ -302,6 +304,7 @@ private:
     void SelectReleased();
     void PositionControls();
     void UpdateXRInteraction(float DeltaSeconds, double Now, bool bViewValid);
+    void ProcessXRInteraction(float DeltaSeconds, double Now, bool bFocused);
     UStaticMeshComponent* AddPart(USceneComponent* Parent, UStaticMesh* Mesh,
         const FVector& Position, const FVector& Size, const FRotator& Rotation,
         UMaterialInterface* Material);
@@ -401,6 +404,7 @@ private:
     EPillowControl HoveredControl = EPillowControl::None;
     EPillowControl PressedControl = EPillowControl::None;
     bool bPanelPressActive = false;
+    float BlankPinchSeconds = 0.0f;
     bool bCompanionPressActive = false;
     bool bPointerHighlighted = false;
     FCompanionHit PressedCompanionTarget;

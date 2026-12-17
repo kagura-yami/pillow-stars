@@ -464,7 +464,25 @@ bool APillowStarsPawn::FAnalogPanelButton::Update(float Value, bool bTracked, do
 #if PLATFORM_ANDROID
 void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool bViewValid)
 {
-    if (!bDeviceXR || !bViewValid || (FApp::UseVRFocus() && !FApp::HasVRFocus()))
+    const bool bFocused = bDeviceXR && bViewValid && (!FApp::UseVRFocus() || FApp::HasVRFocus());
+    if (bFocused)
+    {
+        for (int32 Index = 0; Index < UE_ARRAY_COUNT(HandInputs); ++Index)
+        {
+            const EControllerHand Side = Index == 0 ? EControllerHand::Left : EControllerHand::Right;
+            UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace,
+                Side, HandInputs[Index].BeginSample(Side));
+        }
+    }
+    ProcessXRInteraction(DeltaSeconds, Now, bFocused);
+}
+#endif
+
+// Device and desktop replay share everything downstream of joint acquisition.
+#if PLATFORM_ANDROID || (PLATFORM_WINDOWS && WITH_DEV_AUTOMATION_TESTS)
+void APillowStarsPawn::ProcessXRInteraction(float DeltaSeconds, double Now, bool bFocused)
+{
+    if (!bFocused)
     {
         HandInputs[0] = {};
         HandInputs[1] = {};
@@ -525,6 +543,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
     }
     int32 SelectingHand = INDEX_NONE;
     bool bRevealPanel = false;
+    bool bRevealByPinch = false;
     bool bRecenterPanel = false;
 
     const auto UpdateButton = [Input, Now](const UInputAction* Action, FAnalogPanelButton& Button, bool bTracked)
@@ -544,11 +563,11 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         const bool bGripPressed = UpdateButton(GripActions[Index], HandInput.Grip, bControllerTracked);
         bool bPinchPressed = false;
 
-        FXRHandTrackingState& Tracking = HandInput.BeginSample(Hands[Index]);
-        UHeadMountedDisplayFunctionLibrary::GetHandTrackingState(this, EXRSpaceType::UnrealWorldSpace, Hands[Index], Tracking);
+        const FXRHandTrackingState& Tracking = HandInput.Joints;
         const int32 Thumb = static_cast<int32>(EHandKeypoint::ThumbTip);
         const int32 Finger = static_cast<int32>(EHandKeypoint::IndexTip);
-        const bool bHandTracked = UPillowStarsTrackedHand::HasTrackedJoints(Tracking, UnitsPerCentimeter);
+        const bool bHandTracked = Tracking.Hand == Hands[Index]
+            && UPillowStarsTrackedHand::HasTrackedJoints(Tracking, UnitsPerCentimeter);
         if (bHandTracked)
         {
             if (!HandInput.bLoggedTrackedJoints)
@@ -680,13 +699,14 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
             {
                 // An open hand next to the companion does not draw a panel ray across the face.
                 HandInput.SocialPalm.Reset();
-                if (bPanelVisible) { Ray.bTracked = false; }
+                if (bPanelVisible || bOS6Preview) { Ray.bTracked = false; }
             }
         }
 
         Ray.bOnCompanion = CapturedHand == INDEX_NONE && Ray.bTracked
             && TraceCompanion(Ray.Origin, Ray.Direction, PointerReach).IsValid();
-        if (Ray.bOnCompanion && (bPinchPressed || bTriggerPressed))
+        if ((Ray.bOnCompanion && (bPinchPressed || bTriggerPressed))
+            || (bOS6Preview && (!Ray.bFromHand || CapturedHand != INDEX_NONE)))
         {
             HandInput.RevealAt = 0.0;
         }
@@ -694,6 +714,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         {
             HandInput.RevealAt = 0.0;
             bRevealPanel = true;
+            bRevealByPinch |= bOS6Preview && Ray.bFromHand && !bTriggerPressed;
         }
         if (bGripPressed && bPanelVisible && Ray.bTracked && !Ray.bFromHand
             && TracePanel(Ray.Origin, Ray.Direction, false).bOnPanel)
@@ -756,6 +777,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         CancelPanelPointer();
         ActiveHand = INDEX_NONE;
         TogglePanel();
+        if (bRevealByPinch) { UE_LOG(LogPillowPanel, Display, TEXT("OS6 hand: panel revealed.")); }
         return;
     }
 
@@ -793,7 +815,11 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
     }
 
     const bool bPressed = CapturedHand == INDEX_NONE && SelectingHand != INDEX_NONE;
-    const float Blend = AimingHand == ActiveHand && !bPressed ? 1.0f - FMath::Exp(-45.0f * DeltaSeconds) : 1.0f;
+    const bool bPinch = bOS6Preview && Ray.bFromHand
+        && (CapturedPress == EPanelPress::Pinch || Ray.Pressed == EPanelPress::Pinch);
+    // A finger closing must not snap a previously steady cursor away from its button.
+    const float Blend = AimingHand == ActiveHand && (!bPressed || bPinch)
+        ? 1.0f - FMath::Exp(-45.0f * DeltaSeconds) : 1.0f;
     SmoothedRayOrigin = FMath::Lerp(SmoothedRayOrigin, Ray.Origin, Blend);
     SmoothedRayDirection = FMath::Lerp(SmoothedRayDirection, Ray.Direction, Blend).GetSafeNormal();
     ActiveHand = AimingHand;
@@ -822,7 +848,7 @@ void APillowStarsPawn::UpdateXRInteraction(float DeltaSeconds, double Now, bool 
         ? StickActions[AimingHand] : nullptr;
     const FVector2D PanelStick = Input && StickAction ? Input->GetActionValue(StickAction).Get<FVector2D>() : FVector2D::ZeroVector;
     UpdatePanelRay(SmoothedRayOrigin, SmoothedRayDirection, bPressed, bReleased, true, DeltaSeconds,
-        &Pose, Press == EPanelPress::Grip, PanelStick);
+        &Pose, Press == EPanelPress::Grip, PanelStick, bPinch);
     if (bPressed && (bPanelPressActive || bCompanionPressActive))
     {
         CapturedHand = AimingHand;
@@ -904,7 +930,7 @@ APillowStarsPawn::FPanelHit APillowStarsPawn::TracePanel(const FVector& Origin, 
 
 void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Direction, bool bPressed,
     bool bReleased, bool bShowBeam, float DeltaSeconds, const FTransform* TrackingPose, bool bImmediateGrab,
-    const FVector2D& PanelStick)
+    const FVector2D& PanelStick, bool bHandPinch)
 {
     const EPillowControl PreviousHover = HoveredControl;
     const EPillowControl PreviousPress = PressedControl;
@@ -1049,9 +1075,10 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         bSeatTargeted = false;
     }
     if (bPressed && !bPanelPressActive && Hit.bOnPanel
-        && (bImmediateGrab || Hit.Control != EPillowControl::None))
+        && (bImmediateGrab || bHandPinch || Hit.Control != EPillowControl::None))
     {
         bPanelPressActive = true;
+        BlankPinchSeconds = 0.0f;
         PressedControl = bImmediateGrab ? EPillowControl::Move : Hit.Control;
         GrabDistance = Hit.Distance;
         GrabStartPosition = Controls->GetComponentLocation();
@@ -1067,6 +1094,22 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         }
     }
 
+    // Capture only a pinch that started in unused panel space. Crossing a
+    // button while holding cannot click it. Rebase at grab time to avoid a jump.
+    if (bHandPinch && bPanelPressActive && PressedControl == EPillowControl::None && !bReleased && !bPressed)
+    {
+        if (!Hit.bOnPanel)
+        {
+            CancelPanelPointer();
+            return;
+        }
+        BlankPinchSeconds += FMath::Clamp(DeltaSeconds, 0.0f, 0.05f);
+        if (BlankPinchSeconds >= 0.25f && TrackingPose)
+        {
+            RebasePanelGrab(*TrackingPose);
+            PressedControl = EPillowControl::Move;
+        }
+    }
     const bool bSliding = bPanelPressActive && PillowPanelLayout::IsSlider(PressedControl);
     if (bSliding && Hit.bOnPlane && !bReleased)
     {
@@ -1131,7 +1174,11 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         CapturedHand = INDEX_NONE;
         CapturedPress = EPanelPress::None;
         bCapturedAimRay = false;
-        if (bLetGoOfPanel)
+        if (bHandPinch && (bLetGoOfPanel || bSliding))
+        {
+            UE_LOG(LogPillowPanel, Display, TEXT("OS6 hand: %s released."), bSliding ? TEXT("slider") : TEXT("grab"));
+        }
+        else if (bLetGoOfPanel)
         {
             UE_LOG(LogPillowPanel, Display, TEXT("Bedside panel moved %.1f cm (distance %.0f cm, scale %.0f%%)."),
                 FVector::Distance(GrabStartPosition, Controls->GetComponentLocation()),
@@ -1140,6 +1187,7 @@ void APillowStarsPawn::UpdatePanelRay(const FVector& Origin, const FVector& Dire
         }
         else if (!bSliding && ReleasedControl != EPillowControl::None && ReleasedControl == Hit.Control)
         {
+            if (bHandPinch) { UE_LOG(LogPillowPanel, Display, TEXT("OS6 hand: button confirmed.")); }
             ActivateControl(ReleasedControl);
             if (!Panel->IsVisible())
             {
