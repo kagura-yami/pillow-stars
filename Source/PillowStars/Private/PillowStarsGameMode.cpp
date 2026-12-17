@@ -1622,9 +1622,10 @@ void APillowStarsPawn::SyncSkyVisibility()
     // Keep the room exposure and the sky intensity slider independent.
     const float Warmth = Scene == EPillowScene::Embers ? 1.0f : Scene == EPillowScene::Fireflies ? 0.46f :
         Scene == EPillowScene::Moon ? -0.88f : Scene == EPillowScene::Rain ? -0.42f : 0.0f;
-    Companion->SetLightWarmth(Warmth);
-    if (Guest) { Guest->SetLightWarmth(Warmth); }
     const bool bLit = SkyBrightness > 0.0f;
+    const FVector Moon = bLit && Scene == EPillowScene::Moon ? Atmosphere->GetMoonDirection() : FVector::ZeroVector;
+    Companion->SetLightWarmth(bLit ? Warmth : 0.0f, Moon);
+    if (Guest) { Guest->SetLightWarmth(bLit ? Warmth : 0.0f, Moon); }
     Sky->SetSkyVisibility(bLit && IsStarMode(), bConstellations);
     Atmosphere->Show(bLit && Scene == EPillowScene::Rain, bLit && Scene == EPillowScene::Moon,
         bLit && Scene == EPillowScene::Fireflies, bLit && Scene == EPillowScene::Embers);

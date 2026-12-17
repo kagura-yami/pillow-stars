@@ -149,6 +149,8 @@ public:
     void FindContactBones();
     void BuildContactShadows(UMaterialInstanceDynamic* Material);
     void SetContactVisibility(float Opacity);
+    void SetMoonDirection(const FVector& Direction);
+    void AdvanceLight(float Step, bool bSnap);
     void ResetGarmentMotion() { Drape.Reset(); Ribbon.Reset(); }
     FPillowStarsBedOccluder GarmentBed;
     bool GetContactPose(FVector& Head, FVector& Neck, FVector& Chest) const;
@@ -204,6 +206,8 @@ private:
     FBox AuthoredMotionBounds = FBox(ForceInit);
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ContactShadows;
     float ShadowOpacity = 0.0f;
+    FVector LightKey = FVector(-0.33, -0.50, 0.80).GetSafeNormal();
+    FVector TargetKey = LightKey;
     void ProjectContacts(const TArray<FTransform>& Pose);
 
     struct FLimb
@@ -414,7 +418,7 @@ public:
     void SetHandCollisionProbe(int32 Hand, const FVector& Finger, const FVector& Palm, bool bValid);
     void ReactToHandContact(bool bPetting, const FVector& ContactWorldPosition);
     void SetRoomBrightness(float Brightness);
-    void SetLightWarmth(float Warmth) { TargetWarmth = FMath::Clamp(Warmth, -1.0f, 1.0f); }
+    void SetLightWarmth(float Warmth, const FVector& MoonDirection = FVector::ZeroVector);
     void SetSessionFade(float Visibility);
     void Advance(float DeltaSeconds, const FVector& ViewOrigin, bool bViewValid = true,
         const FVector& ViewUp = FVector::UpVector);

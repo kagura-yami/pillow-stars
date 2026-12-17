@@ -1187,6 +1187,49 @@ void UPillowStarsCompanion::BuildStaticPoses(UStaticMesh* AwakeMesh, UStaticMesh
     RebuildAuthoredMaterials();
 }
 
+namespace
+{
+// The FBX importer can reorder and duplicate mesh slots. MI_Surface_NN keeps
+// the original VRM surface number, including separate cutouts for hair and eyes.
+FLinearColor SurfaceResponse(const UMaterialInterface& Material)
+{
+    const FString Name = Material.GetName();
+    if (!Name.StartsWith(TEXT("MI_Surface_"))) { return FLinearColor::Black; }
+    const FString Number = Name.RightChop(11);
+    if (!Number.IsNumeric()) { return FLinearColor::Black; }
+    const int32 Slot = FCString::Atoi(*Number);
+    const FString Path = Material.GetPathName();
+    // x: soft facial shading, y: hair sheen, z: skin wrap.
+    const FLinearColor Face(1, 0, 1), Hair(0, 1, 0), Skin(0, 0, 1);
+    if (Path.Contains(TEXT("/Companion/MI_Surface_")))
+    {
+        if (Slot <= 8) { return Face; }
+        if (Slot == 9) { return Skin; }
+        if (Slot >= 12 && Slot <= 15) { return Hair; }
+    }
+    else if (Path.Contains(TEXT("/Chiffon/")))
+    {
+        if (Slot == 0 || Slot == 1) { return Face; }
+        if (Slot == 2) { return Skin; }
+        if (Slot == 4) { return Hair; }
+    }
+    else if (Path.Contains(TEXT("/Eku/")))
+    {
+        if (Slot == 2 || Slot == 3) { return Face; }
+        if (Slot == 4) { return Skin; }
+        if (Slot == 1) { return Hair; }
+    }
+    else if (Path.Contains(TEXT("/Lime/")) || Path.Contains(TEXT("/Chocolat/")))
+    {
+        if (Slot == 1 || Slot == 2) { return Face; }
+        if (Slot == 3) { return Skin; }
+        // Chocolat's fifth surface is a painted shadow, not a highlight layer.
+        if (Path.Contains(TEXT("/Lime/")) ? (Slot == 5 || Slot == 6) : Slot == 4) { return Hair; }
+    }
+    return FLinearColor::Black;
+}
+}
+
 void UPillowStarsCompanion::RebuildAuthoredMaterials()
 {
     AuthoredMaterials.Reset();
@@ -1212,6 +1255,7 @@ void UPillowStarsCompanion::RebuildAuthoredMaterials()
             {
                 Instance = UMaterialInstanceDynamic::Create(Material, this);
                 Instance->SetScalarParameterValue(CompanionFade, 1.0f);
+                Instance->SetVectorParameterValue(TEXT("CompanionSurface"), SurfaceResponse(*Material));
                 AuthoredMaterials.Add(Instance);
             }
             // Eye and clothing cutouts share their alpha mask with the color map.
@@ -2208,6 +2252,7 @@ void UPillowStarsCompanion::Advance(float DeltaSeconds, const FVector& ViewOrigi
         return;
     }
 
+    if (MotionRig) { MotionRig->AdvanceLight(FMath::Clamp(DeltaSeconds, 0.0f, MaxPoseStepSeconds), !bViewRenderable); }
     if (LightWarmth != TargetWarmth)
     {
         // Limit traffic to the active material instances during a short scene change.

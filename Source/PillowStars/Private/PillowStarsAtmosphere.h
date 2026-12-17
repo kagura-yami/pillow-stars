@@ -16,6 +16,7 @@ public:
     void Build(float InDetailScale = 1.0f);
     void Show(bool bShowRain, bool bShowMoon, bool bShowFireflies = false, bool bShowEmbers = false);
     void PositionMoon(const FVector& Eye, const FRotator& ViewRotation);
+    FVector GetMoonDirection() const;
     void SetSessionFade(float Fade);
     void Advance(float DeltaSeconds);
     int32 FindEveningLight(const FVector& Eye, const FVector& Forward) const;

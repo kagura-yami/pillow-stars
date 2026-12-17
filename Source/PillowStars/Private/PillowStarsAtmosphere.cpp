@@ -241,6 +241,12 @@ void UPillowStarsAtmosphere::Show(bool bShowRain, bool bShowMoon, bool bShowFire
     }
 }
 
+FVector UPillowStarsAtmosphere::GetMoonDirection() const
+{
+    // The disc's local Z points back into the room. Its orientation is independent of parallax.
+    return Moon ? -Moon->GetUpVector() : FVector::ZeroVector;
+}
+
 void UPillowStarsAtmosphere::PositionMoon(const FVector& Eye, const FRotator& ViewRotation)
 {
     if (Moon)
