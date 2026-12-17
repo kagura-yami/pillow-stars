@@ -77,6 +77,21 @@ bool FPillowStarsLightingCapture::RunTest(const FString& Parameters)
     Actor->SetBedOccluder(Bed);
     Actor->SetPillowOccluder(Pillow);
     Actor->SetAutonomous(false);
+    const float ExpectedAtlas = Avatar == TEXT("Victoria") ? 1.f : Avatar == TEXT("Eku") ? 3.f : 2.f;
+    int32 EyeSurfaces = 0;
+    for (int32 Index = 0; Index < Rig->GetNumMaterials(); ++Index)
+    {
+        auto* Slot = Cast<UMaterialInstanceDynamic>(Rig->GetMaterial(Index));
+        if (!Slot) { continue; }
+        const FLinearColor Response = Slot->K2_GetVectorParameterValue(TEXT("CompanionSurface"));
+        if (Response.R > 0 && Response.A > 0)
+        {
+            ++EyeSurfaces;
+            TestEqual(TEXT("Painted iris uses the correct atlas"), Response.A, ExpectedAtlas);
+        }
+    }
+    TestTrue(TEXT("Only the iris and its dedicated highlight can use the eye response"),
+        EyeSurfaces > 0 && EyeSurfaces <= (Avatar == TEXT("Victoria") ? 2 : 1));
     Actor->SetActivityContext(Bed, true, 0.0f);
     Actor->Advance(1.0f / 60.0f, Seat + FVector(0, -220, 60));
     Rig->RefreshBoneTransforms();
@@ -167,11 +182,19 @@ bool FPillowStarsLightingCapture::RunTest(const FString& Parameters)
         if (TestTrue(TEXT("Face anchor"), Rig->GetActivityHead(Head)))
         {
             Shoot(TEXT("Face"), Head + FVector(17, -97, 3), Head, 29.0f);
+            Actor->SetRoomBrightness(1.0f);
+            Actor->SetLightWarmth(0.46f);
+            Settle(Seat + FVector(0, -220, 60));
+            Shoot(TEXT("Warm"), Head + FVector(17, -97, 3), Head, 29.0f);
         }
         Sit(-1.0, 0.88f, 0.0f);
         Shoot(TEXT("Reverse"), FVector(0, -Front.Y, Front.Z), FVector(0, -Focus.Y, Focus.Z), 36.0f);
         Sit(1.0, 0.12f, -0.88f);
         Shoot(TEXT("Dim"), Front, Focus, 36.0f);
+        if (Rig->GetActivityHead(Head))
+        {
+            Shoot(TEXT("Night"), Head + FVector(17, -97, 3), Head, 29.0f);
+        }
         Actor->SetRoomBrightness(0.88f);
         Actor->SetLightWarmth(0.0f);
         Actor->Place(Top, FVector::ForwardVector, false, true);

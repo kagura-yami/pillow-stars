@@ -1199,29 +1199,35 @@ FLinearColor SurfaceResponse(const UMaterialInterface& Material)
     if (!Number.IsNumeric()) { return FLinearColor::Black; }
     const int32 Slot = FCString::Atoi(*Number);
     const FString Path = Material.GetPathName();
-    // x: soft facial shading, y: hair sheen, z: skin wrap.
-    const FLinearColor Face(1, 0, 1), Hair(0, 1, 0), Skin(0, 0, 1);
+    // RGB: face, hair, skin. A selects the painted iris layout in ImportCompanion.
+    // Never apply atlas coordinates to the separate expression overlays.
+    const FLinearColor Face(1, 0, 1, 0), Hair(0, 1, 0, 0), Skin(0, 0, 1, 0);
+    const FLinearColor Iris(1, 0, 1, 1), UpperAtlas(1, 0, 1, 2), LowerAtlas(1, 0, 1, 3);
     if (Path.Contains(TEXT("/Companion/MI_Surface_")))
     {
+        if (Slot == 5 || Slot == 6) { return Iris; }
         if (Slot <= 8) { return Face; }
         if (Slot == 9) { return Skin; }
         if (Slot >= 12 && Slot <= 15) { return Hair; }
     }
     else if (Path.Contains(TEXT("/Chiffon/")))
     {
-        if (Slot == 0 || Slot == 1) { return Face; }
+        if (Slot == 0) { return Face; }
+        if (Slot == 1) { return UpperAtlas; }
         if (Slot == 2) { return Skin; }
         if (Slot == 4) { return Hair; }
     }
     else if (Path.Contains(TEXT("/Eku/")))
     {
-        if (Slot == 2 || Slot == 3) { return Face; }
+        if (Slot == 2) { return LowerAtlas; }
+        if (Slot == 3) { return Face; }
         if (Slot == 4) { return Skin; }
         if (Slot == 1) { return Hair; }
     }
     else if (Path.Contains(TEXT("/Lime/")) || Path.Contains(TEXT("/Chocolat/")))
     {
-        if (Slot == 1 || Slot == 2) { return Face; }
+        if (Slot == 1) { return UpperAtlas; }
+        if (Slot == 2) { return Face; }
         if (Slot == 3) { return Skin; }
         // Chocolat's fifth surface is a painted shadow, not a highlight layer.
         if (Path.Contains(TEXT("/Lime/")) ? (Slot == 5 || Slot == 6) : Slot == 4) { return Hair; }

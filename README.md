@@ -268,11 +268,15 @@ gh release view "v$Version" --json url,isDraft,assets
 
 编辑陪伴资源时，从 `Content/CompanionCredits/ATTRIBUTION.txt` 的来源取得 VRM 文件，用 Blender 后台命令 `blender -b --python Scripts/BakeCompanion.py -- <VRM路径> Saved/VRMCompanion/Baked` 烘焙坐姿和躺姿的睁眼、合眼版本。再用 `UnrealEditor-Cmd.exe` 执行 `-run=pythonscript -script=绝对路径/ImportCompanion.py -NoShaderCompile -NullRHI -Unattended` 更新 UE 资产。
 
-角色共用[动漫写实材质](Scripts/ImportCompanion.py)。脸部的明暗过渡更宽，皮肤暗部带暖色反光，发束亮带随头部和光源转动，衣料保留原贴图和褶皱。左右眼使用相同的世界空间光向。月夜的主光随虚拟月亮平滑变化，隐藏天空时逐渐回到固定的上方光。这里没有采集真实房间的光源。
+角色共用[动漫写实材质](Scripts/ImportCompanion.py)。暖色侧光照亮耳缘和外层发束，深色发根保留明暗层次。上眼睑下方的渐变和虹膜颜色按原贴图处理，头部倾斜时额前阴影一起转动。降低房间亮度时，人脸补光、发丝反光和眼睛一起变暗。移动端对最亮的像素按相同的 RGB 比例压缩高光，降低浅色发丝变成纯白的风险。
+
+左右眼使用相同的世界空间光向。月夜的主光随虚拟月亮平滑变化，隐藏天空时逐渐回到固定的上方光。这里没有采集真实房间的光源。渲染只作用于角色，不改变透视画面的颜色、清晰度或景深。
 
 [局部软影](Source/PillowStars/Private/PillowStarsCompanionLighting.cpp)跟随最终骨骼姿势。头颈、手掌和床面附近有短距离遮蔽，脚影沿鞋跟到前掌展开。躺下后复用四块投影覆盖肩背、髋部和双腿。床面投影在床沿收窄，没有可靠的接触面时不绘制。移动端使用近似投影，不计算全场景实时投影。
 
-导入模型时，若材质槽顺序变化，同步核对 `PillowStarsCompanion.cpp` 中的 `SurfaceResponse` 映射。未知材质默认使用哑光响应。用上述 UE 命令行参数运行 `RefreshCompanionLighting.py` 可单独更新两个共享材质。运行 `Scripts/CaptureLighting.ps1 -Avatar Victoria` 可离屏检查正面、侧面、背光、近景、暗光和卧姿，并对比关闭投影的画面。默认输出在 `Saved/DesktopReports`。
+导入模型时，若材质槽或贴图布局变化，同步核对 `PillowStarsCompanion.cpp` 中的 `SurfaceResponse` 映射。未知材质默认使用哑光响应。脸部材质的 `CompanionSurface.A` 取 0 时不处理虹膜，1 用于独立眼睛材质，2 和 3 分别用于虹膜在贴图上方和下方的两种已知布局。表情叠层不套用虹膜坐标。
+
+用上述 UE 命令行参数运行 `RefreshCompanionLighting.py` 可单独更新两个共享材质。运行 `Scripts/CaptureLighting.ps1 -Avatar Victoria` 可离屏检查正面、侧面、背光、卧姿及关闭投影的画面。`Face.png`、`Warm.png`、`Night.png` 分别记录普通光、暖光和低亮度近景。默认输出在 `Saved/DesktopReports`。桌面截图不覆盖移动端高光压缩和头显双眼显示。
 
 转角处优先沿相切圆弧行走，遇到障碍物会缩小半径再检查。弯前根据半径减速，走完弧线再恢复步速。玩家挡在前方时角色先放慢，距离够了再走。用 `Scripts/CaptureApproach.ps1 -Bend` 录制绕过床角、转身和落座的 11 秒回放，CSV 中的 `route_x`、`route_y` 记录地面轨迹，`speed_cm_s` 记录步速。用 `Scripts/CaptureComposition.ps1` 检查菜单布局、角色明暗和床面阴影。两个脚本都在桌面离屏运行，结果存入 `Saved/DesktopReports`。
 

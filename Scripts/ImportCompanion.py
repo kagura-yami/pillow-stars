@@ -176,6 +176,7 @@ def create_material(default_texture):
                   parameter_name="CompanionAlphaCutoff", default_value=0.0)
     pixel = node(material, unreal.MaterialExpressionScreenPosition, -620, 520)
     normal = node(material, unreal.MaterialExpressionPixelNormalWS, -620, 640)
+    uv = node(material, unreal.MaterialExpressionTextureCoordinate, -620, 750)
 
     warmth = node(material, unreal.MaterialExpressionScalarParameter, -620, -340,
                   parameter_name="CompanionWarmth", default_value=0.0)
@@ -216,21 +217,80 @@ half d = dot(N,L);
 half wrap = saturate(0.38 + 0.62 * d);
 half ramp = smoothstep(-0.08 - skin * 0.25, 0.24 + skin * 0.23, d);
 half key = 0.57 * wrap + 0.43 * ramp;
-half3 sky = lerp(half3(0.077,0.060,0.083), half3(0.124,0.152,0.218), up);
-half3 sun = half3(1.08,0.975,0.865) + Warmth * half3(0.22,-0.020,-0.235);
-half3 light = sky + sun * (0.298 * key);
-half3 bounce = half3(0.063,0.029,0.019) * saturate(0.46 - N.z);
-light += bounce + skin * (1.0 - key) * half3(0.067,0.031,0.025);
-light = lerp(light, half3(0.34,0.30,0.324) + 0.075 * sun * key, 0.33 * face);
-
-// Broad anisotropic sheen follows the rounded crown, then breaks into locks
-// with the imported strand normals. No camera-space contour or glowing outline.
-half lift = dot(radial, Crown.xyz);
-half lock = dot(Normal.xyz, Crown.xyz);
-half band = 1.0 - smoothstep(0.035, 0.182, abs(lift - 0.46 + 0.18 * (lock - lift)));
-half gloss = hair * band * smoothstep(0.06, 0.86, d)
-    * saturate((570.0 - dot(Head,Head)) * 0.004) * rig;
-light += hair * 0.050 * smoothstep(0.37, 0.95, d) * sun;
+// Fade the portrait fill before nightfall. Tint already contains room transmission,
+// so the reflections below are multiplied by it exactly once, like the diffuse.
+half daylight = smoothstep(0.12, 0.76, max(Tint.r, max(Tint.g, Tint.b)));
+half3 sky = lerp(half3(0.078,0.054,0.094), half3(0.132,0.145,0.219), up);
+half3 sun = half3(1.11,0.982,0.85) + Warmth * half3(0.19,-0.012,-0.22);
+half3 light = sky + sun * ((0.30 + daylight * 0.115) * key);
+light += half3(0.126,0.051,0.033) * saturate(0.52 - N.z);
+light += skin * (1.0 - key) * half3(0.108,0.047,0.031);
+// A fixed side light catches the outside of locks, ears and sleeves. Its axis
+// turns with the key and does not depend on either eye's position.
+half2 side = normalize(half2(1.0 - 0.35 * L.y, 0.35 * L.x));
+half sideN = dot(N.xy,side);
+half edge = smoothstep(0.81, 1.03, abs(sideN) + 0.28 * N.z);
+half3 rim = lerp(half3(0.94,0.63,0.98), half3(1.34,0.87,0.48), saturate(sideN + 0.5));
+half3 dye = Base;
+half3 reflection = 0.0;
+[branch] if (face > 0.5)
+{
+    // Keep eyelash ink and brows dark. The cheek comes from the authored blush.
+    half3 fill = half3(0.302,0.286,0.294) + daylight * half3(0.52,0.478,0.405);
+    light = lerp(light, fill + sun * (0.105 + 0.133 * key), 0.78);
+    half iris = 0.0;
+    half lid = 0.0;
+    if (EyeLayout > 0.5)
+    {
+        // Victoria has dedicated iris materials. The two mirrored islands on
+        // the other faces live at the top of the sheet, or at the foot for Eku.
+        half2 center = EyeLayout > 2.5 ? half2(0.382,0.858) : half2(0.350,0.162);
+        half2 delta = (half2(abs(UV.x-0.5), UV.y) - center) * half2(7.08,6.22);
+        iris = EyeLayout < 1.5 ? 1.0 : 1.0 - smoothstep(0.80,1.04,dot(delta,delta));
+        lid = EyeLayout < 1.5 ? 0.0 : iris * (1.0 - smoothstep(-0.52,0.35,delta.y));
+    }
+    // Increase colour separation proportionally, preserving iris gradients and
+    // white catchlights. Subtracting a constant clips the weaker channels.
+    half peak = max(Base.r,max(Base.g,Base.b));
+    half3 relative = Base / max(peak,0.01);
+    dye = Base * lerp(1.0, relative, 0.54 + 0.40 * iris);
+    dye *= 1.0 - iris * 0.54 * (1.0 - relative);
+    light *= (0.46 + 0.54 * smoothstep(0.08,0.84,peak) + 0.025 * iris) * (1.0 - 0.40 * lid);
+    // Recess the upper face under the fringe. This follows head tilt and
+    // blinking without projecting a painted shadow over the closed lids.
+    half brow = smoothstep(-6.1, -0.65, dot(-Head,Crown.xyz)) * rig;
+    light *= 1.0 - brow * (1.0 - 0.58 * iris) * half3(0.39,0.45,0.42);
+}
+else if (hair > 0.5)
+{
+    half lift = dot(radial, Crown.xyz);
+    half strand = dot(Normal.xyz, Crown.xyz);
+    half band = 1.0 - smoothstep(0.024, 0.14, abs(lift - 0.44 + 0.24 * (strand - lift)));
+    half gloss = band * smoothstep(0.05, 0.88, d)
+        * saturate((570.0 - dot(Head,Head)) * 0.004) * rig;
+    // Preserve hand-painted dark roots and coloured glints on dark hair.
+    half peak = max(Base.r, max(Base.g,Base.b));
+    half pale = smoothstep(0.42,0.90,peak);
+    dye = Base * lerp(1.0, Base / max(peak,0.01), 0.34 - 0.24 * pale);
+    light *= lerp(half3(1.04,0.82,1.24),half3(1.30,1.20,1.12),pale);
+    light += daylight * half3(0.158,0.096,0.085) * (0.6 + 0.4 * key);
+    reflection = gloss * lerp(half3(0.068,0.045,0.176),half3(0.14,0.13,0.12),pale);
+    // Soft backlight on the crown and outer tufts. Use the radial term as
+    // well as the strand normals so a broad front lock cannot turn white.
+    half outer = max(abs(dot(radial.xy,side)),radial.z);
+    half outline = smoothstep(0.84,1.0,outer) * rig;
+    half facing = saturate(0.18 + 0.86 * max(abs(sideN), N.z));
+    reflection += outline * facing * (0.10 + 0.77 * daylight) * rim;
+    light *= 0.82 + 0.19 * smoothstep(0.03,0.48,peak);
+}
+else
+{
+    half peak = max(Base.r,max(Base.g,Base.b));
+    dye = Base * lerp(1.0, Base / max(peak,0.01), 0.23);
+    light += daylight * (0.44 + 0.56 * key) * (0.2 + 0.8 * smoothstep(0.19,0.87,peak))
+        * (half3(0.13,0.12,0.104) + skin * half3(0.18,0.126,0.08));
+}
+reflection += rim * edge * (0.05 + 0.31 * daylight) * (0.59 + 0.32 * hair - 0.56 * face);
 // A broad chin shadow and two smaller, short-range palm occluders.
 half head = saturate(1.0 - dot(Head,Head) / 1100.0) * saturate((dot(Head,N) + 4.0) * 0.095);
 half left = saturate(1.0 - dot(LeftPalm,LeftPalm) / 230.0) * saturate((dot(LeftPalm,N) + 0.6) * 0.26);
@@ -244,12 +304,20 @@ float3 gap = float3(abs(xy) - BedHalfExtents.xy, abs(p.z - BedHalfExtents.z));
 half bed = BedEnabled * saturate(1.0 - max(gap.z, max(gap.x,gap.y)) * 0.0833);
 shade = max(shade, bed * (0.51 - 0.22 * up));
 // Reflections remain tied to the garment's dyed colour and dim with the room.
-half3 albedo = Base * Tint.rgb;
-half3 color = albedo * light + gloss * sun * 0.125 * sqrt(max(albedo,0.0) * max(Tint.rgb,0.0));
-return color * (1.0 - shade * half3(0.93,0.99,0.89)) * lerp(0.68,1.0,Fade);""",
+half3 color = (dye * light + reflection * lerp(sqrt(max(Base,0.0)),Base,0.5)) * Tint.rgb;
+color *= (1.0 - shade * half3(0.93,0.99,0.89)) * lerp(0.68,1.0,Fade);
+#if FEATURE_LEVEL == FEATURE_LEVEL_ES3_1
+// No mobile HDR tonemapper. Roll off peaks together to retain the colour of
+// bright strands. A common scale avoids clipping red before blue or green.
+float brightest = max(color.r, max(color.g, color.b));
+float excess = max(brightest - 0.76, 0.0);
+color *= 1.0 - excess * excess / (max(brightest,0.76) * (0.24 + excess));
+#endif
+return color;""",
                       unreal.CustomMaterialOutputType.CMOT_FLOAT3,
                       ((base, "RGB", "Base"), (tint, "", "Tint"), (fade, "", "Fade"), (normal, "", "Normal"),
-                       (warmth, "", "Warmth"), (surface, "", "Surface")) + tuple(lights)
+                       (warmth, "", "Warmth"), (surface, "", "Surface"), (surface, "A", "EyeLayout"),
+                       (uv, "", "UV")) + tuple(lights)
                       + tuple(entry for entry in room if not entry[2].startswith("Pillow")), 0)
     mask = shader(material, OCCLUSION_HLSL + """float threshold = frac(dot(floor(Pixel.xy), float2(0.754877666,0.569840296)));
 return (Opacity >= Cutoff && Fade > threshold) ? 1.0 : 0.0;""",

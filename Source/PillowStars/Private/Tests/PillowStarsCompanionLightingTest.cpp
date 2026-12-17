@@ -72,18 +72,20 @@ bool FPillowStarsLightingTest::RunTest(const FString& Parameters)
         && Rig->GetCustomPrimitiveDataIndexForVectorParameter(TEXT("CompanionLightKey")) == 12
         && Rig->GetCustomPrimitiveDataIndexForVectorParameter(TEXT("CompanionLightCrown")) == 16
         && Patches[0]->GetCustomPrimitiveDataIndexForScalarParameter(TEXT("ContactElongated")) == 1);
-    bool HasFace = false, HasHair = false, HasFabric = false;
+    bool HasFace = false, HasHair = false, HasFabric = false, HasIris = false;
     for (int32 Index = 0; Index < Rig->GetNumMaterials(); ++Index)
     {
         auto* Slot = Cast<UMaterialInstanceDynamic>(Rig->GetMaterial(Index));
         if (!Slot || !Slot->Parent) { continue; }
         const FLinearColor Response = Slot->K2_GetVectorParameterValue(TEXT("CompanionSurface"));
         const FString Name = Slot->Parent->GetName();
-        HasFace |= Name == TEXT("MI_Surface_00") && Response.R == 1 && Response.B == 1;
+        HasFace |= Name == TEXT("MI_Surface_00") && Response.R == 1 && Response.B == 1 && Response.A == 0;
+        HasIris |= Name == TEXT("MI_Surface_05") && Response.R == 1 && Response.A == 1;
         HasHair |= Name == TEXT("MI_Surface_12") && Response.G == 1 && Response.R == 0;
         HasFabric |= Response.R == 0 && Response.G == 0 && Response.B == 0;
     }
-    TestTrue(TEXT("The default rig separates face, hair and matte clothing"), HasFace && HasHair && HasFabric);
+    TestTrue(TEXT("The default rig separates face, iris, hair and matte clothing"),
+        HasFace && HasIris && HasHair && HasFabric);
     const auto Probe = [Rig](int32 Index)
     {
         const auto& Data = Rig->GetCustomPrimitiveData().Data;

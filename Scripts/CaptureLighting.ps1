@@ -26,7 +26,7 @@ $report = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $log = Join-Path $report 'Capture.log'
 $arguments = @(
     ('"{0}"' -f $project), '-game', '-NoHMD', '-RenderOffscreen', '-d3d12', '-nosound',
-    # All ten views render within a single automation tick, before streaming catches up.
+    # All views render within a single automation tick, before streaming catches up.
     '-unattended', '-nosplash', '-nop4', '-NoSaveConfig', '-NoTextureStreaming', "-PillowLightAvatar=$Avatar",
     '-ExecCmds="Automation RunTests PillowCapture.Lighting"', '-TestExit="Automation Test Queue Empty"',
     ('-ReportExportPath="{0}"' -f $report), ('-abslog="{0}"' -f $log)
@@ -39,7 +39,7 @@ if (!(Test-Path -LiteralPath $index) -or (Get-Item -LiteralPath $index).LastWrit
 }
 $result = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
 $checks = Join-Path $root "Saved\DesktopChecks\Lighting\$Avatar"
-foreach ($shot in 'Front','Side','Side-bare','Face','Reverse','Dim','Rest','Rest-bare','Feet','Feet-bare') {
+foreach ($shot in 'Front','Side','Side-bare','Face','Warm','Night','Reverse','Dim','Rest','Rest-bare','Feet','Feet-bare') {
     $file = Get-Item -LiteralPath (Join-Path $checks "$shot.png") -ErrorAction SilentlyContinue
     if (!$file -or !$file.Length -or $file.LastWriteTime -lt $start) {
         throw "Missing or stale lighting capture $shot. See $index."
