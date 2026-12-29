@@ -1,4 +1,12 @@
-# 枕边星窗
+# [⬇ 下载《枕边星窗》APK · PICO OS 6](https://github.com/kagura-yami/pillow-stars/releases/download/v0.1.90-shipping/PillowStars-0.1.90-OS6-arm64.apk)
+
+**正式签名版 0.1.90 · ARM64 · 86.8 MiB**　点击上方标题直接下载，无需登录或合并分卷。
+
+[备用下载](https://kagura-yami.github.io/pillow-stars-downloads/01-PillowStars-0.1.90-OS6-arm64.apk)　｜　[宣传片与安装指南](https://kagura-yami.github.io/pillow-stars-downloads/)　｜　[版本说明与 SHA-256](https://github.com/kagura-yami/pillow-stars/releases/tag/v0.1.90-shipping)
+
+安装后打开 **Pillow Stars Space Pro**。若已安装同包名的开发版，请先卸载旧版，卸载会清除旧版设置和收藏。
+
+## 枕边星窗
 
 枕边星窗是 PICO 上的睡前混合现实应用。你可以在自己的卧室里看星星、听雨，或让一位角色陪你坐在床边。启动时保留房间透视，默认不播放声音。六段声景都能离线使用，开始前无需扫描房间或召唤角色。
 
@@ -97,7 +105,7 @@
 | --- | --- |
 | 通用设置 | 可切换跟随视角、回中并恢复大小。开启「不看时间」后，完整面板隐藏卡片时长、倒计时、进度和预计结束时刻，仍可以主动选择时长。这两项偏好保存在本机。 |
 | 关于软件 | 查看应用名、当前版本、平台和开发者。平台名对应安装包的构建目标。 |
-| 版本更新 | 点「打开发布页」在浏览器访问 [GitHub 最新版](https://github.com/kagura-yami/pillow-stars/releases/latest)，对照当前版本和包名手动下载。私有仓库需要有访问权限的账号。头显无法打开链接时，可在电脑上访问面板中的地址。应用不会后台检查更新或自动安装。 |
+| 版本更新 | 点「打开发布页」在浏览器访问 [GitHub 最新版](https://github.com/kagura-yami/pillow-stars/releases/latest)，对照当前版本和包名手动下载。头显无法打开链接时，可在电脑上访问面板中的地址。应用不会后台检查更新或自动安装。 |
 | 协议与隐私 | 在「使用约定」「隐私说明」「素材致谢」之间切换。三页内容均可离线查看。当前提供的是操作和数据使用说明，尚未配置正式用户协议。 |
 
 应用使用头显和手部追踪进行交互，经授权读取房间标记用于识别床、门和遮挡。可改用手柄和手动选位。应用不录音，也不上传房间画面。开发版本会输出诊断日志。0.1.65 移除了入场和床位标定日志中的门口及角色坐标、路径长度、床垫朝向和尺寸。完整署名与许可见[角色和步态](Content/CompanionCredits/ATTRIBUTION.txt)、[星表](Content/Sky/ATTRIBUTION.txt)、[环境音](Content/AudioCredits/ATTRIBUTION.txt)和[字体](Content/Fonts/OFL-Noto.txt)。
